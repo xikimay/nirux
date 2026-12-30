@@ -5,6 +5,8 @@ import AppKit
 /// "Choose Repository…" picks, or a project cloned, made or dropped on the
 /// sheet: NiruxShellView+NewProject), the agent, the template, and the branch the
 /// task gets, which follows the description until the user edits it.
+/// These sit in Options, folded under a line that sums them up; it opens by
+/// itself when one of them needs an answer.
 /// Without a repository the task gets a new folder instead (NewTask+Folder),
 /// named the same way. A repository no space has gets a space of its own,
 /// or joins one with a repository: that choice shows from the second
@@ -20,7 +22,8 @@ import AppKit
 /// folder can't be created. Close hides it meanwhile, so the window isn't
 /// held up by a long checkout; it comes back if creating fails. Start with
 /// nothing typed opens a shell in the repository's main checkout, or the
-/// home folder without one. Return starts; ⇧Return adds a line.
+/// home folder without one. Return starts; ⇧Return adds a line. Cancel
+/// leaves the text typed to the space's next sheet (`onDraft`).
 @MainActor
 final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// One of the space's repositories or folders (its anchors).
@@ -97,6 +100,13 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// Opens the repository's worktrees. The sheet is gone by then.
     var onExistingBranch: ((Repository?) -> Void)?
     var onDismiss: (() -> Void)?
+    /// What the user typed and didn't start, as the sheet closes; nil: nothing
+    /// to keep. Not called for a text filled in for them (a proposal, a plan
+    /// line, a product) or a sub-task's.
+    var onDraft: ((String?) -> Void)?
+    /// The part of the space's kept text that is this sheet's: what it was
+    /// filled in with, then what it left.
+    var keptDraft: String?
 
     private(set) var panel: NSPanel?
     private weak var parentWindow: NSWindow?
@@ -153,6 +163,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// this project" for a repository, then what the shell read in it.
     private(set) var suggestions: [TaskSuggestion] = []
     private(set) var suggestionButtons: [NSButton] = []
+    /// What the last suggestion clicked filled in.
+    private var suggestedText: String?
     /// The user or a proposal picked the agent or its model: the destination
     /// space's default no longer replaces them.
     private var choseAgent = false
@@ -273,7 +285,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     let headingLabel = NSTextField(labelWithString: "")
     let descriptionView = NewTaskTextView()
-    let placeholderLabel = PassThroughLabel(labelWithString: "Describe a task. ⇧Return adds a line.")
+    let placeholderLabel = PassThroughLabel(labelWithString: "")
     let repositoryPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Where a new repository goes, once a space has one.
     let spacePopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -289,6 +301,11 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     let templatePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private(set) var showsOptions = false
+    let optionsButton = NSButton(title: "Options", target: nil, action: nil)
+    private let optionsBox = FlippedView()
+    /// What Options holds, while folded.
+    let summaryLabel = NSTextField(labelWithString: "")
     /// The branch and where it starts from, where a shell opens, or why no
     /// task can start.
     let lineLabel = NSTextField(labelWithString: "")
@@ -299,6 +316,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     let trustHint = NSTextField(wrappingLabelWithString: "")
     /// Claude Code only (see `WorkspaceState.usesChrome`).
     let chromeCheckbox = NSButton(checkboxWithTitle: "Use Chrome", target: nil, action: nil)
+    private var usesChrome: Bool { selectedAgent == .claude && chromeCheckbox.state == .on }
     let errorLabel = NSTextField(wrappingLabelWithString: "")
     let existingBranchButton = NSButton(title: "Existing Branch…", target: nil, action: nil)
     let startButton = NSButton(title: "Start", target: nil, action: nil)
@@ -347,6 +365,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         self.repositories = repositories
         self.joinableSpaces = joinableSpaces
         self.asksForRepository = asksForRepository
+        showsOptions = asksForRepository
         self.homeFolder = homeFolder
         self.tasksFolder = tasksFolder
         self.tasksFolderIsDefault = tasksFolderIsDefault
@@ -510,6 +529,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         asksForRepository = false
         awaited = nil
         selectedRepositoryKey = repository.key
+        if case .newRepository? = selectedElsewhere, !joinableSpaces.isEmpty { showsOptions = true }
         hideError()
         rebuildRepositoryPopup()
         repositoryChanged()
@@ -553,6 +573,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// A line a task starts from (a planned session's Start, Make It a Task): what the task is asked.
     func prefill(_ text: String, planLine: String?, product: ProductRegister.Delegation?) {
         guard panel != nil else { return }
+        leaveDraft(draft)
         self.planLine = planLine
         self.product = product
         if product != nil { planFeature = nil }
@@ -590,6 +611,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             branchIsEdited = true
         }
         self.proposedBy = proposedBy
+        showsOptions = true
         // Its Lead hears about tasks in its own space only.
         rebuildRepositoryPopup()
         updateForSubtask()
@@ -623,6 +645,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             info.templates.firstIndex { $0.name.caseInsensitiveCompare(name) == .orderedSame }.map { $0 + 1 }
         } ?? 0)
         templatePopup.isEnabled = !isStarting
+        if noTaskReason != nil { showsOptions = true }
         refresh()
     }
 
@@ -651,13 +674,29 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         }
     }
 
-    /// The suggestion's description, ready to start or edit.
     @objc func suggestionClicked(_ sender: NSButton) {
         guard let suggestion = suggestions[safe: sender.tag], !isStarting else { return }
-        descriptionView.string = suggestion.description
-        descriptionView.setSelectedRange(NSRange(location: (suggestion.description as NSString).length, length: 0))
+        suggestedText = suggestion.description
+        fill(suggestion.description)
+    }
+
+    /// A text ready to start or edit: a suggestion's, or the space's draft.
+    func fill(_ text: String) {
+        descriptionView.string = text
+        descriptionView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        descriptionView.scrollRangeToVisible(descriptionView.selectedRange())
         panel?.makeFirstResponder(descriptionView)
         textDidChange(Notification(name: NSText.didChangeNotification, object: descriptionView))
+    }
+
+    private func leaveDraft(_ text: String?) {
+        guard proposal == nil, planLine == nil, product == nil, subtaskParentID == nil else { return }
+        onDraft?(text)
+    }
+
+    /// The text to give back: none when blank, or a suggestion's untouched.
+    private var draft: String? {
+        taskText.isEmpty || taskText == suggestedText ? nil : descriptionView.string
     }
 
     /// "Explain this project" as its chip fills it in, word for word: in a
@@ -677,6 +716,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             return dismiss()
         case .failed(let error):
             message = error
+            showsOptions = true
         case .fetchFailed(let error):
             let branch = info?.target?.remoteBranchName ?? "origin’s branch"
             message = "Couldn’t fetch \(branch): \(error)\nStart again to start from \(branch) as last fetched."
@@ -728,11 +768,13 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             guard subtaskParentID == nil else { return NSSound.beep() }
             let open = onOpenShell
             let repository = selectedRepository
+            leaveDraft(nil)
             dismiss()
             open?(repository)
             return
         }
         guard let request = draftRequest() else { return }
+        leaveDraft(nil)
         restoreReturnKey()
         hideError()
         isStarting = true
@@ -744,6 +786,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         if isStarting { return hide() }
         let declined = onDeclineProposal
         onDeclineProposal = nil
+        leaveDraft(draft)
         dismiss()
         declined?()
     }
@@ -752,12 +795,22 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         guard !isStarting else { return }
         let open = onExistingBranch
         let repository = selectedRepository
+        leaveDraft(draft)
         dismiss()
         open?(repository)
     }
 
     @objc func editBranchAction(_ sender: Any?) {
         beginEditingBranch()
+    }
+
+    @objc func optionsAction(_ sender: Any?) {
+        showsOptions.toggle()
+        // Not left in a field that is folded away.
+        if !showsOptions, let focused = panel?.firstResponder as? NSView, focused.isDescendant(of: optionsBox) {
+            panel?.makeFirstResponder(descriptionView)
+        }
+        refresh()
     }
 
     @objc func subtaskToggled(_ sender: Any?) {
@@ -915,7 +968,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             // After the prefill that follows `show`: a description filled in
             // (a proposal, a plan line) or a sub-task never shows them.
             DispatchQueue.main.async { [weak self] in
-                guard let self, !read.isCancelled, descriptionView.string.isEmpty, subtaskParentID == nil else { return }
+                guard let self, !read.isCancelled, ["", keptDraft].contains(descriptionView.string), subtaskParentID == nil else { return }
                 onReadSuggestions?(repository, read)
             }
         }
@@ -990,7 +1043,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         request.product = opensInSheetSpace ? product : nil
         request.productStart = opensInSheetSpace ? productStart : nil
         request.planFeature = opensInSheetSpace && planLine == nil && subtaskParentID == nil ? planFeature : nil
-        request.usesChrome = selectedAgent == .claude && chromeCheckbox.state == .on
+        request.usesChrome = usesChrome
         request.effort = selectedEffort
         request.readOnly = isReadOnly
         if let proposal, taskText.firstLine == (proposal.options.title ?? proposal.description.firstLine) {
@@ -1020,6 +1073,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     private func beginEditingBranch() {
         guard panel != nil else { return }
+        showsOptions = true
         isEditingBranch = true
         refresh()
         panel?.makeFirstResponder(branchField)
@@ -1090,12 +1144,36 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         return "from the checkout’s \(head): origin has no default branch"
     }
 
-    /// The line under the popups, and what it holds.
+    /// What a task gets, while Options is folded, with nothing typed too (the
+    /// placeholder says that Return opens a shell). Nil when the line has
+    /// something else to say: why no task can start, or that one is starting.
+    private func summary(_ destination: Destination?) -> String? {
+        guard !isStarting, noTaskReason == nil, !taskText.isEmpty || (descriptionView.string.isEmpty && subtaskParentID == nil) else { return nil }
+        let place: [String?]
+        switch destination {
+        case .folder(let parent)?: place = [branchIsEdited ? NewTask.cleanedFolderName(branch) : nil, folderPlaceText(parent)]
+        case .worktree(let target)?: place = ["\(branchIsEdited ? branch : "new branch") \(startText(target))"]
+        case nil: place = ["reading the repository…"]
+        }
+        let options = [
+            selectedRepository?.name, selectedAgent.productName, selectedModel == nil ? nil : modelPopup.titleOfSelectedItem,
+            selectedEffort.map { "\($0.title) effort" }, selectedTemplate?.name, usesChrome ? "Chrome" : nil
+        ]
+        let limits = [
+            isReadOnly ? NiruxShellView.readOnlyModeName(of: selectedAgent) : nil,
+            !reportCheckbox.isHidden && reportCheckbox.state == .off ? "not reported to the Lead" : nil
+        ]
+        return (options + place + limits).compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The line and what it holds, summed up while Options is folded.
     private func refresh() {
         guard panel != nil else { return }
         updateBranchSuggestion()
         let destination = destination
         placeholderLabel.isHidden = !descriptionView.string.isEmpty
+        placeholderLabel.stringValue = subtaskParentID == nil
+            ? "Describe a task, or press Return for a shell. ⇧Return adds a line." : "Describe a task. ⇧Return adds a line."
         let offers = descriptionView.string.isEmpty && subtaskParentID == nil && !isStarting
         suggestionButtons.forEach { $0.isHidden = !offers }
         updateForSubtask()
@@ -1170,6 +1248,14 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         } else {
             setLine("\(branch.isEmpty ? "No branch name" : branch)  ·  reading the repository…", secondary)
         }
+        // Only a task's Claude reads it: nothing typed opens a shell.
+        chromeCheckbox.isHidden = selectedAgent != .claude || taskText.isEmpty
+        effortPopup.isHidden = !AgentEffort.agents.contains(selectedAgent) || taskText.isEmpty
+        summaryLabel.attributedStringValue = summary(destination).map { Self.line($0, secondary) } ?? lineLabel.attributedStringValue
+        summaryLabel.isHidden = showsOptions
+        optionsBox.isHidden = !showsOptions
+        optionsButton.image = NSImage(systemSymbolName: showsOptions ? Theme.Symbol.fold : Theme.Symbol.unfold, accessibilityDescription: nil)
+        optionsButton.setAccessibilityExpanded(showsOptions)
         lineLabel.isHidden = showsField
         branchField.isHidden = !showsField
         fromLabel.isHidden = !showsField
@@ -1179,14 +1265,15 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                 + "\(tasksFolder.tildePath(home: homeFolder)) and trust it."
         }
         trustHint.isHidden = !showsHint
-        // Only a task's Claude reads it: nothing typed opens a shell.
-        chromeCheckbox.isHidden = selectedAgent != .claude || taskText.isEmpty
-        effortPopup.isHidden = !AgentEffort.agents.contains(selectedAgent) || taskText.isEmpty
         layout()
     }
 
     private func setLine(_ text: String, _ color: NSColor) {
-        lineLabel.attributedStringValue = NSAttributedString(string: text, attributes: [.font: Theme.Font.body, .foregroundColor: color])
+        lineLabel.attributedStringValue = Self.line(text, color)
+    }
+
+    private static func line(_ text: String, _ color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: Theme.Font.body, .foregroundColor: color])
     }
 
     /// Git's error can run to pages (a hook's output): its end, which says
@@ -1365,6 +1452,48 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         }
         y += 108 + 14
 
+        if showsOptions {
+            let height = layoutOptions(margin: margin, inner: inner)
+            optionsBox.frame = NSRect(x: 0, y: y, width: Self.width, height: height)
+            y += height
+        } else {
+            let height = max(18, Self.wrappedHeight(of: summaryLabel, width: inner))
+            summaryLabel.frame = NSRect(x: margin, y: y, width: inner, height: height)
+            y += height + 12
+        }
+
+        if !trustHint.isHidden {
+            let height = Self.wrappedHeight(of: trustHint, width: inner)
+            trustHint.frame = NSRect(x: margin, y: y - 6, width: inner, height: height)
+            y += height + 6
+        }
+
+        if !subtaskCheckbox.isHidden {
+            // Its own width: a click beside it doesn't toggle it.
+            subtaskCheckbox.frame = NSRect(x: margin - 2, y: y, width: min(inner, ceil(subtaskCheckbox.fittingSize.width)), height: 18)
+            y += 18 + 12
+        }
+
+        if !errorLabel.isHidden {
+            let height = Self.wrappedHeight(of: errorLabel, width: inner)
+            errorLabel.frame = NSRect(x: margin, y: y, width: inner, height: height)
+            y += height + 12
+        }
+
+        y += 6
+        optionsButton.frame = NSRect(x: margin, y: y + 4, width: ceil(optionsButton.fittingSize.width), height: 22)
+        startButton.frame = NSRect(x: Self.width - margin - 96, y: y, width: 96, height: 30)
+        cancelButton.frame = NSRect(x: startButton.frame.minX - 8 - 96, y: y, width: 96, height: 30)
+        y += 30 + 18
+
+        panel.setContentSize(NSSize(width: Self.width, height: y))
+        content.frame = NSRect(x: 0, y: 0, width: Self.width, height: y)
+        panel.recalculateKeyViewLoop()
+    }
+
+    /// Places the options from the top of their box, and returns its height.
+    private func layoutOptions(margin: CGFloat, inner: CGFloat) -> CGFloat {
+        var y: CGFloat = 0
         for row in [[repositoryPopup, spacePopup, templatePopup], [agentPopup, effortPopup, modelPopup]] {
             let popups = row.filter { !$0.isHidden }
             guard !popups.isEmpty else { continue }
@@ -1389,21 +1518,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         fromLabel.frame = NSRect(x: margin + fieldWidth + 10, y: y + 3, width: inner - fieldWidth - 10, height: 18)
         y += max(22, lineHeight + 4) + 12
 
-        if !trustHint.isHidden {
-            let height = Self.wrappedHeight(of: trustHint, width: inner)
-            trustHint.frame = NSRect(x: margin, y: y - 6, width: inner, height: height)
-            y += height + 6
-        }
-
         if !chromeCheckbox.isHidden {
             // Its own width: a click beside it doesn't toggle it.
             chromeCheckbox.frame = NSRect(x: margin - 2, y: y, width: min(inner, ceil(chromeCheckbox.fittingSize.width)), height: 18)
-            y += 18 + 12
-        }
-
-        if !subtaskCheckbox.isHidden {
-            // Its own width: a click beside it doesn't toggle it.
-            subtaskCheckbox.frame = NSRect(x: margin - 2, y: y, width: min(inner, ceil(subtaskCheckbox.fittingSize.width)), height: 18)
             y += 18 + 12
         }
 
@@ -1415,22 +1532,11 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             y += 20 + hintHeight + 12
         }
 
-        if !errorLabel.isHidden {
-            let height = Self.wrappedHeight(of: errorLabel, width: inner)
-            errorLabel.frame = NSRect(x: margin, y: y, width: inner, height: height)
-            y += height + 12
+        if !existingBranchButton.isHidden {
+            existingBranchButton.frame = NSRect(x: margin, y: y, width: ceil(existingBranchButton.fittingSize.width), height: 22)
+            y += 22 + 12
         }
-
-        y += 6
-        let existingWidth = ceil(existingBranchButton.fittingSize.width)
-        existingBranchButton.frame = NSRect(x: margin, y: y + 4, width: existingWidth, height: 22)
-        startButton.frame = NSRect(x: Self.width - margin - 96, y: y, width: 96, height: 30)
-        cancelButton.frame = NSRect(x: startButton.frame.minX - 8 - 96, y: y, width: 96, height: 30)
-        y += 30 + 18
-
-        panel.setContentSize(NSSize(width: Self.width, height: y))
-        content.frame = NSRect(x: 0, y: 0, width: Self.width, height: y)
-        panel.recalculateKeyViewLoop()
+        return y
     }
 
     private static func wrappedHeight(of label: NSTextField, width: CGFloat) -> CGFloat {
@@ -1515,9 +1621,11 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         templatePopup.isEnabled = false
         templatePopup.setAccessibilityLabel("Template")
 
-        lineLabel.lineBreakMode = .byTruncatingTail
-        lineLabel.maximumNumberOfLines = 2
-        lineLabel.cell?.wraps = true
+        for label in [summaryLabel, lineLabel] {
+            label.lineBreakMode = .byTruncatingTail
+            label.maximumNumberOfLines = 2
+            label.cell?.wraps = true
+        }
         branchField.font = Theme.Font.code
         branchField.placeholderString = "feat/… or fix/…"
         branchField.usesSingleLineMode = true
@@ -1528,7 +1636,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         fromLabel.lineBreakMode = .byTruncatingTail
         for (button, action) in [
             (editBranchButton, #selector(editBranchAction(_:))),
-            (existingBranchButton, #selector(existingBranchAction(_:)))
+            (existingBranchButton, #selector(existingBranchAction(_:))),
+            (optionsButton, #selector(optionsAction(_:)))
         ] {
             button.isBordered = false
             button.attributedTitle = NSAttributedString(string: button.title, attributes: [
@@ -1538,6 +1647,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             button.action = action
         }
         editBranchButton.setAccessibilityLabel("Edit Branch")
+        optionsButton.imagePosition = .imageTrailing
+        optionsButton.contentTintColor = Theme.Color.accent
         trustHint.font = Theme.Font.caption
         trustHint.textColor = Theme.Color.textSecondary
         trustHint.isSelectable = false
@@ -1558,9 +1669,13 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         startButton.keyEquivalent = "\r"
 
         content.subviews.forEach { $0.removeFromSuperview() }
+        let options: [NSView] = [
+            repositoryPopup, spacePopup, agentPopup, effortPopup, modelPopup, templatePopup, lineLabel, editBranchButton,
+            branchField, fromLabel, chromeCheckbox, reportCheckbox, reportHint, existingBranchButton
+        ]
+        options.forEach(optionsBox.addSubview)
         let views: [NSView] = [
-            headingLabel, descriptionBox, repositoryPopup, spacePopup, agentPopup, effortPopup, modelPopup, templatePopup, lineLabel, editBranchButton,
-            branchField, fromLabel, trustHint, chromeCheckbox, subtaskCheckbox, reportCheckbox, reportHint, errorLabel, existingBranchButton,
+            headingLabel, descriptionBox, summaryLabel, optionsBox, trustHint, subtaskCheckbox, errorLabel, optionsButton,
             cancelButton, startButton
         ]
         views.forEach(content.addSubview)
