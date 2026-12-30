@@ -59,8 +59,8 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertTrue(lead.contains("never tell a task to merge the base branch unless its pull request conflicts, the queue left it "
             + "out of a red train, or it builds on what just landed"))
         XCTAssertTrue(lead.contains("Use standard where the repository can't take a train"))
-        XCTAssertTrue(NiruxMCPServer.taskInstructions.contains("When Nirux's merge queue lands your pull request, merge the base "
-            + "branch into yours only when it conflicts, the queue left it out of a red train, or you build on what just landed"))
+        XCTAssertTrue(NiruxMCPServer.taskInstructions.contains("To merge your pull request, queue_pull_request, not gh, unless there is no queue. "
+            + "Merge the base branch into yours only when it conflicts, the queue left it out of a red train, or you build on what just landed"))
         XCTAssertFalse(LeadTools.afterDescription.contains("merge origin/main"), "tell's after example builds on what landed instead")
     }
 

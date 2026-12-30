@@ -135,6 +135,18 @@ A sheet titled "New in <space>":
 - A large description field. Return with text starts a task; Return with an
   empty field opens a plain workspace (a shell in the default anchor's main
   checkout, or `~` without anchors).
+- **Options** holds the rest of this list, the Sub-task checkbox aside. It is
+  folded at each opening, under one line that says what a task gets: "nirux ·
+  Claude Code · new branch from origin/main", with the model, effort,
+  template, branch name and Chrome once chosen, and whether the Lead is left
+  out. While the field is empty, its
+  placeholder says that Return opens a shell. Options opens by itself when
+  something needs the user: the first task's repository, one no task can
+  start from, a new one's space, a branch to name, a proposal to read.
+- **The text is kept.** Cancel, Escape and Existing Branch… leave what the user
+  typed to the space's next sheet, until it is started or cleared, or Nirux
+  quits. A proposal's text, a plan line's, a product's or a sub-task's is not
+  theirs: it is never kept, nor does it replace the text that is.
 - **Repository** popup, the default preselected: the space's repositories
   and folders, then "No Repository" (a task in a folder of its own), then
   "Choose Repository…", "Clone from GitHub…" and "New Project…". **Agent**
@@ -420,6 +432,10 @@ New flow, built on the guarded typing `tell` already uses
     the train runs them on its code. A proposal that
     needs manual review opens the confirmation sheet. An open sheet, a running
     queue or a selection changed during preflight prevents replacement.
+  - `queue_pull_request()` is a task's, not the Lead's: its own branch's pull
+    request, for the next train where **Allow tasks to queue their own pull
+    request** is on, else as a proposal ([Project Board](project-board.md),
+    section 3.12).
   - `merge_queue_status(repo?)` reports the phase, cadence, current step,
     remaining PRs, Board selection, Lead setting (including whether local
     review is required for auto-start), build eligibility and last

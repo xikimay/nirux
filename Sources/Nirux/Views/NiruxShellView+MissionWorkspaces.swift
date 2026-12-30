@@ -287,6 +287,7 @@ extension NiruxShellView {
     @discardableResult
     func typeMissionMessages(seenAtPrompt: UUID? = nil) -> TypedOnSight? {
         typeAgainOnceOffersDrew()
+        queueSquadMail()
         var onSight = typeLeadNotices(seenAtPrompt: seenAtPrompt)
         typeRuleDecisions()
         let handoffsEnabled = Self.currentMissionHandoffsEnabled()
@@ -779,7 +780,7 @@ extension NiruxShellView {
         let notices = pendingLeadNotices
         pendingLeadNotices.removeAll()
         for notice in notices {
-            guard now - notice.queuedAt < MissionEventCLI.parentMessageLifetime,
+            guard now - notice.queuedAt < notice.lifetime,
                   let workspace = workspaces.first(where: { $0.id == notice.workspaceID && !$0.isClosing }),
                   let column = workspace.columns.first(where: { $0.agentUUID == notice.agentUUID })
             else {
@@ -805,13 +806,19 @@ extension NiruxShellView {
                 }
             }
             // Asked whatever agent runs: one that isn't its claude takes a
-            // letter back, or leaves it to the claim being settled.
+            // letter back, or leaves it to the claim being settled. So does
+            // a squad that waits for the user.
+            let isHeld = workspace.squad?.holds(notice.id) == true
             if leaveToHook(
-                notice.waitID, sentTo: notice.forSessionID, in: column, foreground: process, places: places, now: now, enabled: hooksOn,
-                text: { notice.text }
+                notice.waitID, sentTo: notice.forSessionID, in: column, foreground: process, places: places, now: now,
+                enabled: hooksOn && !isHeld, text: { notice.text }
             ) {
                 pendingLeadNotices.append(notice)
                 if column.id == seenAtPrompt, onSight == nil { onSight = .typed }
+                continue
+            }
+            if isHeld {
+                pendingLeadNotices.append(notice)
                 continue
             }
             if agent == .codex {
@@ -820,6 +827,7 @@ extension NiruxShellView {
                               now: now, title: workspace.title, sender: nil) { [weak self] outcome in
                     if case .refused = outcome { return }
                     self?.pendingLeadNotices.removeAll { $0 == notice }
+                    self?.noteTaken(notice)
                     self?.letterTyped(notice.waitID)
                 }
                 continue
@@ -831,9 +839,14 @@ extension NiruxShellView {
                 continue
             }
             let lead = MissionPromptText.quoted(workspace.title)
+            missionWaits.typing.insert(notice.id)
             typeMissionPrompt(paste, into: pty, keepingInFront: process.instance) { [weak self] typed in
                 guard let self else { return }
-                if typed == .left { self.pendingLeadNotices.append(notice) } else { self.letterTyped(notice.waitID) }
+                self.missionWaits.typing.remove(notice.id)
+                if typed == .left { self.pendingLeadNotices.append(notice) } else {
+                    self.noteTaken(notice)
+                    self.letterTyped(notice.waitID)
+                }
                 self.reportUnsent(typed, what: "a message", for: lead, telling: nil)
                 if typed == .sent, agent == .agy {
                     self.checkStarted(process.instance, in: pty, since: now) { shell in
@@ -947,7 +960,7 @@ private enum DeliveredHandovers {
 /// A line for a Lead (see `NiruxShellView.pendingLeadNotices`).
 struct LeadNotice: Equatable {
     /// Its own: notices queued in one instant (a relaunch's) share a mailbox.
-    let id = UUID().uuidString
+    var id = UUID().uuidString
     var waitID: String { Self.idPrefix + id }
     private static let idPrefix = "notice-"
 
@@ -964,6 +977,8 @@ struct LeadNotice: Equatable {
     /// Only this Claude conversation takes it (a relaunch's resumed one):
     /// a fresh `claude` after a failed resume doesn't. Nil: any.
     var forSessionID: String?
+    /// How long it waits for a free prompt.
+    var lifetime = MissionEventCLI.parentMessageLifetime
 
     /// Whether the agent started at `agentStartedAt` (nil: not known)
     /// takes it.

@@ -12,6 +12,6 @@ Run coding agents in parallel on your Mac. Each task in a repository gets its ow
 
 1. Unzip the nightly build (alpha) and move `Nirux.app` to `/Applications`.
 2. Open Nirux, choose **Space › New Space…** and add your repository.
-3. Press **⌘N**, describe a task, choose your agent and press **Return**.
+3. Press **⌘N**, describe a task and press **Return**. To choose another agent, open **Options**.
 
 <a name="agent-status-hooks"></a>To track sessions, Nirux adds [status hooks](docs/agent-status.md#status-hooks) to the global settings of Claude Code, Codex and Antigravity (after its first use), without replacing your own hooks.

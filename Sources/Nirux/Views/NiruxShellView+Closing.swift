@@ -19,7 +19,8 @@ extension NiruxShellView {
     }
 
     func closeActiveColumn() {
-        guard let workspace = activeWorkspace,
+        // A squad's thread stays: ⌘W there closes no agent.
+        guard let workspace = activeWorkspace, !workspace.isThreadFocused,
               let closingColumn = workspace.columns[safe: workspace.focusedIndex],
               !closingColumn.isClosing // repeat ⌘W during its exit animation
         else { return }

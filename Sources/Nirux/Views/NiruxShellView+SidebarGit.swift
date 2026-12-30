@@ -43,7 +43,7 @@ extension NiruxShellView {
             if isActive, isSidebarExpanded, userIsThere, workspace.last?.read() == true { readALast = true }
             let leadTerminal = workspace.leadTerminal
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
-                let isInFront = place == nil && colIndex == workspace.focusedIndex && isActive
+                let isInFront = place == nil && colIndex == workspace.keyboardIndex && isActive
                 // The view of one of its agents hides the terminal.
                 let isUserFocused = isInFront && col.agentView == nil
                 // Its question read on screen: its column in front, the
@@ -237,7 +237,8 @@ extension NiruxShellView {
             dialog: showsDialog ? dialog?.dialog : nil,
             waitingMessages: waitingMessages,
             id: col.id,
-            agents: activity.map { sidebarAgents(of: col, in: workspace, foreground: agentProcess, main: $0) } ?? []
+            agents: activity.map { sidebarAgents(of: col, in: workspace, foreground: agentProcess, main: $0) } ?? [],
+            isInSquad: workspace.isInSquad(col)
         )
     }
 
@@ -332,7 +333,7 @@ extension NiruxShellView {
                       mergedCleanup: mergedCleanupOffer(workspaceIndex: index),
                       isLead: workspace.isLead,
                       parentTitle: parentTitle,
-                      statusLine: turnStatusEnabled ? workspace.statusLine : nil,
+                      statusLine: turnStatusEnabled || workspace.squad != nil ? workspace.statusLine : nil,
                       turnStatusLine: turnStatusEnabled ? workspace.turnStatusLine : nil,
                       leadReview: workspace.isLead ? leadReview(inSpace: workspace.profileID) : LeadReview(),
                       dailyPassNote: workspace.isLead ? dailyPassNote(inSpace: workspace.profileID) : nil,
@@ -413,6 +414,7 @@ extension NiruxShellView {
     private func updateColumnHeaders(infos: [WorkspaceInfo], blockedWaits: [ObjectIdentifier: AgentWait], now: TimeInterval) {
         for info in infos {
             guard let workspace = workspaces[safe: info.index] else { continue }
+            showSquadAtWork(in: workspace, columns: info.columns)
             for column in info.columns {
                 guard let state = workspace.columns[safe: column.index], state.pty != nil else { continue }
                 state.updateHeaderAgentState(column, wait: blockedWaits[ObjectIdentifier(state)], now: now, station: info.station)
@@ -470,7 +472,7 @@ extension NiruxShellView {
             if let wait = blockedWaits[ObjectIdentifier(column)], wait.blocks(whileStatus: status) {
                 signals.append(wait.reason.signal)
             }
-            if status == .needsAttention { signals.append(AttentionSignal.of(pty.agentAttentionReason)) }
+            if status == .needsAttention, !workspace.isBetweenSquadTurns(column) { signals.append(AttentionSignal.of(pty.agentAttentionReason)) }
         }
         if let notification = workspace.notification { signals.append(notification) }
         // A kept agent's first question to another waits for the user's Allow on its card.
@@ -489,7 +491,7 @@ extension NiruxShellView {
                 || workspace.columns.contains { column in
                     Self.countsInDockBadge(
                         agentState: column.pty?.cachedAgentState, reason: column.pty?.agentAttentionReason,
-                        isQuietTurnEnd: column.pty?.isQuietTurnEnd ?? false,
+                        isQuietTurnEnd: column.pty?.isQuietTurnEnd ?? false || workspace.isBetweenSquadTurns(column),
                         missionQuestion: missionQuestions[ObjectIdentifier(column)]
                     ) || column.pty?.agentTrustPrompt(foreground: foregroundProcesses[ObjectIdentifier(column)]) != nil
                 }

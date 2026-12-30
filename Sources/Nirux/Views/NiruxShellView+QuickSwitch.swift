@@ -116,7 +116,7 @@ extension NiruxShellView {
         let isActive = index == activeWSIndex
         let columns = workspace.columns.enumerated().map { colIndex, col in
             sidebarColumnInfo(
-                col, at: colIndex, in: workspace, isUserFocused: colIndex == workspace.focusedIndex && isActive,
+                col, at: colIndex, in: workspace, isUserFocused: colIndex == workspace.keyboardIndex && isActive,
                 agentStatus: col.pty?.cachedAgentState ?? .idle, foregroundProcess: col.pty?.foregroundProcess(snapshot: snapshot),
                 approvalHold: nil, missionQuestion: nil, showsDialog: false, snapshot: snapshot, now: now
             )

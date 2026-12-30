@@ -31,6 +31,27 @@
 \* after an hour). Passes and claim checks run whenever they can (in Nirux,
 \* hook events and timers start them). Not modeled: another session id
 \* (/clear, /resume), other messages and columns.
+\*
+\* Nor a squad's mail (docs/design/squads.md): it travels as a Lead's notice
+\* and changes no step of a Mission message. The same steps hold for it, its
+\* store being its squad in state.json, where a mail is pending until
+\* noteTaken:
+\* - It never expires. A relaunch queues it again under its id before any pass
+\*   (sendSquadMailAgain): its letter is where the last run left it, as after
+\*   Launch.
+\* - queueSquadMail records a mail neither queued nor being typed. A pass, or a
+\*   typing that ended, puts back what still waits before anything else runs,
+\*   so out of both means delivered, left unsent with the user told
+\*   (reportUnsent), or its agent's column gone.
+\* - While its squad waits for the user, nothing is posted, and a letter is
+\*   taken back from an armed waiter too: Retract's rename, which a waiter
+\*   armed after Decide meets as well. It stays owed, and is typed once they go
+\*   on: a wait like the one for a free prompt.
+\* - noteTaken saves before the claim or the letter goes, as CheckEnd and
+\*   TypeRecord do. A save that failed has no recordLater: the next one records
+\*   it, and a crash before that sends the mail again, claimed or typed, as in
+\*   _Buggy_TypedStoreFails.
+\* Not modeled for it either: a squad closed, then brought back by Undo.
 EXTENDS Naturals
 
 CONSTANTS

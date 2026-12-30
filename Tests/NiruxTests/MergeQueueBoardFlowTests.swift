@@ -211,9 +211,9 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     /// Pull requests a Lead may queue in a train without a sheet, by number,
     /// at these heads on the base's tip.
-    private static func addReady(_ heads: [Int: String], to world: inout MQ.World) {
+    private static func addReady(_ heads: [Int: String], branches: [Int: String] = [:], to world: inout MQ.World) {
         for (number, head) in heads {
-            world.pullRequests[number] = MQ.pullRequest(number, head: head, diffBase: world.mainTip, baseTip: world.mainTip)
+            world.pullRequests[number] = MQ.pullRequest(number, head: head, branch: branches[number], diffBase: world.mainTip, baseTip: world.mainTip)
             world.details[number] = MergeQueue.PullRequestDetails(title: "Change \(number)", files: ["Sources/\(number).swift"],
                 hasMoreFiles: false, head: head, baseBranch: "main", allPathsKnown: true,
                 changedFiles: 1, number: number, diffBase: world.mainTip, baseTip: world.mainTip)
@@ -382,7 +382,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         let started = try callQueueTool(ask, shell: shell)
         XCTAssertFalse(started.isError, started.text)
         XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
-        XCTAssertEqual(queue.engine?.startedByLead, true)
+        XCTAssertEqual(queue.engine?.startedBy, .lead)
     }
 
     /// Killed, or crashed: no one stopped the queue or was asked to.
@@ -482,6 +482,470 @@ final class MergeQueueBoardFlowTests: XCTestCase {
                 XCTAssertFalse(queue.isRunning)
             }
         }
+    }
+
+    // MARK: - queue_pull_request
+
+    /// The space's tasks on feat/login (#12) and feat/api (#14), both pushed, reviewed and green, beside a Lead whose own switch is on.
+    @MainActor
+    private func withTasks(
+        allowed: Bool = true, _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, FakeQueueClient) throws -> Void
+    ) throws {
+        let client = FakeQueueClient()
+        try withBoard(queueClient: client) { shell, board in
+            let folder = root + "/widgets.feat-api"
+            try BoardConfigSuggestionsTests.git(["worktree", "add", "-q", "-b", "feat/api", folder], at: root + "/widgets")
+            try BoardConfigSuggestionsTests.git(["commit", "-q", "--allow-empty", "-m", "api"], at: folder)
+            shell.addWorkspace(title: "api", cwd: folder, profileID: board.projectID)
+            var ready = MQ.World()
+            for (number, title) in [(12, "login"), (14, "api")] {
+                let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
+                let head = try BoardConfigSuggestionsTests.git(["rev-parse", "HEAD"], at: task.cwd).trimmingCharacters(in: .whitespacesAndNewlines)
+                Self.addReady([number: head], branches: [number: "feat/\(title)"], to: &ready)
+                Self.review(task, on: "feat/\(title)")
+            }
+            ready.unscriptedComposition = .notFetched("offline")
+            client.update { $0 = ready }
+            try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" }).isLead = true
+            shell.changeSpaceDefaults(spaceID: board.projectID) {
+                $0.leadStartsMergeQueue = true
+                $0.tasksQueuePullRequests = allowed ? true : nil
+            }
+            try body(shell, board, shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets), client)
+        }
+    }
+
+    @MainActor
+    private static func review(_ task: WorkspaceState, on branch: String) {
+        for pass in BoardStages.Rules().requiredReviews { task.reviewRuns[pass] = ReviewRun(head: a, at: 1, branch: branch) }
+    }
+
+    @MainActor
+    private func queueOwn(_ title: String, by agentUUID: String? = nil, shell: NiruxShellView) throws -> (text: String, isError: Bool) {
+        let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
+        // As `git push -u` leaves it.
+        try BoardConfigSuggestionsTests.git(["config", "branch.feat/\(title).remote", "origin"], at: task.cwd)
+        let request = LeadChannel.Request(id: UUID().uuidString, tool: TaskTools.queuePullRequest, arguments: "{}", workspaceID: task.id,
+                                          agentUUID: try XCTUnwrap(agentUUID ?? task.columns.compactMap(\.agentUUID).first),
+                                          createdAt: Date().timeIntervalSince1970)
+        var result: (String, Bool)?
+        shell.handleLeadRequest(request) { result = ($0, $1) }
+        waitUntil("queue_pull_request answered") { result != nil }
+        return try XCTUnwrap(result)
+    }
+
+    /// The pass of a status refresh, `minutes` from now.
+    @MainActor
+    private func passTaskQueues(_ shell: NiruxShellView, in minutes: Double) {
+        shell.runTaskQueues(now: Date().timeIntervalSince1970 + minutes * 60)
+        waitUntil("the pass") { shell.pendingQueuePreflights.isEmpty }
+    }
+
+    @MainActor
+    private func notices(to title: String, in shell: NiruxShellView) -> [String] {
+        let id = shell.workspaces.first { $0.title == title }?.id
+        return shell.pendingLeadNotices.filter { $0.workspaceID == id }.map(\.text)
+    }
+
+    /// What the user allowed the Lead says nothing of tasks.
+    @MainActor
+    func testATaskOnlyProposesItsPullRequestUntilTheSpaceLetsTasksQueue() throws {
+        try withTasks(allowed: false) { shell, board, queue, client in
+            client.update { $0.isSignedIn = false }
+            let unread = try queueOwn("login", shell: shell)
+            XCTAssertTrue(unread.isError, "nothing of it was checked")
+            XCTAssertEqual(queue.taskAsks, [])
+            client.update { $0.isSignedIn = true }
+            for _ in 0..<2 {
+                let proposed = try queueOwn("login", shell: shell)
+                XCTAssertFalse(proposed.isError, proposed.text)
+                XCTAssertTrue(proposed.text.hasPrefix("Proposed: #12 is in the list of acme/widgets’s merge queue"), proposed.text)
+            }
+            XCTAssertEqual(queue.selection, [12])
+            XCTAssertTrue(queue.nextList.isLeads)
+            XCTAssertEqual(notices(to: "widgets", in: shell).count, 1, "the Lead hears of it once")
+            passTaskQueues(shell, in: 60)
+            XCTAssertNil(queue.engine)
+            XCTAssertTrue(client.mutations.isEmpty)
+
+            shell.requestMergeQueueStart(board: board, section: nil)
+            let sheet = try XCTUnwrap(shell.mergeQueueConfirmation)
+            waitUntil("the sheet read GitHub") { sheet.confirmation != nil }
+            XCTAssertEqual(sheet.confirmation?.cadence, .train)
+            try click(try XCTUnwrap(sheet.startButton))
+            XCTAssertEqual(queue.engine?.startedBy, .user)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.queued])
+            XCTAssertEqual(queue.taskAsks.map(\.queuedBy), [.user], "no merge of the task's own")
+        }
+    }
+
+    @MainActor
+    func testTasksThatEndCloseTogetherShareOneTrain() throws {
+        try withTasks { shell, board, queue, client in
+            for title in ["login", "api"] {
+                let asked = try queueOwn(title, shell: shell)
+                XCTAssertFalse(asked.isError, asked.text)
+                XCTAssertTrue(asked.text.contains("leaves in the next train"), asked.text)
+            }
+            passTaskQueues(shell, in: 5)
+            XCTAssertNil(queue.engine, "others may come")
+            passTaskQueues(shell, in: 11)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [12, 14])
+            XCTAssertEqual(queue.engine?.cadence, .train)
+            XCTAssertEqual(queue.engine?.startedBy, .task)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.queued, .queued])
+            XCTAssertTrue(client.reads.contains(.pullRequestDetails(14, cadence: .train)))
+            XCTAssertNil(shell.mergeQueueConfirmation)
+            let again = try queueOwn("login", shell: shell)
+            XCTAssertTrue(again.text.contains("already in the running merge queue"), again.text)
+            queue.ask(MergeQueue.TaskAsk(number: 12, workspaceID: queue.taskAsks[0].workspaceID, agentUUID: "resumed", askedAt: 0, stage: .queued))
+            XCTAssertEqual(queue.taskAsks.map(\.queuedBy), [.task, .task])
+            let words = AgreementLog.shared.lines.load(spaceID: board.projectID).compactMap { line in
+                if case .note(let note) = line { note } else { nil }
+            }
+            XCTAssertEqual(words, [], "nothing here is the user's yes")
+        }
+    }
+
+    @MainActor
+    func testATasksPullRequestWaitsForTheTrainAfterTheOneRunning() throws {
+        try withRunningTrain { shell, board, queue, client in
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
+            Self.review(try XCTUnwrap(shell.workspaces.first { $0.title == "login" }), on: "feat/12")
+            let asked = try queueOwn("login", shell: shell)
+            XCTAssertTrue(asked.text.hasPrefix("#12 rides the train after the one running."), asked.text)
+            passTaskQueues(shell, in: 0)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
+            XCTAssertEqual(queue.engine?.addedByLead, true, "the Lead hears of its end")
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = nil }
+            let again = try queueOwn("login", shell: shell)
+            XCTAssertTrue(again.text.hasPrefix("#12 is already in the running merge queue"), again.text)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.queued])
+
+            // Pushed since: it would leave its train at the head it was confirmed at.
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
+            client.update { Self.addReady([12: MQ.sha("e")], to: &$0) }
+            let pushed = try queueOwn("login", shell: shell)
+            XCTAssertTrue(pushed.text.hasPrefix("#12 rides the train after the one running."), pushed.text)
+            passTaskQueues(shell, in: 0)
+            XCTAssertEqual(queue.engine?.entries.map(\.confirmedHead), [Self.b, MQ.sha("e")])
+        }
+    }
+
+    @MainActor
+    func testAPullRequestMergedElsewhereEndsItsAsk() throws {
+        try withTasks { shell, _, queue, client in
+            _ = try queueOwn("login", shell: shell)
+            client.update { $0.merge(12, as: MQ.sha("e")) }
+            passTaskQueues(shell, in: 11)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(queue.taskAsks, [])
+            XCTAssertEqual(queue.selection, [])
+            XCTAssertEqual(notices(to: "login", in: shell).filter { $0.contains("merged or closed outside the merge queue") }.count, 1)
+        }
+    }
+
+    @MainActor
+    func testATaskNeverTouchesTheListTheUserPrepares() throws {
+        try withTasks { shell, board, queue, _ in
+            shell.addToMergeQueue(14, board: board, section: nil)
+            let asked = try queueOwn("login", shell: shell)
+            XCTAssertTrue(asked.text.hasPrefix("#12 waits. The Board’s list is the user’s"), asked.text)
+            passTaskQueues(shell, in: 60)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(queue.selection, [14])
+            XCTAssertFalse(queue.nextList.isLeads)
+
+            shell.removeFromMergeQueue(14, board: board, section: nil)
+            passTaskQueues(shell, in: 0)
+            XCTAssertEqual(queue.selection, [12], "listed once the list is free")
+            shell.removeFromMergeQueue(12, board: board, section: nil)
+            XCTAssertEqual(queue.taskAsks, [], "the user took it out")
+            XCTAssertEqual(notices(to: "login", in: shell).filter { $0.contains("The user took #12 of acme/widgets out") }.count, 1)
+        }
+    }
+
+    @MainActor
+    func testAfterAStopTasksWaitForAPersonsStart() throws {
+        try withTasks { shell, _, queue, _ in
+            _ = try queueOwn("login", shell: shell)
+            passTaskQueues(shell, in: 11)
+            XCTAssertTrue(queue.isRunning)
+            queue.stop(byLead: true)
+            waitUntil("the queue stopped") { !queue.isRunning }
+            XCTAssertEqual(notices(to: "login", in: shell), [], "a person's word, theirs to tell")
+            let asked = try queueOwn("api", shell: shell)
+            XCTAssertTrue(asked.text.hasPrefix("#14 waits. The last queue stopped (user)"), asked.text)
+            passTaskQueues(shell, in: 60)
+            XCTAssertFalse(queue.isRunning)
+
+            let started = try callQueueTool(#"{"prs":[14],"cadence":"train"}"#, shell: shell)
+            XCTAssertFalse(started.isError, started.text)
+            passTaskQueues(shell, in: 60)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
+            queue.dropTaskAsks { _ in true }
+            passTaskQueues(shell, in: 61)
+            XCTAssertNil(shell.taskQueueHolds[queue.key], "the next hold is told anew")
+        }
+    }
+
+    @MainActor
+    func testNothingStartsOnceTheUserTakesThePermissionBack() throws {
+        try withTasks { shell, board, queue, _ in
+            _ = try queueOwn("login", shell: shell)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            // While the pass reads GitHub, then before the next one.
+            shell.runTaskQueues(now: Date().timeIntervalSince1970 + 11 * 60)
+            XCTAssertFalse(shell.pendingQueuePreflights.isEmpty)
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = nil }
+            waitUntil("the pass") { shell.pendingQueuePreflights.isEmpty }
+            XCTAssertNil(queue.engine)
+            passTaskQueues(shell, in: 60)
+            passTaskQueues(shell, in: 66)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            XCTAssertEqual(notices(to: "widgets", in: shell).filter { $0.contains("#12 of acme/widgets can’t leave by themselves") }.count, 1)
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
+            passTaskQueues(shell, in: 67)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [12], "allowed again")
+        }
+    }
+
+    /// A squad is one task: any of its agents asks for all, whatever its column, and one hears what became of it.
+    @MainActor
+    func testOneAgentOfASquadQueuesItsPullRequest() throws {
+        try withTasks { shell, _, queue, client in
+            let squad = try XCTUnwrap(shell.workspaces.first { $0.title == "login" })
+            squad.addColumn(cwd: squad.cwd)
+            let columns = squad.columns, uuids = try columns.map { try XCTUnwrap($0.agentUUID) }
+            squad.squad = Squad(shares: "Login", seats: zip(["Maker", "Critic"], uuids).map { (name: $0, role: "works", agentUUID: $1) })
+            _ = try queueOwn("login", by: uuids[0], shell: shell)
+            XCTAssertEqual(queue.taskAsks.map(\.agentUUID), [uuids[0]])
+
+            let agents = [AgentStandIn(), AgentStandIn()]
+            defer { agents.forEach { $0.remove() } }
+            let take = { (column: ColumnState, names: [AgentHookEvent.Name]) in
+                let pty = try XCTUnwrap(column.pty), snapshot = ProcessSnapshot()
+                let process = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
+                for name in names {
+                    let event = AgentHookEvent(kind: .claude, name: name, agentUUID: column.agentUUID, sessionID: column.agentUUID,
+                                               emitterProcess: process.instance, source: name == .sessionStart ? "startup" : nil,
+                                               timestamp: Date().timeIntervalSince1970)
+                    if name == .sessionStart { _ = column.admitClaudeHook(event, foregroundProcess: process, snapshot: snapshot) }
+                    _ = pty.applyAgentHook(event, isUserFocused: false)
+                }
+            }
+            let start = { (index: Int) in
+                columns[index].onAgentAttention = { _ in }
+                agents[index].launch(in: columns[index])
+                let pty = try XCTUnwrap(columns[index].pty)
+                waitUntil("its agent") { pty.runningAgent(snapshot: shell.shownReading()) == .claude }
+                try take(columns[index], [.sessionStart, .userPromptSubmit])
+            }
+            let fail = { (minutes: Double, times: Int) in
+                client.update { $0.checks[$0.pullRequests[12]?.headOid ?? ""] = MQ.checks(MQ.checkRun(id: 12, conclusion: "FAILURE")) }
+                self.passTaskQueues(shell, in: minutes)
+                waitUntil("the line in its prompt") {
+                    shell.typeMissionMessages()
+                    return agents[1].input.components(separatedBy: "#12 of acme/widgets couldn’t join the train").count == times + 1
+                }
+                client.update { $0.checks[$0.pullRequests[12]?.headOid ?? ""] = MQ.checks(MQ.checkRun(id: 12)) }
+            }
+            try start(1)
+            try take(columns[1], [.stop])
+            fail(11, 1)
+
+            _ = try queueOwn("login", by: uuids[0], shell: shell)
+            let asked = try queueOwn("login", by: uuids[1], shell: shell)
+            XCTAssertTrue(asked.text.contains(" A line comes when it is merged"), asked.text)
+            try start(0)
+            let second = try queueOwn("login", by: uuids[0], shell: shell)
+            XCTAssertTrue(second.text.contains("Critic asked first, and gets a line when"), second.text)
+            XCTAssertEqual(queue.taskAsks.map(\.agentUUID), [uuids[1]], "Maker no longer ran when Critic asked")
+
+            XCTAssertEqual(shell.mergeQueueBusyAgents(in: [squad.cwd.comparablePath], allWorktrees: []).count, 1, "Maker still works")
+            try take(columns[0], [.stop])
+            XCTAssertEqual(shell.mergeQueueBusyAgents(in: [squad.cwd.comparablePath], allWorktrees: []), [])
+
+            try take(columns[1], [.userPromptSubmit, .stop])
+            fail(11, 2)
+            XCTAssertEqual(agents[0].input, "")
+        }
+    }
+
+    /// A merge landed between two reads, or git failed on a folder: no fault of the pull request.
+    @MainActor
+    func testAReadingThatDoesntHoldTogetherIsReadAgain() throws {
+        try withTasks { shell, _, queue, client in
+            _ = try queueOwn("login", shell: shell)
+            let tip = MQ.World().mainTip
+            client.update { $0.mainTip = MQ.sha("f") }
+            passTaskQueues(shell, in: 11)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            client.update { $0.mainTip = tip }
+
+            let folder = try XCTUnwrap(shell.workspaces.first { $0.title == "login" }).cwd
+            let index = URL(fileURLWithPath: try BoardConfigSuggestionsTests.git(["rev-parse", "--path-format=absolute", "--git-path", "index"], at: folder)
+                .trimmingCharacters(in: .whitespacesAndNewlines))
+            let intact = try Data(contentsOf: index)
+            try Data("no index".utf8).write(to: index)
+            passTaskQueues(shell, in: 17)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            XCTAssertEqual(shell.taskQueueHolds[queue.key]?.reason.contains("can’t be checked"), true)
+            try intact.write(to: index)
+            passTaskQueues(shell, in: 23)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
+        }
+    }
+
+    @MainActor
+    func testTheLeadHearsOfAPullRequestWhoseTaskClosedBeforeItsTrain() throws {
+        try withTasks { shell, _, queue, _ in
+            _ = try queueOwn("login", shell: shell)
+            try XCTUnwrap(shell.workspaces.first { $0.title == "login" }).isInactive = true
+            passTaskQueues(shell, in: 11)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(queue.taskAsks, [])
+            XCTAssertEqual(notices(to: "widgets", in: shell).filter { $0.contains("queued #12 of acme/widgets was closed before its train") }.count, 1)
+        }
+    }
+
+    @MainActor
+    func testAnAskStaysWithTheQueueAnotherNiruxRuns() throws {
+        try withTasks { shell, _, queue, _ in
+            _ = try queueOwn("login", shell: shell)
+            guard shell.mergeQueueLockFolder.path.hasPrefix(root + "/") else { return XCTFail("the Mac's own locks") }
+            let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
+            defer { lock.release() }
+            var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(12, head: Self.a)], cadence: .train)
+            _ = engine.handle(.start, now: 0)
+            MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date()).save(to: try XCTUnwrap(queue.files?.state))
+            queue.queueTaskAsks([12], by: .task)
+            passTaskQueues(shell, in: 0)
+            XCTAssertTrue(queue.runsElsewhere)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.queued])
+        }
+    }
+
+    @MainActor
+    func testATrainLeavesWithoutThePullRequestThatCantRide() throws {
+        try withTasks { shell, _, queue, client in
+            for title in ["login", "api"] { _ = try queueOwn(title, shell: shell) }
+            client.update { $0.isSignedIn = false }
+            passTaskQueues(shell, in: 11)
+            XCTAssertNil(queue.engine)
+            XCTAssertNotNil(shell.taskQueueHolds[queue.key], "gh isn't asked again at each refresh")
+            client.update {
+                $0.isSignedIn = true
+                $0.baseRuns = [MQ.run(2, head: Self.a, conclusion: "failure")]
+            }
+            passTaskQueues(shell, in: 16)
+            XCTAssertNil(queue.engine, "main is red")
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due, .due])
+            let status = try callQueueTool("{}", tool: LeadTools.mergeQueueStatus, shell: shell).text
+            XCTAssertTrue(status.contains("Asked by their tasks: #12 (leaves by itself), #14 (leaves by itself). Waiting: The last nightly"), status)
+
+            client.update {
+                $0.baseRuns = [MQ.run(3, head: Self.a)]
+                $0.checks[$0.pullRequests[14]?.headOid ?? ""] = MQ.checks(MQ.checkRun(id: 14, conclusion: "FAILURE"))
+            }
+            passTaskQueues(shell, in: 17)
+            XCTAssertNil(queue.engine, "read again every five minutes only")
+            passTaskQueues(shell, in: 21)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
+            XCTAssertEqual(queue.selection, [12])
+            XCTAssertEqual(queue.taskAsks.map(\.number), [12])
+            XCTAssertEqual(notices(to: "api", in: shell).filter { $0.contains("#14 of acme/widgets couldn’t join") }.count, 1)
+            XCTAssertEqual(notices(to: "widgets", in: shell).filter { $0.contains("“api” isn’t running to read this: #14") }.count, 1)
+            let refused = try queueOwn("api", shell: shell)
+            XCTAssertTrue(refused.isError, refused.text)
+            XCTAssertTrue(refused.text.contains("isn’t green on #14"), refused.text)
+        }
+    }
+
+    /// A folder that left the branch is no way past its review.
+    @MainActor
+    func testATasksPullRequestNeedsItsCommitsAndItsReview() throws {
+        try withTasks { shell, _, queue, _ in
+            let login = try XCTUnwrap(shell.workspaces.first { $0.title == "login" })
+            try "draft".write(toFile: login.cwd + "/draft.txt", atomically: true, encoding: .utf8)
+            try BoardConfigSuggestionsTests.git(["add", "draft.txt"], at: login.cwd)
+            let uncommitted = try queueOwn("login", shell: shell)
+            XCTAssertTrue(uncommitted.isError, uncommitted.text)
+            XCTAssertTrue(uncommitted.text.hasSuffix("they can still queue #12 on the Board."), uncommitted.text)
+
+            login.reviewRuns = [:]
+            let unreviewed = try queueOwn("api", shell: shell)
+            XCTAssertFalse(unreviewed.isError, unreviewed.text)
+            try XCTUnwrap(shell.workspaces.first { $0.title == "api" }).reviewRuns = [:]
+            passTaskQueues(shell, in: 11)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(notices(to: "api", in: shell).filter { $0.contains("couldn’t join") }.count, 1)
+            let again = try queueOwn("api", shell: shell)
+            XCTAssertTrue(again.isError, again.text)
+            XCTAssertTrue(again.text.contains("No code review yet"), again.text)
+            XCTAssertEqual(queue.taskAsks, [])
+        }
+    }
+
+    @MainActor
+    func testOnlyAnOpenTaskOnThisMacQueuesItsPullRequest() throws {
+        try withTasks { shell, _, queue, _ in
+            let login = try XCTUnwrap(shell.workspaces.first { $0.title == "login" })
+            shell.addWorkspace(title: "linked", cwd: login.cwd, profileID: login.profileID, startedOutsideNirux: true)
+            let outside = try queueOwn("linked", shell: shell)
+            XCTAssertTrue(outside.isError)
+            XCTAssertTrue(outside.text.contains("can't queue a pull request"), outside.text)
+            login.isInactive = true
+            let archived = try queueOwn("login", shell: shell)
+            XCTAssertTrue(archived.isError)
+            login.isInactive = false
+            _ = try queueOwn("login", shell: shell)
+            login.isInactive = true
+            passTaskQueues(shell, in: 60)
+            XCTAssertNil(queue.engine, "archived since")
+            XCTAssertEqual(queue.taskAsks, [])
+        }
+    }
+
+    @MainActor
+    func testWhatATaskAskedOutlivesARelaunch() throws {
+        try withTasks { shell, _, _, _ in
+            _ = try queueOwn("login", shell: shell)
+            try relaunch(shell) { relaunched, queue in
+                XCTAssertEqual(queue.taskAsks.map(\.number), [12])
+                passTaskQueues(relaunched, in: 11)
+                XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
+                XCTAssertEqual(queue.engine?.startedBy, .task)
+            }
+        }
+    }
+
+    /// #14 lands, then its nightly fails before the train of #12.
+    @MainActor
+    func testATasksAgentHearsWhatBecameOfItsPullRequest() throws {
+        try withAdditionBehindTheLeadsTrain(nightly: "failure", beforeIt: { shell, board in
+            let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
+            guard let login = shell.workspaces.first(where: { $0.title == "login" }), let agent = login.columns.first?.agentUUID else { return }
+            for (number, stage) in [(14, MergeQueue.TaskAsk.Stage.queued), (12, .due)] {
+                queue.ask(.init(number: number, workspaceID: login.id, agentUUID: agent, askedAt: 1, stage: stage, queuedBy: .task))
+            }
+        }, { shell, board, queue, land in
+            land("the nightly failed") { !queue.isRunning }
+            let told = notices(to: "login", in: shell)
+            XCTAssertEqual(told.filter { $0.contains("#14 of acme/widgets is merged") }.count, 1, "\(told)")
+            XCTAssertEqual(told.filter { $0.contains("stopped (postMerge) before #12 merged") }.count, 1, "\(told)")
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
+            for minutes in [60.0, 62, 66, 72] { passTaskQueues(shell, in: minutes) }
+            XCTAssertFalse(queue.isRunning, "a queue that stopped by itself is the Lead’s or the user’s to start again")
+            XCTAssertEqual(shell.pendingLeadNotices.filter { $0.text.contains("#12 of acme/widgets can’t leave by themselves yet") }.count, 1)
+            let intents = AgreementLog.shared.lines.load(spaceID: board.projectID).compactMap { line in
+                if case .intent(let intent) = line { intent } else { nil }
+            }
+            XCTAssertEqual(intents.map(\.isAskedByTask), [true])
+        })
     }
 
     /// What Nirux tells the Lead agrees with what queue_merge answers.

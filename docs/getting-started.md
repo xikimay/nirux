@@ -25,7 +25,7 @@ The checklist also shows [agent skills](agent-skills.md), [status hooks](agent-s
 
 1. Choose **Space › New Space…**. A space groups related repositories and tasks.
 2. Choose **Add Repository…**, select your repository and click **Create Space**.
-3. Press **⌘N**, describe the change, choose an agent and press **Return**.
+3. Press **⌘N**, describe the change and press **Return**. To choose another agent, open **Options**.
 
 ![New task in Nirux with Claude Code selected](images/new-task.png)
 

@@ -120,6 +120,15 @@ extension NiruxShellView {
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
+        panel.keptDraft = parentTask == nil ? newTaskDrafts[spaceID] : nil
+        panel.onDraft = { [weak self, weak panel] text in
+            guard let self, let panel else { return }
+            // Another sheet left its own while this one's task was starting: both stay.
+            let other = newTaskDrafts[spaceID] == panel.keptDraft ? nil : newTaskDrafts[spaceID]
+            let kept = [other, text].compactMap { $0 }.joined(separator: "\n\n")
+            newTaskDrafts[spaceID] = kept.isEmpty ? nil : kept
+            panel.keptDraft = text
+        }
         panel.onDismiss = { [weak self, weak panel] in
             guard let self else { return }
             if self.newTaskPanel === panel { self.newTaskPanel = nil }
@@ -161,6 +170,9 @@ extension NiruxShellView {
         if repositories.isEmpty, space.id != WorkspaceProfile.defaultID {
             suggestRepository(to: panel)
         }
+        // Kept until the user starts or clears it: a proposal or a plan line
+        // may take its place in this sheet.
+        if let draft = panel.keptDraft { panel.fill(draft) }
         return panel
     }
 
@@ -474,7 +486,7 @@ extension NiruxShellView {
         // in that space, as its parent, even when another space anchors its
         // folder (its setup script then doesn't run).
         if request.startedByLead,
-           let lead = request.reportsTo.flatMap({ parent in workspaces.first { $0.id == parent.workspaceID && $0.isLead } }),
+           let lead = (request.reportsTo ?? request.askedBy).flatMap({ parent in workspaces.first { $0.id == parent.workspaceID && $0.isLead } }),
            decision.spaceID != lead.profileID {
             decision = decideSpace(identity: nil, parentWorkspaceID: lead.id, startedFromSpaceID: lead.profileID)
         }
@@ -501,7 +513,7 @@ extension NiruxShellView {
             title: title,
             purpose: request.goal,
             cwd: created.workingDirectory,
-            agent: request.agent, agentModel: request.model,
+            agent: request.squad == nil ? request.agent : nil, agentModel: request.model,
             usesChrome: request.usesChrome,
             profileID: decision.spaceID,
             workspaceID: childWorkspaceID,
@@ -519,13 +531,19 @@ extension NiruxShellView {
             // The Lead's list_tasks says another agent started it.
             startedByAgent: request.startedByTaskAgent,
             taskStart: TaskStart(at: bornAt.timeIntervalSince1970, askedBy: request.askedBy),
-            setupScript: setupScript(for: decision),
+            setupScript: request.squad == nil ? setupScript(for: decision) : nil,
             taskFolder: created.folderName == nil ? nil : created.path,
             activate: request.opensInFront,
             fadesBackdrop: pendingTaskSheet != nil
         )
         if let born = workspaces.first(where: { $0.id == childWorkspaceID }) {
             recordRequest(request, of: born, bornAt: bornAt)
+            if let seats = request.squad {
+                openSquad(
+                    seats, in: born, handover: created.handoverError == nil ? HandoverFile.filename(for: request.agent) : nil,
+                    worktreeBranch: created.checkedOutBranch ?? created.folderName, setupScript: setupScript(for: decision)
+                )
+            }
             if let start = request.phoneStart, let agent = NiruxCloud.Agent(rawValue: request.agent.rawValue) {
                 born.cloudJournal = CloudJournal(server: start.server, title: title, agent: agent, line: .init(key: start.asked.id), cwd: born.cwd)
             }

@@ -60,7 +60,7 @@ extension NiruxShellView {
     func approvalHold(workspaceIndex: Int, columnIndex: Int, listed: Set<Int>) -> PermissionApprovalHold {
         guard workspaces.indices.contains(workspaceIndex) else { return .never }
         let workspace = workspaces[workspaceIndex]
-        let isOnScreen = columnIndex == workspace.focusedIndex && workspaceIndex == activeWSIndex
+        let isOnScreen = columnIndex == workspace.keyboardIndex && workspaceIndex == activeWSIndex
         let cardShown = Self.offersApprovalButtons(
             sidebarShowsCards: sidebar.isExpanded, isOnScreen: isOnScreen,
             cardHasButtons: listed.contains(workspaceIndex)

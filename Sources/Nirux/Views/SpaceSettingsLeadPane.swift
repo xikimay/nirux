@@ -20,6 +20,7 @@ final class SpaceSettingsLeadPane: NSObject {
         var startsTasks = true
         var startsMergeQueue = false
         var startsMergeQueueWithoutLocalReview = false
+        var tasksQueuePullRequests = false
         var agent = CodingAgent.claude
         /// "Daily pass" (`SpaceDefaults.leadDailyPass`) and the hour it is
         /// due after.
@@ -63,6 +64,7 @@ final class SpaceSettingsLeadPane: NSObject {
         var setStartsTasks: @MainActor (Bool) -> Void = { _ in }
         var setStartsMergeQueue: @MainActor (Bool) -> Void = { _ in }
         var setStartsMergeQueueWithoutLocalReview: @MainActor (Bool) -> Void = { _ in }
+        var setTasksQueuePullRequests: @MainActor (Bool) -> Void = { _ in }
         var setDailyPass: @MainActor (Bool) -> Void = { _ in }
         var setDailyPassHour: @MainActor (Int) -> Void = { _ in }
         var setReviewChecklist: @MainActor (Bool) -> Void = { _ in }
@@ -96,6 +98,8 @@ final class SpaceSettingsLeadPane: NSObject {
     private let startsMergeQueueRow = NSStackView()
     let startsMergeQueueWithoutLocalReviewSwitch = NSSwitch()
     private let startsMergeQueueWithoutLocalReviewRow = NSStackView()
+    let tasksQueuePullRequestsSwitch = NSSwitch()
+    private let tasksQueuePullRequestsRow = NSStackView()
     private let mergeQueueSection = NSStackView()
     let manualMergeRow = alwaysRow("Merging a pull request", "your click in the merge queue")
     let dailyPassSwitch = NSSwitch()
@@ -147,8 +151,10 @@ final class SpaceSettingsLeadPane: NSObject {
         startsMergeQueueSwitch.isEnabled = model.canChangeDefaults
         startsMergeQueueWithoutLocalReviewSwitch.state = model.startsMergeQueueWithoutLocalReview ? .on : .off
         startsMergeQueueWithoutLocalReviewSwitch.isEnabled = model.canChangeDefaults && model.startsMergeQueue
+        tasksQueuePullRequestsSwitch.state = model.tasksQueuePullRequests ? .on : .off
+        tasksQueuePullRequestsSwitch.isEnabled = model.canChangeDefaults
         mergeQueueSection.isHidden = hidesLead
-        manualMergeRow.isHidden = model.startsMergeQueue
+        manualMergeRow.isHidden = model.startsMergeQueue || model.tasksQueuePullRequests
         dailyPassSwitch.state = model.dailyPass ? .on : .off
         dailyPassSwitch.isEnabled = model.canChangeDefaults
         dailyPassHourPopup.selectItem(at: model.dailyPassHour)
@@ -255,6 +261,13 @@ final class SpaceSettingsLeadPane: NSObject {
         actions.setStartsMergeQueueWithoutLocalReview(wanted)
     }
 
+    @objc func tasksQueuePullRequestsChanged(_ sender: NSSwitch) {
+        let wanted = sender.state == .on
+        sender.state = model.tasksQueuePullRequests ? .on : .off
+        guard !model.isGeneral, model.canChangeDefaults, wanted != model.tasksQueuePullRequests else { return }
+        actions.setTasksQueuePullRequests(wanted)
+    }
+
     @objc func dailyPassChanged(_ sender: NSSwitch) {
         let wanted = sender.state == .on
         // What the file holds comes back with `update`.
@@ -342,7 +355,11 @@ final class SpaceSettingsLeadPane: NSObject {
                        title: "Allow without local code review",
                        hint: "Skip the local /code-review requirement for Lead auto-start. GitHub checks, mergeability, workflow safety and post-merge health still apply.",
                        indent: 28)
-        mergeQueueSection.setViews([startsMergeQueueRow, startsMergeQueueWithoutLocalReviewRow], in: .leading)
+        buildSwitchRow(tasksQueuePullRequestsRow, control: tasksQueuePullRequestsSwitch, action: #selector(tasksQueuePullRequestsChanged(_:)),
+                       title: "Allow tasks to queue their own pull request",
+                       hint: "It rides the next merge train without your click, after the same checks and a code review on its branch. Off, tasks "
+                           + "only propose it in the Board’s list.")
+        mergeQueueSection.setViews([startsMergeQueueRow, startsMergeQueueWithoutLocalReviewRow, tasksQueuePullRequestsRow], in: .leading)
         mergeQueueSection.orientation = .vertical
         mergeQueueSection.alignment = .leading
         mergeQueueSection.spacing = 10

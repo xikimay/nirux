@@ -32,9 +32,9 @@ enum NiruxMCPServer {
         starting sub-tasks, go on with your own work or end your turn; don't poll or sleep. Report your own \
         result only once the sub-tasks you need are done. A sub-task can't start sub-tasks of its own. When you ask the agent \
         that started you with --mission ask, add --kind (decision, access or spec-mismatch) and --recommend: the \
-        answer you'd pick, or for access exactly what is needed and where. When Nirux's merge queue lands your pull \
-        request, merge the base branch into yours only when it conflicts, the queue left it out of a red train, or you \
-        build on what just landed: the queue lands it up to date. For CI, use ci_status, not gh. \
+        answer you'd pick, or for access exactly what is needed and where. To merge your pull request, queue_pull_request, \
+        not gh, unless there is no queue. Merge the base branch into yours only when it conflicts, the queue left it out \
+        of a red train, or you build on what just landed. For CI, use ci_status, not gh. \
         Never wait awake: call it with wait and end your turn.
         """
 
@@ -80,10 +80,11 @@ enum NiruxMCPServer {
         if context.isLead { return leadInstructions + "\n\n" + instructions + " " + KeepFactTool.instructions }
         guard context.isWorkspaceAgent else { return instructions + "\n\n" + skillInstructions }
         let instructions = instructions + " " + KeepFactTool.instructions
-        // A kept task's role, team on or off.
-        let resident = context.isResident ? "\n\n" + ResidentTools.instructions : ""
-        guard context.hasTeam else { return instructions + resident }
-        return instructions + "\n\n" + taskInstructions + (context.tasksManageSpaces ? "\n\n" + taskSpaceInstructions : "") + resident
+        // A kept task's role, a squad member's: team on or off.
+        let listing = context.listing
+        let role = (listing.isResident ? "\n\n" + ResidentTools.instructions : "") + (listing.squadRole.map { "\n\n" + $0 } ?? "")
+        guard context.hasTeam else { return instructions + role }
+        return instructions + "\n\n" + taskInstructions + (context.tasksManageSpaces ? "\n\n" + taskSpaceInstructions : "") + role
     }
 
     /// `--mcp-config=<this server>` and `--allowedTools=<its tools>` for
@@ -132,7 +133,10 @@ enum NiruxMCPServer {
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
     /// any other Nirux workspace, and the app checks each call.
-    static let toolNames = localToolNames + [KeepFactTool.name] + LeadTools.names + PlanTools.names + ProductTools.names + ResidentTools.names
+    static let toolNames: [String] = [
+        localToolNames, [KeepFactTool.name], LeadTools.names, [TaskTools.queuePullRequest], PlanTools.names, ProductTools.names, ResidentTools.names,
+        SquadTools.names,
+    ].flatMap { $0 }
 
     /// Who runs the server, and where.
     struct Context: Sendable {
@@ -169,6 +173,8 @@ enum NiruxMCPServer {
             var isResident = false
             /// Another agent's question to it is open: it lists answer_agent.
             var isAsked = false
+            /// What a squad's member is told of itself (`SquadTools.instructions`): it lists say.
+            var squadRole: String?
             /// Its space's Product holds a task, for a Lead, or one its session works for: it lists the product tools.
             var worksOnProduct = false
         }
@@ -180,6 +186,7 @@ enum NiruxMCPServer {
             var listing = Listing(worksOnProduct: tasks?.isEmpty == false)
             if !isLead, let saved = Persistence.savedWorkspace(workspaceID, stateDirectory: stateDirectory) {
                 (listing.isResident, listing.isAsked) = (saved.isResident, saved.isResident && saved.isAsked)
+                listing.squadRole = nonEmpty("NIRUX_AGENT_UUID").flatMap { saved.squadRoles[$0] }
             }
             return listing
         }
@@ -223,8 +230,11 @@ enum NiruxMCPServer {
         /// while the space's day plan is off; this server refuses those
         /// that start new work while its space's team is off.
         var appToolNames: [String] {
-            if isLead { return [KeepFactTool.name] + LeadTools.names + PlanTools.leadNames + ProductTools.names }
-            return isWorkspaceAgent ? [KeepFactTool.name] + TaskTools.callableNames + PlanTools.taskNames + ProductTools.taskNames + ResidentTools.names : []
+            if isLead { return [KeepFactTool.name] + LeadTools.names + PlanTools.leadNames + ProductTools.names + [SquadTools.createSquad] }
+            guard isWorkspaceAgent else { return [] }
+            return [
+                [KeepFactTool.name], TaskTools.callableNames, PlanTools.taskNames, ProductTools.taskNames, ResidentTools.names, SquadTools.names,
+            ].flatMap { $0 }
         }
 
         /// Their definitions, for `tools/list`.
@@ -232,14 +242,16 @@ enum NiruxMCPServer {
             let listing = listing
             if isLead {
                 return [KeepFactTool.definition] + LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : [])
-                    + ProductTools.leadDefinitions
+                    + ProductTools.leadDefinitions + [SquadTools.createDefinition]
             }
             guard isWorkspaceAgent else { return [] }
             // None needs the team.
             let own = (listing.worksOnProduct ? ProductTools.taskDefinitions : [])
                 + (listing.isResident ? ResidentTools.definitions(answering: listing.isAsked) : [])
+                + (listing.squadRole == nil ? [] : [SquadTools.sayDefinition])
             guard hasTeam else { return [KeepFactTool.definition] + own }
             return [KeepFactTool.definition] + TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + own
+                + (listing.squadRole == nil ? [SquadTools.createDefinition] : [])
         }
         /// Tests shorten the Lead's calls' wait for the app.
         var leadTimeout: TimeInterval?
@@ -366,7 +378,7 @@ enum NiruxMCPServer {
     /// app, which acts and answers (see LeadChannel).
     static func callAppTool(_ name: String, arguments: [String: Any], context: Context, callerThreadID: String? = nil) -> ToolResult {
         // An agent started while the team was on still lists them.
-        let needsNoTeam = [KeepFactTool.name] + ResidentTools.names + ProductTools.taskNames
+        let needsNoTeam = [KeepFactTool.name, SquadTools.say] + ResidentTools.names + ProductTools.taskNames
         if !context.isLead, !needsNoTeam.contains(name), !context.hasTeam,
            !TaskTools.followUpNames.contains(name) || LeadTools.isSpaceCall(name, arguments) {
             return ToolResult(text: teamOffAnswer(name), isError: true)

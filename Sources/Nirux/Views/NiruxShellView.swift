@@ -316,11 +316,15 @@ final class NiruxShellView: NSView {
     /// worktree), by the task's id: they count against its limit before
     /// their workspace exists, so calls made at once can't pass it.
     var pendingSubtaskStarts: [String: Int] = [:]
+    /// The same for the squads it opens.
+    var pendingSquadStarts: [String: Int] = [:]
     /// The list each repository's queue last got from a Lead
     /// (`queue_merge`), by `<space id> <owner/name>`: the Lead hears of the
     /// end of a queue the user started from it.
     var leadQueueProposals: [String: [Int]] = [:]
-    var pendingLeadQueueStarts: Set<MergeQueueKey> = []
+    var pendingQueuePreflights: Set<MergeQueueKey> = []
+    /// The queues tasks wait for that couldn't leave (`runTaskQueues`).
+    var taskQueueHolds: [MergeQueueKey: TaskQueueHold] = [:]
     /// The rules each space's Lead proposed, by space id, read from
     /// RuleProposalStore once and kept current by the app's own changes
     /// (the sidebar asks several times a second).
@@ -426,6 +430,8 @@ final class NiruxShellView: NSView {
     /// ⌘N sheets closed while their task starts, set aside for a new one:
     /// each comes back if its start fails.
     var startingTaskPanels: [NewTaskPanel] = []
+    /// By space, the text of a ⌘N sheet closed without starting it, until Nirux quits.
+    var newTaskDrafts: [String: String] = [:]
     /// The picture of the ⌘N sheet whose task is opening, until its fold
     /// plays (see NiruxShellView+TaskBirth).
     var pendingTaskSheet: TaskSheetPicture?
@@ -784,6 +790,7 @@ final class NiruxShellView: NSView {
         refreshProductEvidence()
         refreshAskedRuns(now: now)
         sweepMergeWaits(now: now)
+        runTaskQueues(now: now)
         tellAskers(snapshot: snapshot)
         checkMissionWaits(snapshot: snapshot, now: now)
         refreshMetadata(snapshot: snapshot)
@@ -818,12 +825,18 @@ final class NiruxShellView: NSView {
             if let workspace { self?.startWaitingTask(workspace) }
         }
         wireMetadataAndGitRefresh(workspace)
+        wireThread(of: workspace)
         workspace.onLaunchFailure = { [weak self, weak workspace] column in
             if let workspace { self?.recordLaunchFailure(of: column, in: workspace, now: Date().timeIntervalSince1970) }
         }
         workspace.onUserPrompt = { [weak self, weak workspace] column, typedAt in
             guard let self, let workspace else { return }
             self.retireMissionQuestions(of: column, in: workspace, promptedAt: typedAt)
+            guard let agentUUID = column.agentUUID, workspace.squad != nil else { return }
+            workspace.squad?.noteUserPrompt(to: agentUUID, at: typedAt)
+            DispatchQueue.main.async { [weak self, weak workspace] in
+                if let workspace { self?.carrySquadMail(in: workspace) }
+            }
         }
         workspace.onUserMessage = { [weak self, weak workspace] column, message in
             if let workspace { self?.noteUserMessage(message, toAgent: column.agentUUID, in: workspace) }
@@ -1179,7 +1192,9 @@ extension NiruxShellView {
     enum HDir { case left, right }
     func focusColumn(_ dir: HDir) {
         guard let workspace = activeWorkspace else { return }
+        if workspace.isThreadFocused { return dir == .right ? focusColumnByIndex(workspace.focusedIndex) : () }
         if let index = adjacentColumnIndex(dir) { return focusColumnByIndex(index) }
+        if dir == .left, workspace.thread != nil { return focusThread() }
         relayout(animated: true)
         updateSidebar()
         focusActiveTerminal(in: window, editorTakesKeyboard: true)
@@ -1491,6 +1506,7 @@ extension NiruxShellView {
             if activeWorkspace == nil { window.makeFirstResponder(emptySpaceView) }
             return
         }
+        if let thread = activeWorkspace?.thread, activeWorkspace?.isThreadFocused == true { return thread.takeKeyboard() }
         if col.isFindBarOpen {
             // An open find bar keeps the keyboard: text typed for it must
             // reach neither the agent nor the page's shortcuts. A click on
@@ -1514,7 +1530,7 @@ extension NiruxShellView {
         // To the front column it comes up; to the row, the row comes forward.
         if index == workspace.frontIndex { return showFront(in: workspace, takeKeyboard: true) }
         if workspace.isFrontShown { return hideFront(in: workspace, focusing: index) }
-        guard workspace.focusedIndex != index else { return }
+        guard workspace.focusedIndex != index || workspace.isThreadFocused else { return }
         workspace.focusedIndex = index
         relayout(animated: true)
         updateSidebar()
@@ -1528,7 +1544,7 @@ extension NiruxShellView {
     /// double-click had its chance.
     func clickBegan(onColumn index: Int?) {
         if let index, let workspace = activeWorkspace, workspace.columns.indices.contains(index),
-           workspace.focusedIndex != index {
+           workspace.focusedIndex != index || workspace.isThreadFocused {
             workspace.holdCamera(for: index)
             focusColumnByIndex(index)
         }

@@ -42,6 +42,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWorkspaceCommands": ["Rename Workspace", "Rename Agent", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
             "testWorktreeCommands": ["Open Worktree", "Clean Up Merged Worktrees…"],
             "testNewCommand": ["New…"],
+            "testNewSquadCommand": [NiruxShellView.newSquadTitle],
             "testProductCommand": ["Open Product"],
             "testKnowledgeCommand": ["Open Knowledge"],
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
@@ -1194,6 +1195,17 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             knowledge.cancelOperation(nil)
             XCTAssertNil(shell.knowledgeView)
             XCTAssertFalse(shell.isOverlayActive)
+        }
+    }
+
+    func testNewSquadCommand() throws {
+        try UIFlowHarness.run { harness in
+            _ = try NewTaskFlowTests.anchoredSpace(harness)
+            harness.runPaletteCommand(NiruxShellView.newSquadTitle)
+            let sheet = try XCTUnwrap(harness.window.attachedSheet as? NewSquadSheet)
+            XCTAssertEqual(sheet.place.itemTitles, ["repo", "New Folder"])
+            XCTAssertEqual(sheet.place.titleOfSelectedItem, "repo")
+            XCTAssertEqual(sheet.rows.compactMap(\.seat), SquadTools.suggested.map { SquadSeat(name: $0.name, role: $0.role, agent: .claude) })
         }
     }
 

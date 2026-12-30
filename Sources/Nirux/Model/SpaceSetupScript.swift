@@ -132,6 +132,23 @@ enum SpaceSetupScript {
         if let agentCommand { line += "; " + agentCommand }
         return line
     }
+
+    /// Stands until `workspaceID`'s setup script has ended: its other terminals wait for it to go before their agent.
+    /// This Nirux's own: no script runs on after a relaunch.
+    static func pending(in workspaceID: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("nirux-setup-\(getpid())-\(workspaceID)")
+    }
+
+    /// `line` (`command`), then `pending` goes, whatever ends it: Ctrl-C and a closed terminal too.
+    static func command(_ line: String, clearing pending: URL) -> String {
+        let script = #"trap '/bin/rm -f "$0"' EXIT; trap 'exit 1' HUP INT QUIT TERM; "$@"; exit"#
+        return "/bin/sh -c " + script.shellQuoted + " " + pending.path.shellQuoted + " " + line
+    }
+
+    static func waiting(for pending: URL) -> String {
+        let script = #"echo "Waiting for the setup script, in the squad’s first terminal…"; while [ -e "$0" ]; do sleep 1; done"#
+        return "/bin/sh -c " + script.shellQuoted + " " + pending.path.shellQuoted
+    }
 }
 
 /// `Nirux --hook codex --setup-failed <workspace id>`, run by the line a

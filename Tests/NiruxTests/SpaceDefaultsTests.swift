@@ -154,6 +154,19 @@ final class SpaceDefaultsTests: XCTestCase {
         }
     }
 
+    func testTasksQueueingRequiresItsOwnReadableOptIn() throws {
+        let store = try store()
+        _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true)).get()
+        XCTAssertFalse(store.load().defaults.tasksCanQueuePullRequests, "the Lead's switch isn't theirs")
+        _ = try store.save(SpaceDefaults(tasksQueuePullRequests: true)).get()
+        XCTAssertTrue(store.load().defaults.tasksCanQueuePullRequests)
+        for contents in [#"{"tasksQueuePullRequests":"yes"}"#, #"{"schemaVersion":2,"tasksQueuePullRequests":true}"#,
+                         #"{"futureQueuePolicy":true,"tasksQueuePullRequests":true}"#] {
+            try Data(contents.utf8).write(to: store.fileURL)
+            XCTAssertFalse(store.load().defaults.tasksCanQueuePullRequests, contents)
+        }
+    }
+
     /// docs/design/pr-follow-up.md: on unless turned off; a value this build
     /// can't read is off, and never rewritten.
     func testTheFollowUpIsOnUnlessTurnedOff() throws {

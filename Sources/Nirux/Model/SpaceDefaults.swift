@@ -29,6 +29,9 @@ struct SpaceDefaults: Equatable, Sendable {
     var leadCanStartMergeQueue: Bool { leadStartsMergeQueue ?? false }
     var leadStartsMergeQueueWithoutLocalReview: Bool?
     var leadCanStartMergeQueueWithoutLocalReview: Bool { leadStartsMergeQueueWithoutLocalReview ?? false }
+    /// Space Settings › Lead, "Allow tasks to queue their own pull request". Nil: off.
+    var tasksQueuePullRequests: Bool?
+    var tasksCanQueuePullRequests: Bool { tasksQueuePullRequests ?? false }
     /// Space Settings › Lead, "Fresh start when idle with a heavy context".
     /// Nil: on.
     var leadFreshStart: Bool?
@@ -191,6 +194,7 @@ struct SpaceDefaults: Equatable, Sendable {
             (\.leadStartsTasks, .leadStartsTasks, false),
             (\.leadStartsMergeQueue, .leadStartsMergeQueue, false),
             (\.leadStartsMergeQueueWithoutLocalReview, .leadStartsMergeQueueWithoutLocalReview, false),
+            (\.tasksQueuePullRequests, .tasksQueuePullRequests, false),
             (\.leadDailyPass, .leadDailyPass, false),
             (\.reviewChecklist, .reviewChecklist, false),
             (\.leadGroupsResults, .leadGroupsResults, false),
@@ -321,7 +325,7 @@ extension SpaceDefaults: Codable {
         case schemaVersion, agent, leadAgent, claudeLaunchMode, codexLaunchMode, agyLaunchMode, environment
         case leadStartsTasks, leadStartsMergeQueue, leadStartsMergeQueueWithoutLocalReview, leadDailyPass, leadDailyPassHour, prFollowUp, resumeWorkOnRelaunch
         case leadGroupsResults, reviewChecklist
-        case leadFreshStart, tasksManageSpaces, dayPlan, team
+        case leadFreshStart, tasksManageSpaces, tasksQueuePullRequests, dayPlan, team
         case claudeModelSplit, taskBudget, knowledgeBricks, continueAtPlanLimit
         case claudeTrustsRepositories, claudeDeniesIrreversible, claudeSandbox, claudeAllow, claudeEnvironment
         case keepsConversations, cloudJournal, cloudAgentProfiles, cloudLeadProfileID
@@ -346,6 +350,7 @@ extension SpaceDefaults: Codable {
         leadStartsTasks = (try? container.decodeIfPresent(Bool.self, forKey: .leadStartsTasks)) ?? nil
         leadStartsMergeQueue = try? container.decodeIfPresent(Bool.self, forKey: .leadStartsMergeQueue)
         leadStartsMergeQueueWithoutLocalReview = try? container.decodeIfPresent(Bool.self, forKey: .leadStartsMergeQueueWithoutLocalReview)
+        tasksQueuePullRequests = try? container.decodeIfPresent(Bool.self, forKey: .tasksQueuePullRequests)
         leadDailyPass = (try? container.decodeIfPresent(Bool.self, forKey: .leadDailyPass)) ?? nil
         leadGroupsResults = (try? container.decodeIfPresent(Bool.self, forKey: .leadGroupsResults)) ?? nil
         reviewChecklist = (try? container.decodeIfPresent(Bool.self, forKey: .reviewChecklist)) ?? nil
@@ -387,6 +392,7 @@ extension SpaceDefaults: Codable {
         if leadCanStartMergeQueueWithoutLocalReview {
             try container.encode(true, forKey: .leadStartsMergeQueueWithoutLocalReview)
         }
+        if tasksCanQueuePullRequests { try container.encode(true, forKey: .tasksQueuePullRequests) }
         try container.encodeIfPresent(leadDailyPass, forKey: .leadDailyPass)
         try container.encodeIfPresent(leadGroupsResults, forKey: .leadGroupsResults)
         try container.encodeIfPresent(reviewChecklist, forKey: .reviewChecklist)

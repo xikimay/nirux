@@ -71,9 +71,11 @@ extension NiruxShellView {
             let openPRs = board?.reads[repo.section.id]?.openPullRequests.map { Set($0.map(\.number)) }
             let problem = loaded.view(for: repo.section.slot).queueStartProblems.first
             let allowWithoutLocalReview = defaults.leadCanStartMergeQueueWithoutLocalReview
+            let taskHold = taskQueueHolds[queue.key]?.reason
             Task { @MainActor in
                 let summary = await queue.leadStatus(
-                    openPRs: openPRs, enabled: enabled, allowWithoutLocalReview: allowWithoutLocalReview, settingsProblem: problem
+                    openPRs: openPRs, enabled: enabled, allowWithoutLocalReview: allowWithoutLocalReview, settingsProblem: problem,
+                    taskHold: taskHold
                 )
                 answer(summary, false)
             }

@@ -317,13 +317,14 @@ final class AgentHookCenter {
         // (Read only for an event that ends a turn.)
         settleTurnEnd(
             of: event, outcome: outcome, in: resolution,
-            waitsOnParent: resolution.workspace.waitsOnParent(resolution.column)
+            waitsOnParent: resolution.workspace.endsTurnQuietly(resolution.column)
         )
         // Every turn end of the main thread the column took: watched or
         // not, ending on a question or not. One without a run leaves the
         // line from before it behind.
+        // A squad's row tells what was said last.
         if event.kind == .claude, event.name == .stop, event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp),
-           !(statusMessage.map { writeTurnStatus(of: $0, endedAt: event.timestamp, in: resolution.workspace) } ?? false) {
+           resolution.workspace.squad == nil, !(statusMessage.map { writeTurnStatus(of: $0, endedAt: event.timestamp, in: resolution.workspace) } ?? false) {
             resolution.workspace.forgetTurnStatus(turnEndedAt: event.timestamp)
         }
         // Failed or not, it ends the wake that went before it.

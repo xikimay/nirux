@@ -307,7 +307,7 @@ extension NiruxShellView {
         return PRFollowUp.AgentState(
             refusal: pty.map { $0.missionPromptRefusal(runningSince: now, snapshot: snapshot) } ?? .noClaude,
             waitsOnUser: waitsOnUser, lastTurnEndedAt: pty?.agentLastTurnEndedAt ?? 0, missionWaits: missionWaits,
-            isWatched: NSApp.isActive && workspace === activeWorkspace && workspace.focusedIndex == index
+            isWatched: NSApp.isActive && workspace === activeWorkspace && workspace.keyboardIndex == index
         )
     }
 

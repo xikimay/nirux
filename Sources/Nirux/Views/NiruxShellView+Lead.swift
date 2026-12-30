@@ -288,6 +288,7 @@ extension NiruxShellView {
             startsTasks: leadStartsTasksWithoutAsking(spaceID: space.id),
             startsMergeQueue: defaults?.defaults.leadCanStartMergeQueue ?? false,
             startsMergeQueueWithoutLocalReview: defaults?.defaults.leadCanStartMergeQueueWithoutLocalReview ?? false,
+            tasksQueuePullRequests: defaults?.defaults.tasksCanQueuePullRequests ?? false,
             agent: defaults?.defaults.preferredLeadAgent ?? .claude,
             dailyPass: defaults?.defaults.dailyPassIsOn ?? false,
             dailyPassHour: defaults?.defaults.dailyPassHour ?? DailyPass.defaultHour,

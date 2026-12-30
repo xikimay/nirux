@@ -109,7 +109,7 @@ final class MergeQueueShellTests: XCTestCase {
         reading.baseRuns = world.baseRuns
         reading.candidates = [candidate]
 
-        XCTAssertNil(queue.startFromLead(reading, numbers: [52], cadence: .standard, allowWithoutLocalReview: true))
+        XCTAssertNil(queue.startUnattended(reading, numbers: [52], cadence: .standard, allowWithoutLocalReview: true))
         XCTAssertTrue(queue.isRunning)
         XCTAssertTrue(waitUntil("the wait for the nightly") { queue.engine?.statusText.contains("waiting for the nightly") == true })
         queue.stop()
@@ -137,7 +137,7 @@ final class MergeQueueShellTests: XCTestCase {
         func notices() -> [String] { shell.pendingLeadNotices.map(\.text).filter { $0.contains("merge queue of") } }
         @MainActor func run(byLead: Bool, until stop: (MergeQueueController) -> Void) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], cadence: .standard, startedByLead: byLead))
+            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], cadence: .standard, by: byLead ? .lead : .user))
             stop(queue)
             XCTAssertTrue(waitUntil("the queue to end") { !queue.isRunning })
         }
@@ -196,7 +196,7 @@ final class MergeQueueShellTests: XCTestCase {
         func left() -> [String] { shell.pendingLeadNotices.map(\.text).filter { $0.contains("goes on without") } }
 
         let entries = [MQ.entry(52, head: MQ.sha("a")), MQ.entry(54, head: MQ.sha("b"))]
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: entries, cadence: .train, startedByLead: true))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: entries, cadence: .train, by: .lead))
         XCTAssertTrue(waitUntil("the Lead hears #54 left") { !left().isEmpty })
         let notice = try XCTUnwrap(MergeQueue.leadLeftNotice(repository: "acme/widgets", left: [
             (number: 54, reason: MergeQueue.StopReason(kind: .conflict, message: ""))

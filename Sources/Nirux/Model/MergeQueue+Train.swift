@@ -1101,7 +1101,7 @@ extension MergeQueue.Engine {
     /// base's tip as it is then. One that waits already takes the head just
     /// confirmed; one that left a train rides again. The train and its batch
     /// stay as they are.
-    mutating func add(_ confirmed: [MergeQueue.ConfirmedEntry], byLead: Bool) {
+    mutating func add(_ confirmed: [MergeQueue.ConfirmedEntry], by author: MergeQueue.NextList.Author) {
         guard problem(adding: confirmed) == nil else { return }
         var added: [Int] = []
         var moved: [Int] = []
@@ -1123,8 +1123,12 @@ extension MergeQueue.Engine {
             }
             entries[index] = MergeQueue.Entry(entry)
         }
-        addedByLead = addedByLead || (byLead && !(added.isEmpty && moved.isEmpty))
-        let who = byLead ? ", by Lead" : ""
+        addedByLead = addedByLead || (author != .user && !(added.isEmpty && moved.isEmpty))
+        let who = switch author {
+        case .user: ""
+        case .lead: ", by Lead"
+        case .task: added.count + moved.count == 1 ? ", by its task" : ", by their tasks"
+        }
         if !added.isEmpty { note("Added \(Self.numbers(added)) for the train after this one\(who)") }
         if !moved.isEmpty { note("Confirmed \(Self.numbers(moved)) again at \(moved.count == 1 ? "its" : "their") new head\(who)") }
     }

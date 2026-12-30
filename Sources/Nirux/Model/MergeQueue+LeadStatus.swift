@@ -3,7 +3,7 @@ import Foundation
 extension MergeQueue {
     static func leadStatus(
         repository: GitHubRepository, saved: SavedQueue?, runsElsewhere: Bool, selection: [Int],
-        openPRs: Set<Int>?, leadEnabled: Bool, allowWithoutLocalReview: Bool = false,
+        openPRs: Set<Int>?, taskAsks: [TaskAsk] = [], taskHold: String? = nil, leadEnabled: Bool, allowWithoutLocalReview: Bool = false,
         build: String, settingsProblem: String?, journal: JournalSnapshot
     ) -> String {
         var lines = ["Repository: " + repository.ownerAndName]
@@ -18,7 +18,13 @@ extension MergeQueue {
             }
             if saved.isRunning {
                 lines.append("Cadence: " + saved.effectiveCadence.title)
-                lines.append("Started by: " + (saved.startedByLead.map { $0 ? "Lead" : "user" } ?? "unknown"))
+                let starter = switch saved.starter {
+                case .user: "user"
+                case .lead: "Lead"
+                case .task: "its tasks"
+                case nil: "unknown"
+                }
+                lines.append("Started by: " + starter)
                 let remaining = saved.entries.filter { $0.step == .waiting && $0.number != current?.number }
                 lines.append("Remaining PRs: " + list(remaining.map { "#\($0.number)" }))
             }
@@ -29,6 +35,17 @@ extension MergeQueue {
             "#\(number)" + (openPRs?.contains(number) == false ? " (closed or stale)" : "")
         }
         lines.append("Board selection: " + list(selected) + (openPRs == nil && !selected.isEmpty ? " (open status unknown)" : ""))
+        if !taskAsks.isEmpty {
+            let asked = taskAsks.map { ask in
+                let stage = switch ask.stage {
+                case .due: "leaves by itself"
+                case .proposed: "waits for a Start"
+                case .queued: "in the queue"
+                }
+                return "#\(ask.number) (\(stage))"
+            }
+            lines.append("Asked by their tasks: " + list(asked) + (taskHold.map { ". Waiting: " + $0 } ?? ""))
+        }
         if let settingsProblem { lines.append("Board Settings: " + settingsProblem) }
         let autoStart = !leadEnabled ? "disabled"
             : allowWithoutLocalReview ? "enabled (without local review required)" : "enabled"

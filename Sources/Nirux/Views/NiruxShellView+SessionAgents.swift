@@ -41,9 +41,9 @@ extension ColumnHeaderView.Status {
 }
 
 extension NiruxShellView {
-    /// The column in front, unless an agent's view hides its terminal.
+    /// The column in front, unless an agent's view hides its terminal, or the squad's thread has the keyboard.
     var columnOnScreen: ColumnState? {
-        activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }.flatMap { $0.agentView == nil ? $0 : nil }
+        activeWorkspace.flatMap { workspace in workspace.keyboardIndex.flatMap { workspace.columns[safe: $0] } }.flatMap { $0.agentView == nil ? $0 : nil }
     }
 
     /// The agents of a column's session, for its row. On the open row, a click brings up those Nirux can read.
