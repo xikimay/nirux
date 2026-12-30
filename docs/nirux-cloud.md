@@ -225,6 +225,21 @@ A stopped Claude or Codex worker offers **Resume and Send** only when the Mac ca
 
 The Mac keeps its address across a network outage while the same process runs. If a replacement process opens the same session, the Mac saves a new address before offering delivery. This protects queued messages even when the server missed the stop.
 
+### Photos from your iPhone
+
+The button beside the message field offers **Take Photo**, **Photo Library** and **Choose from Files**. A message or an answer takes up to four images, with or without words, whether it goes to an agent or to the Lead. **New Session** and a reply typed in an alert take only text: open the thread to add a photo.
+
+| The menu | Ready to send |
+| --- | --- |
+| ![Choose from Files, Photo Library and Take Photo over the message field](images/iphone-photo-menu.png) | ![A photo above a message being written](images/iphone-photo-ready.png) |
+
+- **What leaves the iPhone:** a copy of at most 2,000 pixels a side and 1 MB, without the place, time and device the camera noted. Nirux doesn’t add the photo you take to your photo library.
+- **Where it goes:** to your Nirux Cloud server, over the connection the message takes. The server keeps it with the task’s conversation. Your Mac then downloads it.
+- **On the Mac:** a private folder among your account’s temporary files, outside the task’s folder, so the agent can’t commit it by accident. macOS clears it after about three days without use: ask the agent to copy what it must keep.
+- **What the agent gets:** the files’ paths, with your words. Claude Code attaches the images to its prompt. Codex and Antigravity open the files. Grok has no thread on the iPhone.
+
+If a photo can’t go, the app says why and keeps your words and the photo. A server from before protocol 7 takes no images: the menu asks you to update it. If you turned the camera off for Nirux, allow it in **Settings › Apps › Nirux**.
+
 ### Stop a turn from your iPhone
 
 The **Stop** button appears above the message field when your Mac offers to interrupt the current turn. Both Nirux on your Mac and your Nirux Cloud server must support this feature. **Stop** is unavailable while a question or permission request awaits your answer.

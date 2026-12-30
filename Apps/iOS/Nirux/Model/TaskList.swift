@@ -25,6 +25,10 @@ final class TaskList {
     private(set) var silence: NiruxCloudClient.PhoneListing.Silence?
     /// The threads of the agents whose Mac isn't heard.
     private var awayTasks: Set<String> = []
+    /// Nil until the server has said it.
+    var serverVersion: Int?
+    var serverTakesImages: Bool { serverVersion.map { $0 >= NiruxCloud.Picture.firstProtocol } ?? true }
+    private(set) var isTakingPhoto = false
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
@@ -495,8 +499,16 @@ final class TaskList {
         notes.erase()
     }
 
+    /// Why: a photo being taken is kept nowhere yet, and what a load finds can close its thread.
+    func setTakingPhoto(_ taking: Bool) {
+        guard taking != isTakingPhoto else { return }
+        isTakingPhoto = taking
+        loads += 1
+        if !taking { Task { await load() } }
+    }
+
     func load() async {
-        guard notes.activation != nil, !unpaired else { return }
+        guard notes.activation != nil, !unpaired, !isTakingPhoto else { return }
         loads += 1
         let load = loads
         let taken = moves.filter { $0.value.stage == .taken }
@@ -630,7 +642,7 @@ final class TaskList {
         let deadline = ContinuousClock.now.advanced(by: .seconds(delay))
         leadExpiry = Task { [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
-            if !Task.isCancelled { self?.refreshLeadOffers() }
+            if !Task.isCancelled, self?.isTakingPhoto == false { self?.refreshLeadOffers() }
         }
     }
 
@@ -717,6 +729,7 @@ final class TaskList {
         if !pictures.isEmpty, !NiruxCloud.Picture.captionFits(text) {
             return String(localized: "Shorten the reply or remove images. Draft kept.")
         }
+        if !pictures.isEmpty, !serverTakesImages { return String(localized: "Update Nirux Cloud on your server to attach images.") }
         if case .message = target, !sendingMessages.insert(task.id).inserted { return String(localized: "A message is already on its way.") }
         defer { if case .message = target { sendingMessages.remove(task.id) } }
         do {

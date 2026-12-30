@@ -1123,6 +1123,35 @@ final class PhoneLeadTests: XCTestCase {
         }
     }
 
+    func testNoThreadClosesWhileAPhotoIsTaken() async throws {
+        let cloud = try LeadFixture()
+        cloud.showCard = false
+        let list = try phone(cloud)
+        await list.load()
+        let visit = try XCTUnwrap(list.notes.readings.visit(task))
+        cloud.hold = true
+        let underWay = Task { await list.load() }
+        try await waitUntil("journal held") { cloud.held != nil }
+        list.setTakingPhoto(true)
+        (cloud.hold, cloud.noJournal) = (false, true)
+        cloud.held?.resume()
+        await underWay.value
+        XCTAssertEqual(list.notes.readings.visit(task), visit)
+        let live = LiveTask(id: task, journal: [])
+        let following = Task { await live.follow(through: list, activation: list.notes.activation) }
+        try await waitUntil("lost read") { live.trouble != nil }
+        XCTAssertEqual(list.notes.readings.visit(task), visit)
+        cloud.noJournal = false
+        try await waitUntil("thread read again") { live.trouble == nil }
+        following.cancel()
+        await following.value
+        cloud.leads.removeAll()
+        await list.load()
+        XCTAssertEqual(list.notes.readings.visit(task), visit)
+        list.setTakingPhoto(false)
+        try await waitUntil("list read after the photo") { list.tasks.isEmpty }
+    }
+
     func testLostAccessDuringAReadCannotRestoreAnOldThread() async throws {
         let cloud = try LeadFixture()
         let list = try phone(cloud)
@@ -1150,6 +1179,7 @@ private final class LeadFixture {
     var moreCards: [[String: Any]] = []
     var denyJournal = false
     var noTasks = false
+    var noJournal = false
     var loseReceipt = false
     var refuseDirect = false
     var capability = "protocol"
@@ -1289,6 +1319,7 @@ private final class LeadFixture {
                 return (body, HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!)
             }
             if hold { await withCheckedContinuation { held = $0 } }
+            if noJournal { throw URLError(.networkConnectionLost) }
             guard url.query == "after=0" else { return try json([]) }
             let spaceID = journalSpace ?? (row["space"] as? [String: Any])?["id"] as? String ?? "studio"
             var page: [[String: Any]] = [

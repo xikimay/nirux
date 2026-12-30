@@ -69,6 +69,25 @@ final class PhoneDirectTests: XCTestCase {
         XCTAssertNil(list.directProblem(message.id))
     }
 
+    func testAServerTooOldForImagesGetsNoneUntilItsUpdate() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        server.version = 6
+        try await load(list, rows: [row()])
+        XCTAssertFalse(list.serverTakesImages)
+        let task = try XCTUnwrap(list.tasks.first)
+        let refusal = await list.reply("Look", pictures: [photo], to: task, target: .message) { [] }
+        XCTAssertEqual(refusal, "Update Nirux Cloud on your server to attach images.")
+        XCTAssertTrue(server.requests.isEmpty)
+        server.version = 7
+        try await load(list, rows: [row()])
+        let failure = await list.reply("Look", pictures: [photo], to: task, target: .message) { [] }
+        XCTAssertNil(failure)
+        XCTAssertEqual(server.requests, [.upload(photo.id), .command])
+    }
+
     func testAMessageLeavesForAnAntigravityThread() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
@@ -524,6 +543,7 @@ private final class DirectServer {
     var offline = false
     var cancellation = NiruxCloud.DirectReceipt.State.cancelled
     var delivery = NiruxCloud.DirectReceipt.State.queued
+    var version = 7
 
     func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let url = try XCTUnwrap(request.url)
@@ -542,6 +562,7 @@ private final class DirectServer {
             return response("")
         }
         switch url.lastPathComponent {
+        case "protocol": return response(#"{"version":\#(version)}"#)
         case "tasks": return response("[" + rows.joined(separator: ",") + "]")
         case "journal": return response("[]")
         case "commands":
