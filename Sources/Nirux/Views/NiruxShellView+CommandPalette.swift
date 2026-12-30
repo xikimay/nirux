@@ -282,6 +282,13 @@ extension NiruxShellView {
                 self?.installNiruxCommand()
             },
             PaletteAction(
+                icon: .symbol("wand.and.stars"), title: TaskSuggestion.setUpNirux.title,
+                subtitle: "An agent reads what this space has set up and walks you through the rest", shortcut: nil,
+                aliases: ["Configure Nirux", "Configure GitHub, the Lead, the merge queue, the iPhone"]
+            ) { [weak self] in
+                self?.setUpNirux()
+            },
+            PaletteAction(
                 icon: .symbol("checklist"),
                 title: "Show Getting Started",
                 subtitle: "Checklist: agent CLIs, skills, status hooks and shortcuts",

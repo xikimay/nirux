@@ -49,6 +49,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testSessionPullRequestsCommand": ["Session Pull Requests…"],
             "testReviewBranchCommand": ["Review Branch"],
             "testAgreementsCommand": [NiruxShellView.agreementsTitle],
+            "testSetUpNiruxCommand": ["Set Up Nirux"],
             "testSetupCommands": [
                 "Show Getting Started", "Install Skills", NiruxShellView.installNiruxCommandTitle, "Open Settings"
             ]
@@ -1435,6 +1436,44 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertTrue(thread.contains("Antigravity needs an updated iPhone app"), thread)
             XCTAssertEqual(pane.conversationSwitch.state, .off)
             section.panel?.performClose(nil)
+        }
+    }
+
+    /// With the agent this Mac has, in the folder of the space on screen;
+    /// without any, Getting Started installs one.
+    func testSetUpNiruxCommand() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
+            let space = shell.workspaceStore.createProfile(named: "Tools", anchors: [repository], select: true).id
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability() }
+            shell.addWorkspace(title: "Set Up Nirux", profileID: space, startedOutsideNirux: true)
+            let linked = try XCTUnwrap(shell.activeWorkspace), column = try XCTUnwrap(linked.columns.first)
+            column.launch("exec -a gemini /bin/cat", agent: .gemini)
+            harness.waitUntil("an agent Nirux doesn't start") { column.runningOrDeferredAgent(snapshot: ProcessSnapshot()) == .gemini }
+            harness.runPaletteCommand("Set Up Nirux")
+            XCTAssertEqual(shell.onboardingState, .pending)
+            XCTAssertEqual(harness.agentLaunches, [], "no agent to start")
+
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability(codexPath: "/bin/codex", agyPath: "/bin/agy") }
+            harness.runPaletteCommand("Set Up Nirux")
+            let session = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertNotIdentical(session, linked, "a link opened that one")
+            XCTAssertEqual([session.title, session.profileID], ["Set Up Nirux", space])
+            XCTAssertEqual(session.cwd.comparablePath, harness.repo.comparablePath)
+            let launch = try XCTUnwrap(harness.agentLaunches.last)
+            XCTAssertTrue(launch.hasPrefix("command codex") && launch.hasSuffix(TaskSuggestion.setUpNirux.description.shellQuoted), launch)
+
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability(claudePath: "/bin/claude") }
+            let standings = PlanFixture.standings([.init(.claude, used: 100), .init(.codex, used: 10)], now: Date().timeIntervalSince1970)
+            shell.usageWindowQuota = { (standings, "") }
+            shell.changeSpaceDefaults(spaceID: space) { $0.continueAtPlanLimit = true }
+            harness.runPaletteCommand("Set Up Nirux")
+            XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).hasPrefix("command codex"), "Claude's limit is full")
+
+            shell.changeSpaceDefaults(spaceID: space) { $0.agent = .agy }
+            harness.runPaletteCommand("Set Up Nirux")
+            XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).hasPrefix("command agy"), "the one the space names, found or not")
         }
     }
 

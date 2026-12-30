@@ -154,6 +154,9 @@ struct ShellSideEffects {
     /// checklist reads it, a workspace with no folder of its own opens in it.
     var homeDirectory: @MainActor () -> String = { NSHomeDirectory() }
 
+    /// The agent CLIs a Nirux terminal would find.
+    var installedAgents: @MainActor (_ home: String) -> AgentCLIAvailability = { AgentCLILocator.locate(home: $0) }
+
     /// Writes Nirux's hooks into the agents' settings and reads back what
     /// they hold. Tests replace it: they never touch the real ~/.claude.
     var writeAgentHooks: @MainActor () -> AgentHooksStatus = {

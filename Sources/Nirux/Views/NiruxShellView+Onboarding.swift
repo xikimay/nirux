@@ -68,7 +68,7 @@ extension NiruxShellView {
         var hooks = AgentHookInstaller.status(home: URL(fileURLWithPath: home))
         hooks.waitsForFirstAgent = permissionsOnDemand?.hooksWait == true
         return OnboardingChecklist(
-            agents: AgentCLILocator.locate(home: home),
+            agents: sideEffects.installedAgents(home),
             skills: AgentSkillsInstaller.status(of: Self.agentSkills, home: home),
             hooks: hooks,
             tools: InstallTools.locate(home: home)
@@ -87,6 +87,8 @@ extension NiruxShellView {
             installAgentSkills(confirmsSuccess: false)
         case .install(let installer):
             install(installer)
+        case .setUpNirux:
+            setUpNirux()
         case .checkAgain:
             refreshOnboardingChecklist()
         case .close:

@@ -355,9 +355,14 @@ final class FirstRunHelloView: NSView {
     /// names how "Explain this project" only reads.
     func showFirstTasks(_ suggestions: [TaskSuggestion], readOnlyMode: String?) {
         guard let project else { return }
-        subtitle.stringValue = suggestions.count == 1 ? "A first task for \(project)" : "First tasks for \(project)"
+        subtitle.stringValue = "First tasks for \(project)"
         setTaskRows(suggestions.map { suggestion in
-            FirstRunTaskRow(suggestion, detail: suggestion == .explainProject ? readOnlyMode : nil, target: self, action: #selector(taskToggled))
+            let detail: String? = switch suggestion {
+            case .explainProject: readOnlyMode
+            case .setUpNirux: "GitHub, Lead, iPhone"
+            default: nil
+            }
+            return FirstRunTaskRow(suggestion, detail: detail, target: self, action: #selector(taskToggled))
         })
         if moves() { for (index, row) in taskRows.enumerated() { Self.rise(row, after: Double(index) * 0.1) } }
         updateFooter()
