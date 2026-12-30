@@ -17,8 +17,9 @@ struct MergeQueueSetup: Equatable, Sendable {
     let baseBranch: String
     /// gh's account can push there.
     var canMerge = true
-    /// Those of Nirux's queue the base takes.
+    /// Those of Nirux's queue the base takes, as far as gh's account sees.
     var mergeMethods = BoardConfig.MergeMethod.allCases
+    var seesMergeRules = true
     /// The checks the base's protection and rulesets ask for.
     var required: [String] = []
     var merged: [Merged] = []
@@ -40,12 +41,12 @@ struct MergeQueueSetup: Equatable, Sendable {
         func api<Shape>(_ path: String, as shape: Shape.Type) throws -> Shape {
             try json(["api", "--hostname", GitHub.host, "repos/\(spelling)" + path], as: shape)
         }
-        /// None where GitHub has nothing (404) or a plan without it (403).
-        func list(_ path: String) throws -> [[String: Any]] {
+        /// Nil where GitHub has nothing (404), or keeps it from this account or plan.
+        func optional<Shape>(_ path: String, as shape: Shape.Type) throws -> Shape? {
             do {
-                return try api(path, as: [[String: Any]].self)
+                return try api(path, as: shape)
             } catch GitHub.CLI.Failure.refused(status: 403?, _), GitHub.CLI.Failure.refused(status: 404?, _) {
-                return []
+                return nil
             }
         }
 
@@ -58,26 +59,29 @@ struct MergeQueueSetup: Equatable, Sendable {
         }
         let branch = GitHubCLIQueueClient.pathComponent(base)
         let protection = try api("/branches/\(branch)", as: [String: Any].self)
-        let rules = try list("/rules/branches/\(branch)?per_page=100")
+        let isProtected = GitHub.dig(protection, "protection", "enabled") as? Bool == true
+        let details = isProtected ? try optional("/branches/\(branch)/protection", as: [String: Any].self) : [:]
+        let rules = try optional("/rules/branches/\(branch)?per_page=100", as: [[String: Any]].self) ?? []
         let merged = try json(
             ["pr", "list", "--repo", "\(GitHub.host)/\(spelling)", "--state", "merged", "--base", base, "--limit", String(mergedRead),
              "--json", "statusCheckRollup"],
             as: [[String: Any]].self
         )
-        let files = try list("/contents/.github/workflows?ref=\(branch)")
+        let files = try optional("/contents/.github/workflows?ref=\(branch)", as: [[String: Any]].self) ?? []
+        let isLinear = GitHub.dig(details, "required_linear_history", "enabled") as? Bool == true
+            || rules.contains { $0["type"] as? String == "required_linear_history" }
         return MergeQueueSetup(
             repository: spelling, baseBranch: base, canMerge: GitHub.dig(facts, "permissions", "push") as? Bool ?? true,
-            mergeMethods: mergeMethods(facts, rules: rules), required: requiredChecks(protection, rules: rules),
+            mergeMethods: mergeMethods(facts, rules: rules, isLinear: isLinear), seesMergeRules: details != nil && facts["allow_merge_commit"] is Bool,
+            required: requiredChecks(protection, rules: rules),
             merged: merged.map(Merged.init(json:)),
             workflows: files.filter { $0["type"] as? String == "file" }.compactMap { $0["name"] as? String }.filter(BoardConfig.isValidWorkflowFile).sorted()
         )
     }
 
-    private static func mergeMethods(_ facts: [String: Any], rules: [[String: Any]]) -> [BoardConfig.MergeMethod] {
+    private static func mergeMethods(_ facts: [String: Any], rules: [[String: Any]], isLinear: Bool) -> [BoardConfig.MergeMethod] {
         BoardConfig.MergeMethod.allCases.filter { method in
-            // Null without the right to see it.
-            facts["allow_\(method.rawValue)_\(method == .merge ? "commit" : "merge")"] as? Bool != false
-                && !(method == .merge && rules.contains { $0["type"] as? String == "required_linear_history" })
+            facts["allow_\(method.rawValue)_\(method == .merge ? "commit" : "merge")"] as? Bool != false && !(method == .merge && isLinear)
                 && rules.allSatisfy { (GitHub.dig($0, "parameters", "allowed_merge_methods") as? [String])?.contains(method.rawValue) != false }
         }
     }
@@ -103,14 +107,14 @@ struct MergeQueueSetup: Equatable, Sendable {
         }
     }
 
+    private var requiredRuns: [String] { required.filter(hasRun) }
+
     /// Required by GitHub, but only ever a commit status: the queue would
     /// wait for it for ever, and GitHub holds the merge without it anyway.
-    var requiredStatuses: [String] {
-        let statuses = merged.reduce(into: Set<String>()) { $0.formUnion($1.statuses) }
-        return required.filter { statuses.contains($0) && !hasRun($0) }
-    }
+    var requiredStatuses: [String] { required.filter { name in !hasRun(name) && merged.contains { $0.statuses.contains(name) } } }
 
-    private var requiredRuns: [String] { required.filter { !requiredStatuses.contains($0) } }
+    /// Required too, and seen as neither.
+    var requiredUnseen: [String] { required.filter { !hasRun($0) && !requiredStatuses.contains($0) } }
 
     /// The checks the queue starts with when the user chose none.
     var defaultChecks: [String] { requiredRuns.isEmpty ? alwaysGreen : requiredRuns }
@@ -133,7 +137,8 @@ struct MergeQueueSetup: Equatable, Sendable {
         config.requiredChecks = Self.unique(config.requiredChecks + requiredRuns + checks)
         guard !config.requiredChecks.isEmpty else {
             throw refuse("The queue needs a check to wait for before each merge, and no check was green on each of the last \(merged.count) pull requests "
-                + "merged into \(baseBranch). " + (seen.isEmpty ? "None ran there: the repository needs one first (a GitHub Actions workflow on pull_request)."
+                + "merged into \(baseBranch). " + (!requiredUnseen.isEmpty ? "GitHub requires \(Self.quoted(requiredUnseen)): pass as checks those that are check runs, not commit statuses."
+                    : seen.isEmpty ? "None ran there: the repository needs one first (a GitHub Actions workflow on pull_request)."
                     : "Those that ran: \(Self.quoted(seen)). Pass those that must be green as checks."))
         }
         if saved == nil {
@@ -152,15 +157,24 @@ struct MergeQueueSetup: Equatable, Sendable {
                 + "Space Settings › Board.")
         default: break
         }
+        guard config.problems.isEmpty else {
+            throw refuse("\(config.problems.joined(separator: " ")) The user corrects it in Space Settings › Board.")
+        }
         return config
     }
+
+    /// Only starting it is left.
+    func isReady(_ config: BoardConfig) -> Bool { config.postMergeWorkflow != .unset && mergeMethods.contains(config.mergeMethod) }
 
     // MARK: - Saying it
 
     /// The settings `config` holds, for the agent to tell the user.
     func text(_ config: BoardConfig) -> String {
-        let source = requiredRuns.isEmpty ? "GitHub requires none: these were green on each of the last \(merged.count) pull requests merged there"
-            : "GitHub requires them"
+        let source = !requiredRuns.isEmpty ? "GitHub requires them"
+            : (required.isEmpty ? "GitHub requires none: " : "") + "these were green on each of the last \(merged.count) pull requests merged there"
+        let unseen = requiredUnseen.filter { !config.requiredChecks.contains($0) }
+        let method = !mergeMethods.contains(config.mergeMethod) ? ", which GitHub refuses on \(baseBranch): the user picks another in Space Settings › Board"
+            : seesMergeRules ? "" : ". gh's account can't read whether \(baseBranch) takes it: tell the user"
         let after = switch config.postMergeWorkflow {
         case .unset:
             "not chosen, and the queue doesn't start without it. "
@@ -175,8 +189,10 @@ struct MergeQueueSetup: Equatable, Sendable {
             "- Checks that must be green before a merge: \(config.requiredChecks.joined(separator: ", "))"
                 + (config.requiredChecks == defaultChecks ? " (\(source))" : ""),
             requiredStatuses.isEmpty ? nil : "- Left out: \(requiredStatuses.joined(separator: ", ")), a commit status, which only GitHub waits for",
+            unseen.isEmpty ? nil : "- Left out: \(unseen.joined(separator: ", ")), which GitHub requires but which ran on none of the last "
+                + "\(merged.count) pull requests merged there. If it is a check run, not a commit status, call again with it in checks",
             "- After each merge it waits for: \(after)",
-            "- Merge method: \(config.mergeMethod.rawValue)",
+            "- Merge method: \(config.mergeMethod.rawValue)\(method)",
         ].compactMap(\.self).joined(separator: "\n")
     }
 

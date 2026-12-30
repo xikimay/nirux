@@ -65,6 +65,17 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertNoThrow(try apply(["taskBudget": high], to: values { $0.space.taskBudget = 0 }))
     }
 
+    /// Settings' file says nothing for the default, and reads back as it.
+    func testUndoKnowsADefaultReadBack() throws {
+        let change = try apply(["claudeNoFlicker": true], to: values { $0.app.claudeNoFlicker = false })
+        XCTAssertTrue(try XCTUnwrap(change.changed.first).isSame(change.values, values { $0.app.claudeNoFlicker = true }))
+    }
+
+    func testASwitchAnotherOneDecidesForNamesIt() throws {
+        let refused = try XCTUnwrap(refusal(["cloudJournal": false], to: values { $0.app.showsAllSpacesInCloud = true }))
+        XCTAssertTrue(refused.contains("“Show all my spaces” in Settings › Nirux Cloud"), refused)
+    }
+
     /// Nirux Cloud off drops the profiles shown there: Undo brings them back.
     func testUndoBringsBackWhatWentWithASwitch() throws {
         let before = values {

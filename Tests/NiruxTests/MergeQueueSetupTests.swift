@@ -37,6 +37,19 @@ final class MergeQueueSetupTests: XCTestCase {
         XCTAssertNotNil(refusal { try setup.fill(nil, checks: ["ci/legacy"], postMergeWorkflow: .unset) })
     }
 
+    /// Required, but by none of the last pull requests: it may be either.
+    func testARequiredNameNeverSeenIsLeftOutAndSaid() throws {
+        let setup = setup(required: ["test", "e2e"])
+        let config = try setup.fill(nil, checks: [], postMergeWorkflow: .noWorkflow)
+        XCTAssertEqual(config.requiredChecks, ["test"])
+        XCTAssertTrue(setup.text(config).contains("Left out: e2e"), setup.text(config))
+        let asked = try setup.fill(config, checks: ["e2e"], postMergeWorkflow: .unset)
+        XCTAssertEqual(asked.requiredChecks, ["test", "e2e"])
+        XCTAssertFalse(setup.text(asked).contains("Left out"), setup.text(asked))
+        let new = try XCTUnwrap(refusal { try self.setup(required: ["e2e"], merged: []).fill(nil, checks: [], postMergeWorkflow: .noWorkflow) })
+        XCTAssertTrue(new.contains("GitHub requires “e2e”"), new)
+    }
+
     func testOnlyWhatGitHubHasIsTaken() throws {
         let check = try XCTUnwrap(refusal { try setup().fill(nil, checks: ["tset"], postMergeWorkflow: .unset) })
         XCTAssertTrue(check.contains("“tset”") && check.contains("“lint”, “test”"), check)
@@ -62,15 +75,21 @@ final class MergeQueueSetupTests: XCTestCase {
         filled.requiredChecks = ["docs", "lint", "test"]
         XCTAssertEqual(try setup(required: ["lint"]).fill(saved, checks: ["test"], postMergeWorkflow: .unset), filled)
         XCTAssertNotNil(refusal { try setup().fill(saved, checks: [], postMergeWorkflow: .workflow("main.yml")) })
+        XCTAssertTrue(setup().isReady(saved))
+        let linear = setup { $0.mergeMethods = [.merge] }
+        XCTAssertFalse(linear.isReady(saved), "GitHub refuses the method the user chose")
+        XCTAssertTrue(linear.text(saved).contains("squash, which GitHub refuses on main"), linear.text(saved))
+        filled.checksTimeoutMinutes = 0
+        XCTAssertNotNil(refusal { try setup().fill(filled, checks: [], postMergeWorkflow: .unset) })
     }
 
     // MARK: - gh
 
-    private static func gh(_ answers: [String: String], asked: @escaping @Sendable (String) -> Void = { _ in }) -> GitHub.CLI.Runner {
+    /// Each answer by a part of its path; 404 for the rest.
+    private static func gh(_ answers: [String: String]) -> GitHub.CLI.Runner {
         { call in
             let line = call.arguments.joined(separator: " ")
-            asked(line)
-            guard let answer = answers.first(where: { line.contains($0.key) })?.value else {
+            guard let answer = answers.filter({ line.hasSuffix($0.key) || line.contains($0.key) && !line.hasSuffix("/protection") }).max(by: { $0.key.count < $1.key.count })?.value else {
                 return .success(.init(status: 1, standardOutput: Data(#"{"message": "Not Found", "status": "404"}"#.utf8), standardError: Data("gh: Not Found (HTTP 404)".utf8)))
             }
             return .success(.init(status: 0, standardOutput: Data(answer.utf8), standardError: Data()))
@@ -84,7 +103,7 @@ final class MergeQueueSetupTests: XCTestCase {
         "contents/.github/workflows": #"[{"type": "file", "name": "test.yml"}, {"type": "file", "name": "README.md"}, {"type": "dir", "name": "lib"}]"#
     ]
 
-    private func read(_ facts: String?, base: String? = nil, _ more: [String: String] = answers) throws -> MergeQueueSetup {
+    private func read(_ facts: String?, base: String? = nil, _ more: [String: String] = MergeQueueSetupTests.answers) throws -> MergeQueueSetup {
         // The repository's own path is every other one's start: asked last.
         let gh = Self.gh(more)
         return try MergeQueueSetup.read(XCTUnwrap(GitHubRepository(ownerAndName: "Acme/widgets")), named: "Acme/widgets", baseBranch: base) { call in
@@ -102,11 +121,26 @@ final class MergeQueueSetupTests: XCTestCase {
         XCTAssertEqual(setup.workflows, ["test.yml"])
         XCTAssertEqual(setup.seen, ["test"])
         XCTAssertEqual(setup.merged.first?.statuses, ["ci/legacy"])
+        XCTAssertFalse(setup.seesMergeRules, "GitHub keeps allow_merge_commit from this account")
         // No rulesets, no workflows: GitHub answers 404.
         let bare = try read(facts, base: "next", Self.answers.filter { $0.key.hasSuffix("branches/") || $0.key == "pr list" })
         XCTAssertEqual(bare.baseBranch, "next")
         XCTAssertEqual(bare.required, ["test"])
         XCTAssertEqual(bare.workflows, [])
+    }
+
+    func testAClassicProtectionsLinearHistoryIsRead() throws {
+        let facts = #"{"full_name": "Acme/widgets", "default_branch": "main", "allow_merge_commit": true, "allow_squash_merge": true}"#
+        var answers = Self.answers
+        answers["repos/Acme/widgets/rules/"] = "[]"
+        answers["repos/Acme/widgets/branches/"] = #"{"protection": {"enabled": true}}"#
+        let hidden = try read(facts, answers)
+        XCTAssertEqual(hidden.mergeMethods, [.merge, .squash])
+        XCTAssertFalse(hidden.seesMergeRules)
+        answers["branches/main/protection"] = #"{"required_linear_history": {"enabled": true}}"#
+        let seen = try read(facts, answers)
+        XCTAssertEqual(seen.mergeMethods, [.squash])
+        XCTAssertTrue(seen.seesMergeRules)
     }
 
     func testARenamedRepositoryOrAMissingBranchIsRefused() {

@@ -64,16 +64,10 @@ struct SetupSetting {
         case user
     }
 
-    /// A value the app keeps, for Undo.
-    private struct Field {
-        let isSame: (Values, Values) -> Bool
-        let copy: (_ from: Values, _ to: inout Values) -> Void
+    /// Copies a value the app keeps, for Undo.
+    private typealias Field = (_ from: Values, _ to: inout Values) -> Void
 
-        init<Kept: Equatable>(_ path: WritableKeyPath<Values, Kept>) {
-            isSame = { $0[keyPath: path] == $1[keyPath: path] }
-            copy = { $1[keyPath: path] = $0[keyPath: path] }
-        }
-    }
+    private static func field<Kept>(_ path: WritableKeyPath<Values, Kept>) -> Field { { $1[keyPath: path] = $0[keyPath: path] } }
 
     let name: String
     /// As the app labels it.
@@ -85,15 +79,19 @@ struct SetupSetting {
     let allows: (Value, Values) -> Bool
     let set: (Value, inout Values) -> Void
     private let fields: [Field]
+    /// The setting that decides in its place, when one does.
+    private var decidedBy: (Values) -> String? = { _ in nil }
 
-    func isSame(_ one: Values, _ other: Values) -> Bool { fields.allSatisfy { $0.isSame(one, other) } }
+    func isSame(_ one: Values, _ other: Values) -> Bool { value(one) == value(other) }
 
-    func copy(from: Values, to: inout Values) { fields.forEach { $0.copy(from, &to) } }
+    func copy(from: Values, to: inout Values) { fields.forEach { $0(from, &to) } }
 
     func line(_ values: Values) -> String { "\(title): \(value(values).label)" }
 
     /// What an agent may still set it to.
-    func openChoices(_ values: Values) -> [Value] { choices.filter { $0 != value(values) && allows($0, values) } }
+    func openChoices(_ values: Values) -> [Value] {
+        decidedBy(values) == nil ? choices.filter { $0 != value(values) && allows($0, values) } : []
+    }
 }
 
 // MARK: - An agent's call
@@ -115,6 +113,10 @@ extension SetupSetting {
             }
             guard let value = Value(json), setting.choices.contains(value) else {
                 refusals.append("\(name) takes \(setting.choices.map(\.json).joined(separator: ", ")).")
+                continue
+            }
+            if let other = setting.decidedBy(values) {
+                refusals.append("\(name) does nothing while \(other) is on: turning that one off is the user's click.")
                 continue
             }
             guard value != setting.value(values) else { continue }
@@ -210,7 +212,8 @@ extension SetupSetting {
             space(
                 \.space.cloudJournal, .cloudJournal, "Show tasks in Nirux Cloud", .defaults, byDefault: false, .agentTo(false),
                 clearing: { ($0.cloudAgentProfiles, $0.cloudLeadProfileID) = (nil, nil) },
-                fields: [Field(\.space.cloudAgentProfiles), Field(\.space.cloudLeadProfileID)]
+                fields: [field(\.space.cloudAgentProfiles), field(\.space.cloudLeadProfileID)],
+                decidedBy: { $0.app.showsAllSpacesInCloud ? "“Show all my spaces” in Settings › Nirux Cloud" : nil }
             ),
             space(\.space.cloudAgentProfiles, .cloudAgentProfiles, "Show agent profiles on iPhone", .defaults, byDefault: false, .agentTo(false)),
             space(
@@ -245,22 +248,24 @@ extension SetupSetting {
         SetupSetting(
             name: name, title: title, place: place, choices: [.flag(true), .flag(false)], value: { .flag($0[keyPath: path]) },
             allows: { value, _ in mover.allows(value) },
-            set: { value, values in values[keyPath: path] = value == .flag(true) }, fields: [Field(path)]
+            set: { value, values in values[keyPath: path] = value == .flag(true) }, fields: [field(path)]
         )
     }
 
     private static func space(
         _ path: WritableKeyPath<Values, Bool?>, _ key: SpaceDefaults.CodingKeys, _ title: String, _ place: Place,
-        byDefault: Bool, _ mover: Mover, clearing: @escaping (inout SpaceDefaults) -> Void = { _ in }, fields: [Field] = []
+        byDefault: Bool, _ mover: Mover, clearing: @escaping (inout SpaceDefaults) -> Void = { _ in }, fields: [Field] = [],
+        decidedBy: @escaping (Values) -> String? = { _ in nil }
     ) -> SetupSetting {
-        flag(path, key.rawValue, title, place, byDefault: byDefault, mover, clearing: clearing, fields: fields)
+        flag(path, key.rawValue, title, place, byDefault: byDefault, mover, clearing: clearing, fields: fields, decidedBy: decidedBy)
     }
 
     /// Nothing is written for the default. `clearing`: what goes with it
     /// once off, kept by `fields`.
     private static func flag(
         _ path: WritableKeyPath<Values, Bool?>, _ name: String, _ title: String, _ place: Place, byDefault: Bool, _ mover: Mover,
-        clearing: @escaping (inout SpaceDefaults) -> Void = { _ in }, fields: [Field] = []
+        clearing: @escaping (inout SpaceDefaults) -> Void = { _ in }, fields: [Field] = [],
+        decidedBy: @escaping (Values) -> String? = { _ in nil }
     ) -> SetupSetting {
         SetupSetting(
             name: name, title: title, place: place, choices: [.flag(true), .flag(false)],
@@ -269,7 +274,7 @@ extension SetupSetting {
                 values[keyPath: path] = value == .flag(byDefault) ? nil : value == .flag(true)
                 if value == .flag(false) { clearing(&values.space) }
             },
-            fields: [Field(path)] + fields
+            fields: [field(path)] + fields, decidedBy: decidedBy
         )
     }
 
@@ -286,7 +291,7 @@ extension SetupSetting {
                 options.first { value($0) == asked }.map { allows($0, values[keyPath: path] ?? unset(values)) } ?? false
             },
             set: { asked, values in values[keyPath: path] = options.first { value($0) == asked } },
-            fields: [Field(path)]
+            fields: [field(path)]
         )
     }
 

@@ -6,8 +6,8 @@ import Foundation
 struct SetupChange {
     enum Before {
         case settings([SetupSetting], before: SetupSetting.Values, after: SetupSetting.Values)
-        /// board.json's configs, and the file as the change left it.
-        case board([BoardConfigStore.Entry], after: BoardConfigStore.Loaded)
+        /// One repository's queue, and its place in board.json.
+        case board(BoardConfigStore.Slot, before: BoardConfigStore.Entry?, after: BoardConfig)
     }
 
     let id = UUID().uuidString
@@ -159,11 +159,14 @@ extension NiruxShellView {
             throw refuse("Nothing was set: " + read.loaded.queueStartProblems.joined(separator: " "))
         }
         let names = BoardSections.displayNames(read.sections)
+        let (named, remotes) = (ask.repository.flatMap(GitHubRepository.init(ownerAndName:)), read.context.remotes)
+        func hasRemote(_ section: BoardSections.Section) -> Bool {
+            named.flatMap { named in section.commonDir.flatMap { remotes[$0] }?.contains(named) } == true
+        }
         let asked = read.sections.filter { section in
             guard let name = ask.repository else { return read.sections.count == 1 }
-            let named = GitHubRepository(ownerAndName: name)
             return [section.name, names[section.id]].contains { $0?.caseInsensitiveCompare(name) == .orderedSame }
-                || named != nil && (section.config?.gitHubRepository == named || section.commonDir.flatMap { read.context.remotes[$0] }?.contains { $0 == named } == true)
+                || named != nil && (section.config?.gitHubRepository == named || hasRemote(section))
         }
         guard asked.count == 1, let section = asked.first else {
             throw refuse("Say which repository of this space, as repo: \(read.sections.compactMap { names[$0.id] }.joined(separator: ", ")).")
@@ -172,8 +175,13 @@ extension NiruxShellView {
             read = boardSettings(store: store, anchors: anchors, workspaceFolders: [], repository: section.id)
         }
         let saved = read.section.config
-        guard let spelling = saved?.repository ?? read.suggestions.repository, let repository = GitHubRepository(ownerAndName: spelling) else {
+        // A checkout may have two: the user's fork and what it comes from.
+        guard let spelling = saved?.repository ?? (hasRemote(section) ? ask.repository : read.suggestions.repository),
+              let repository = GitHubRepository(ownerAndName: spelling) else {
             throw refuse("\(names[section.id] ?? "This repository") has no remote on github.com: Nirux's merge queue works there only.")
+        }
+        guard !hasRemote(section) || repository == named else {
+            throw refuse("Its merge queue is set for \(spelling), which the user chose: only they change it, in Space Settings › Board.")
         }
         if let base = saved?.baseBranch, let asked = ask.baseBranch, asked != base {
             throw refuse("The user already chose the base branch \(base): only they change it, in Space Settings › Board.")
@@ -189,20 +197,25 @@ extension NiruxShellView {
     ) {
         let (read, name) = (fill.read, fill.read.section.name ?? fill.setup.repository)
         let facts = fill.setup.text(fill.config)
-        let next = fill.config.postMergeWorkflow == .unset ? "" : "\nIts settings are ready. Starting it is the user's, on the Board."
+        let next = fill.setup.isReady(fill.config) ? "\nIts settings are ready. Starting it is the user's, on the Board." : ""
         guard fill.config != read.section.config else { return answer("Nothing to change in \(name)'s merge queue:\n\(facts)\(next)", false) }
-        if let form = boardSettingsPanel, form.spaceID == space.id, form.isDirty {
+        if isEditingBoard(ofSpace: space.id) {
             return answer("Nothing was set: the user is changing these settings in Space Settings › Board. Ask them to save or revert, then call again.", true)
         }
         let entries = BoardSections.entries(saving: fill.config, as: read.section, in: read.loaded.entries, context: read.context)
         if case .failure(let error) = store.save(entries: entries, replacing: read.loaded) {
             return answer("Nothing was set: \(error.message)", true)
         }
-        note(SetupChange(
-            spaceID: space.id, title: "Merge queue of \(name)", explanation: facts, undo: .board(read.loaded.entries, after: store.load())
-        ), by: caller)
+        note(SetupChange(spaceID: space.id, title: "Merge queue of \(name)", explanation: facts, undo: .board(
+            read.section.commonDir.map { .anchor(commonDir: $0) } ?? .legacy,
+            before: read.section.config.map { .init(slot: read.section.slot, config: $0) }, after: fill.config
+        )), by: caller)
         showSavedBoard(ofSpace: space.id)
         answer("Set, in Space Settings › Board, for \(name):\n\(facts)\n\(Self.undoNote)\(next)", false)
+    }
+
+    private func isEditingBoard(ofSpace spaceID: String) -> Bool {
+        boardSettingsPanel.map { $0.spaceID == spaceID && $0.isDirty } ?? false
     }
 
     private func showSavedBoard(ofSpace spaceID: String) {
@@ -216,27 +229,49 @@ extension NiruxShellView {
         return changes.last.map { SidebarSetupChange(id: $0.id, title: $0.title, explanation: $0.explanation, others: changes.count - 1) }
     }
 
-    /// Puts back what still is as the agent left it.
+    /// Puts back what still is as the agent left it. The row keeps its Undo
+    /// while a save fails.
     func undoSetupChange(_ id: String, workspaceID: String) {
         guard let change = setupChanges[workspaceID]?.first(where: { $0.id == id }) else { return }
-        setupChanges[workspaceID]?.removeAll { $0.id == id }
-        switch change.undo {
-        case let .settings(settings, before, after):
-            let now = setupValues(ofSpace: change.spaceID)
-            let (left, changed) = (settings.filter { $0.isSame(now, after) }, settings.filter { !$0.isSame(now, after) })
-            if let problem = save(left, from: before, inSpace: change.spaceID) {
-                showToast(problem, tone: .error)
-            } else if !changed.isEmpty {
-                showToast("Changed since, so left as they are: \(changed.map(\.title).joined(separator: ", "))")
-            }
-        case let .board(entries, after):
-            guard let store = BoardConfigStore(spaceID: change.spaceID) else { break }
-            switch store.save(entries: entries, replacing: after) {
-            case .success: showSavedBoard(ofSpace: change.spaceID)
-            case .failure(.changedSinceLoaded): showToast("The merge queue’s settings changed since: Space Settings › Board has them.")
-            case .failure(let error): showToast(error.message, tone: .error)
-            }
+        let isDone = switch change.undo {
+        case let .settings(settings, before, after): undo(settings, before: before, after: after, inSpace: change.spaceID)
+        case let .board(slot, before, after): undoBoard(slot, before: before, after: after, inSpace: change.spaceID)
         }
+        if isDone { setupChanges[workspaceID]?.removeAll { $0.id == id } }
         updateSidebar()
+    }
+
+    private func undo(_ settings: [SetupSetting], before: SetupSetting.Values, after: SetupSetting.Values, inSpace spaceID: String) -> Bool {
+        let now = setupValues(ofSpace: spaceID)
+        let (left, changed) = (settings.filter { $0.isSame(now, after) }, settings.filter { !$0.isSame(now, after) })
+        if let problem = save(left, from: before, inSpace: spaceID) {
+            showToast(problem, tone: .error)
+            return false
+        }
+        if !changed.isEmpty { showToast("Changed since, so left as they are: \(changed.map(\.title).joined(separator: ", "))") }
+        return true
+    }
+
+    private func undoBoard(_ slot: BoardConfigStore.Slot, before: BoardConfigStore.Entry?, after: BoardConfig, inSpace spaceID: String) -> Bool {
+        guard let store = BoardConfigStore(spaceID: spaceID) else { return true }
+        guard !isEditingBoard(ofSpace: spaceID) else {
+            showToast("You’re changing these settings in Space Settings › Board: save or revert them first.")
+            return false
+        }
+        let loaded = store.load()
+        var entries = loaded.entries
+        guard let index = entries.firstIndex(where: { [.legacy, slot].contains($0.slot) && $0.config == after }) else {
+            showToast("The merge queue’s settings changed since: Space Settings › Board has them.")
+            return true
+        }
+        let now = entries.remove(at: index)
+        // Beside another repository's, it keeps the place it has now.
+        if let before { entries.insert(entries.isEmpty ? before : .init(slot: now.slot, config: before.config), at: index) }
+        if case .failure(let error) = store.save(entries: entries, replacing: loaded) {
+            showToast(error.message, tone: .error)
+            return false
+        }
+        showSavedBoard(ofSpace: spaceID)
+        return true
     }
 }

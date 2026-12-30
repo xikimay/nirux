@@ -82,6 +82,18 @@ enum ChangeSetupTool {
 extension BoardConfigStore.Loaded {
     /// Why the queue can't start, and what the agent told so does next.
     var queueStartProblemForAgent: String? {
-        queueStartProblems.first.map { $0 + " " + (status == .missing || status == .loaded ? ChangeSetupTool.fillsQueue : "Tell the user.") }
+        let isFillable = status == .missing || status == .loaded && config?.withBlanksFilled.problems.isEmpty != false
+        return queueStartProblems.first.map { $0 + " " + (isFillable ? ChangeSetupTool.fillsQueue : "Tell the user.") }
+    }
+}
+
+private extension BoardConfig {
+    /// Its problems left are values someone chose.
+    var withBlanksFilled: BoardConfig {
+        var filled = self
+        filled.repository = repository ?? "owner/name"
+        filled.baseBranch = baseBranch ?? "main"
+        filled.requiredChecks = requiredChecks.isEmpty ? ["test"] : requiredChecks
+        return filled
     }
 }

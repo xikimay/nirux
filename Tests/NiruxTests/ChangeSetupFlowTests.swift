@@ -27,7 +27,7 @@ final class ChangeSetupFlowTests: XCTestCase {
                 else if line.contains("/branches/main") { #"{"protection": {"required_status_checks": {"contexts": ["test"]}}}"# }
                 else if line.contains("/contents/") { #"[{"type": "file", "name": "main.yml"}]"# }
                 else if line.contains("pr list") { #"[{"statusCheckRollup": [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]}]"# }
-                else { #"{"full_name": "acme/widgets", "default_branch": "main", "permissions": {"push": true}}"# }
+                else { #"{"full_name": "acme/widgets", "default_branch": "main", "allow_merge_commit": true, "permissions": {"push": true}}"# }
             return .success(.init(status: 0, standardOutput: Data(answer.utf8), standardError: Data()))
         }
     }
@@ -49,6 +49,13 @@ final class ChangeSetupFlowTests: XCTestCase {
             XCTAssertFalse(shell.catchUpEnabled)
             let row = try XCTUnwrap(row(of: task.0, shell))
             XCTAssertEqual(row.line, "Set up: 3 settings")
+
+            // A save that fails keeps the Undo.
+            let folder = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)).fileURL.deletingLastPathComponent().path
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+            shell.undoSetupChange(row.id, workspaceID: task.0.id)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+            XCTAssertNotNil(self.row(of: task.0, shell))
 
             // The user moves one since: Undo leaves it.
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.stuckAgentMinutes = 5 })
@@ -103,15 +110,39 @@ final class ChangeSetupFlowTests: XCTestCase {
             shell.undoSetupChange(try XCTUnwrap(self.row(of: task.0, shell)).id, workspaceID: task.0.id)
             XCTAssertEqual(store.load().entries, [])
             XCTAssertNil(self.row(of: task.0, shell))
-
-            // The user saves since: Undo leaves it.
-            XCTAssertFalse(try change(["merge_queue": [String: Any]()], from: task, harness).isError)
-            var entries = store.load().entries
-            entries[0].config.baseBranch = "release"
-            XCTAssertNoThrow(try store.save(entries: entries).get())
-            shell.undoSetupChange(try XCTUnwrap(self.row(of: task.0, shell)).id, workspaceID: task.0.id)
-            XCTAssertEqual(store.load().entries, entries)
         }
+    }
+
+    /// Another repository's queue saved since is no reason to refuse; its own is.
+    func testUndoLooksAtItsOwnRepositoryOnly() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            let task = try task(in: lead, harness)
+            try gitHub(harness)
+            let store = try XCTUnwrap(BoardConfigStore(spaceID: lead.space))
+            let place = BoardConfigStore.Slot.anchor(commonDir: harness.repo + "/.git")
+            let widgets = BoardConfig(repository: "acme/widgets", baseBranch: "main", requiredChecks: ["test"])
+            let gadgets = BoardConfigStore.Entry(
+                slot: .anchor(commonDir: "/gadgets/.git"), config: BoardConfig(repository: "acme/gadgets", baseBranch: "main", requiredChecks: ["test"])
+            )
+            try fillSaveAndUndo([.init(slot: place, config: widgets), gadgets], from: task, store, harness)
+            XCTAssertEqual(store.load().entries, [gadgets])
+
+            XCTAssertNoThrow(try store.save(entries: []).get())
+            var release = widgets
+            release.baseBranch = "release"
+            try fillSaveAndUndo([.init(slot: place, config: release)], from: task, store, harness)
+            XCTAssertEqual(store.load().entries, [.init(slot: place, config: release)])
+        }
+    }
+
+    private func fillSaveAndUndo(
+        _ entries: [BoardConfigStore.Entry], from task: (WorkspaceState, String), _ store: BoardConfigStore, _ harness: UIFlowHarness
+    ) throws {
+        XCTAssertFalse(try change(["merge_queue": [String: Any]()], from: task, harness).isError)
+        XCTAssertNoThrow(try store.save(entries: entries).get())
+        harness.shell.undoSetupChange(try XCTUnwrap(row(of: task.0, harness.shell)).id, workspaceID: task.0.id)
+        XCTAssertNil(row(of: task.0, harness.shell))
     }
 
     /// What the user is typing isn't replaced under them.
@@ -129,6 +160,37 @@ final class ChangeSetupFlowTests: XCTestCase {
             let answer = try change(["merge_queue": [String: Any]()], from: task, harness)
             XCTAssertTrue(answer.isError && answer.text.contains("Space Settings › Board"), answer.text)
             XCTAssertEqual(try XCTUnwrap(BoardConfigStore(spaceID: lead.space)).load().status, .missing)
+
+            // Nor by the Undo, which stays.
+            form.baseBranchField.stringValue = ""
+            if form.isDirty { form.baseBranchField.stringValue = "main" }
+            XCTAssertFalse(form.isDirty)
+            XCTAssertFalse(try change(["merge_queue": [String: Any]()], from: task, harness).isError)
+            harness.waitUntil("the saved queue in the form") {
+                shell.boardSettingsPanel?.hostView != nil && shell.boardSettingsPanel !== form
+            }
+            let shown = try XCTUnwrap(shell.boardSettingsPanel)
+            shown.baseBranchField.stringValue = "release"
+            let row = try XCTUnwrap(row(of: task.0, shell))
+            shell.undoSetupChange(row.id, workspaceID: task.0.id)
+            XCTAssertIdentical(shell.boardSettingsPanel, shown)
+            XCTAssertEqual(shown.baseBranchField.stringValue, "release")
+            XCTAssertEqual(self.row(of: task.0, shell), row)
+        }
+    }
+
+    /// A checkout of a fork: the queue is set for the one asked, never the other.
+    func testAForkAndItsUpstreamAreToldApart() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            let task = try task(in: lead, harness)
+            try gitHub(harness)
+            try UIFlowHarness.git(["remote", "add", "upstream", "https://github.com/upstream/widgets.git"], at: harness.repo)
+            let answer = try change(["merge_queue": ["repo": "acme/widgets"]], from: task, harness)
+            XCTAssertFalse(answer.isError, answer.text)
+            XCTAssertEqual(try XCTUnwrap(BoardConfigStore(spaceID: lead.space)).load().entries.first?.config.repository, "acme/widgets")
+            let other = try change(["merge_queue": ["repo": "upstream/widgets"]], from: task, harness)
+            XCTAssertTrue(other.isError && other.text.contains("set for acme/widgets"), other.text)
         }
     }
 
