@@ -20,6 +20,10 @@ extension NiruxShellView {
         case .success(let read): findings = read
         case .failure(let refusal): return answer(refusal.reason, true)
         }
+        let commit = LeadTools.string(arguments, "commit")?.lowercased()
+        guard commit?.wholeMatch(of: /[0-9a-f]{40}/) != nil || commit == nil else {
+            return answer("Nothing was recorded. commit is a full SHA, 40 characters.", true)
+        }
         let review = ReviewFindings.Review(
             findings: findings, workspace: task.id, branch: task.gitContext?.branchName,
             missionBranch: (leadMission(of: task, lead: leadID) ?? ownMission(of: task))?.branch,
@@ -31,12 +35,17 @@ extension NiruxShellView {
             case .recorded(let entry, let kinds):
                 let reply = ReviewFindings.answer(for: entry, title: title, kinds: kinds)
                 guard findings.isEmpty, let self, let task else { return answer(reply, false) }
-                // Clean review: record a local code review pass on the task's
-                // current HEAD and branch, matching hook-based review detection.
+                // As a review the hooks saw, on the branch the task is on. Without
+                // its commit, the task's HEAD stands for it, and may have moved since.
                 GitDetect.contextAsync(at: task.cwd, startFolder: nil) { [weak self, weak task] result in
-                    if case .observed(let context) = result, let head = context.identity.head,
-                       let self, let task,
-                       task.recordReviewPasses([.codeReview], head: head, branch: context.branchName, at: entry.time) {
+                    let folder: GitContext? = if case .observed(let context) = result { context } else { nil }
+                    guard let head = folder?.identity.head ?? commit, let self, let task else { return answer(reply, false) }
+                    let reviewed = commit ?? head
+                    // One of another commit counts for it, as older than the HEAD's own, which stays the latest.
+                    let isOlder = reviewed != head && task.reviewRuns[.codeReview]?.head == head
+                    if task.recordReviewPasses(
+                        [.codeReview], head: reviewed, branch: (folder ?? task.gitContext)?.branchName, at: isOlder ? 0 : entry.time, isFinished: commit != nil
+                    ) {
                         self.updateSidebar()
                         self.saveState()
                     }

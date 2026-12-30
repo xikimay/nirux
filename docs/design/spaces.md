@@ -454,8 +454,8 @@ New flow, built on the guarded typing `tell` already uses
     queue or a selection changed during preflight prevents replacement.
   - `queue_pull_request()` is a task's, not the Lead's: its own branch's pull
     request, for the next train where **Allow tasks to queue their own pull
-    request** is on, else as a proposal ([Project Board](project-board.md),
-    section 3.12).
+    request** is on, never without a code review that ran to its end on its
+    head, else as a proposal ([Project Board](project-board.md), section 3.12).
   - `merge_queue_status(repo?)` reports the phase, cadence, current step,
     remaining PRs, Board selection, Lead setting (including whether local
     review is required for auto-start), build eligibility and last
@@ -542,11 +542,12 @@ New flow, built on the guarded typing `tell` already uses
     with tool output says so. The conversation before a `/clear` is read
     only while the newer holds nothing, labelled earlier. Lines that look
     like a secret are withheld.
-  - `record_review(task, findings)` and `daily_pass()`: what the Lead's
+  - `record_review(task, findings, commit?)` and `daily_pass()`: what the Lead's
     reviews found, by kind, and what happened in the space since its last
     daily pass, for its rules (see daily-pass.md). Recording a clean review
-    (empty `findings`) also marks `.codeReview` on the task's current HEAD and
-    branch, satisfying the Board's local review pass.
+    (empty `findings`) also marks `.codeReview` on the task's branch, at
+    `commit`, else at its current HEAD, satisfying the Board's local review
+    pass. Only one with its `commit` lets the task queue its own pull request.
   - `list_spaces()`, `create_space(name, color?, anchors?, move_anchors?)`,
     `edit_space(space, name?, color?, add_anchors?, remove_anchors?, move_anchors?)`,
     `delete_space(space, move_tasks_to?)` and

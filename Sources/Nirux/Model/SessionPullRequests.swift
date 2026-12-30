@@ -268,9 +268,7 @@ struct SessionPullRequests {
 extension SessionPullRequests {
     static func verify(_ key: Key, space: String, date: Date, read: GitHub.CLI.Runner) -> Observation? {
         guard key.repository.host == GitHub.host else { return nil }
-        let call = GitHub.CLI.Call(["pr", "view", key.url, "--json", CIStatusTool.fields])
-        guard let data = try? read(call).flatMap(\.result).get(),
-              let candidate = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let candidate = PRDetect.candidate(at: key.url, gh: read),
               let info = PRDetect.pullRequestInfo(from: candidate), Key(info.url, number: info.number) == key,
               GitHub.objectID(info.headRefOid) != nil,
               let branch = candidate["headRefName"] as? String, !branch.isEmpty else { return nil }

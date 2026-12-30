@@ -71,17 +71,33 @@ Codex has no prompt hook: its reviews aren't seen.
 
 ## 3. Record and staleness
 
-- On the event, Nirux reads HEAD and its branch in the agent's own directory
-  (the event's `cwd`), off the main thread, and the workspace stores, per
-  pass, `{head, at, branch}` (no branch on a detached HEAD). A run counts for
-  a pull request when it was recorded on that pull request's head branch, in
-  whatever workspace of the space it ran: the Board's Reviews station and the
-  Start sheet both read it so (`ReviewRun.counts(onBranch:)`). A run stored
-  before the branch was kept has none, and counts for no pull request. Not the workspace's git context: it follows the focused
-  column, and pauses while Nirux is in the background.
-- An event replayed at launch (more than a minute old) is skipped: the HEAD
-  it ran on can't be known any more. An event older than the stored run
-  doesn't replace it.
+- As the pass starts, the hook receiver reads HEAD and its branch in the
+  agent's own directory (the event's `cwd`), and the event carries them
+  (`reviewedCommit`): read by the app later, HEAD may be a commit made since.
+  The workspace stores, per pass, `{head, at, branch}` (no branch on a detached
+  HEAD). A run counts for a pull request when it was recorded on that pull
+  request's head branch, in whatever workspace of the space it ran: the Board's
+  Reviews station and the Start sheet both read it so
+  (`ReviewRun.counts(onBranch:)`). A run stored before the branch was kept has
+  none, and counts for no pull request.
+- An event older than the stored run doesn't replace it.
+- The HEAD is the one the pass started on: what the review itself commits isn't
+  reviewed. The heads reviewed to the end are kept too (`finishedHeads`), for
+  the pull requests tasks queue ([Project Board](project-board.md), section
+  3.12), whatever runs next. Claude Code runs `/code-review` as a background
+  subagent (351 of 353 calls in two weeks; the other two in the foreground),
+  which its SubagentStart names. The run keeps its id with the head it started
+  on (`forks`), and only that subagent's SubagentStop finishes that head: one
+  killed sends none, one that dies on an API error a StopFailure, and a turn's
+  Stop can't tell a review's end from an Esc before it, or from a command still
+  queued. A review that waits for subagents of its own stops too, then starts
+  again under the same id, on its first head still. So its stop doesn't count
+  while one it started (`helpers`) is at work; the others don't matter: 31 of
+  768 reviews ended while an unrelated one worked. Known limits: a review in
+  the foreground, one its own turn runs (a project's own `code-review` command)
+  and `ultra`, in the cloud, never read as finished; one that waited for a
+  background command, or for a subagent its own subagent started, would too
+  early (none of the 768 started either).
 - The pass names travel as strings in `hook-events.jsonl`, so an app older
   than its hook receiver skips a pass it doesn't know, not the whole event.
 - **Fresh** when the stored HEAD is the workspace's current HEAD, **stale**

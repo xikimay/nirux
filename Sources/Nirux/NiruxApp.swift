@@ -310,7 +310,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // The Lead's tools (see LeadChannel).
         let leadRequests = LeadRequestCenter.shared
         leadRequests.handler = { [weak shellView] request, answer in
-            guard let shellView else { return answer("Nirux is closing.", true) }
+            guard let shellView else { return answer(LeadChannel.Passing.closing.rawValue, true) }
             shellView.handleLeadRequest(request, answer: answer)
         }
         leadRequests.owns = { [weak shellView] request in

@@ -41,6 +41,10 @@ struct ColumnInfo: Hashable {
     /// How long its agy at work has said nothing, as shown ("25m"), past
     /// `AgentProgramStatus.quietNotice`.
     var quietFor: String?
+    /// What holds its cut turn (`AgentTurnFailure.holdText`).
+    var cutTurnHold: String?
+    /// What had cut the turn Nirux sent on (`TurnCut.wentOnText`).
+    var wentOn: String?
     /// The question this column's Claude ended its turn on, while it waits
     /// at a quiet prompt: Yes / No / Reply… answer it from the card.
     var turnQuestion: SidebarTurnQuestion?
@@ -111,6 +115,8 @@ struct ColumnInfo: Hashable {
             && lhs.dialog == rhs.dialog
             && lhs.circling == rhs.circling
             && lhs.quietFor == rhs.quietFor
+            && lhs.cutTurnHold == rhs.cutTurnHold
+            && lhs.wentOn == rhs.wentOn
             && lhs.waitingMessages == rhs.waitingMessages
             && lhs.isLeadTerminal == rhs.isLeadTerminal
             && lhs.contextOffer == rhs.contextOffer
@@ -143,6 +149,8 @@ struct ColumnInfo: Hashable {
         hasher.combine(dialog)
         hasher.combine(circling)
         hasher.combine(quietFor)
+        hasher.combine(cutTurnHold)
+        hasher.combine(wentOn)
         hasher.combine(waitingMessages)
         hasher.combine(isLeadTerminal)
         hasher.combine(contextOffer)
