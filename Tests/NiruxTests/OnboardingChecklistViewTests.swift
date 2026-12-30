@@ -194,6 +194,34 @@ final class OnboardingChecklistViewTests: XCTestCase {
     }
 }
 
+extension OnboardingChecklistViewTests {
+    func testACancelledSignInRunsAgainOnceItsShellIsBack() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        var typed: [ColumnState] = []
+        shell.sideEffects.runAgentLaunch = { column, _, _, _, _, _ in typed.append(column) }
+        shell.install(.gitHub)
+        let column = try XCTUnwrap(typed.first)
+        waitUntil("the terminal's shell") { column.pty?.shellPID != nil }
+        let shellPID = try XCTUnwrap(column.pty?.shellPID)
+        func notice(front: pid_t) {
+            shell.noticeInstalledAgent(snapshot: ProcessSnapshot(entries: [
+                .init(pid: shellPID, parentPID: 1, processGroupID: shellPID, terminalForegroundProcessGroupID: front,
+                      name: "zsh", startedAt: 0, arguments: ["-zsh"]),
+                .init(pid: 999_999, parentPID: shellPID, processGroupID: 999_999, terminalForegroundProcessGroupID: front,
+                      name: "gh", startedAt: 0, arguments: ["gh"])
+            ]))
+        }
+        notice(front: shellPID)
+        notice(front: 999_999)
+        shell.install(.gitHub)
+        XCTAssertEqual(typed.count, 1, "it waits for the user there")
+        notice(front: shellPID)
+        shell.install(.gitHub)
+        XCTAssertEqual(typed.count, 2)
+    }
+}
+
 enum SidebarTestData {
     static func workspace(title: String = "ws 1") -> WorkspaceInfo {
         WorkspaceInfo(

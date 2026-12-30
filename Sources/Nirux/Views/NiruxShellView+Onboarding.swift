@@ -109,8 +109,8 @@ extension NiruxShellView {
 
     /// Runs `installer` in a workspace of its own at the home folder, in
     /// General (no repository), in front. Pressed again, goes back to that
-    /// terminal without running it again. Closed, the next press starts afresh (a failed
-    /// download). An agent starts there once installed, to sign in, and
+    /// terminal without running it again. Closed, or seen back at its prompt,
+    /// the next press starts afresh (a failed download, a cancelled sign-in). An agent starts there once installed, to sign in, and
     /// Getting Started looks again then (`noticeInstalledAgent`).
     func install(_ installer: OnboardingInstaller) {
         let key = installer.rawValue as NSString
@@ -130,7 +130,17 @@ extension NiruxShellView {
     }
 
     /// An installer's terminal runs its agent: Getting Started looks again.
+    /// One back at its prompt after it ran something is done with.
     func noticeInstalledAgent(snapshot: ProcessSnapshot) {
+        for installer in OnboardingInstaller.allCases {
+            guard let pty = installTerminals.object(forKey: installer.rawValue as NSString)?.pty,
+                  let front = pty.foregroundInstance(snapshot: snapshot)?.pid else { continue }
+            if front != pty.shellPID {
+                runningInstalls.insert(installer)
+            } else if runningInstalls.remove(installer) != nil {
+                installTerminals.removeObject(forKey: installer.rawValue as NSString)
+            }
+        }
         let started = OnboardingInstaller.allCases.filter {
             $0.agent != nil && installTerminals.object(forKey: $0.rawValue as NSString)?.pty?.runningAgent(snapshot: snapshot) != nil
         }
@@ -156,17 +166,20 @@ extension InstallTools {
     /// its owner's.
     static func locate(
         home: String, path: String = Shell.effectivePath, developerFolder: String = selectedDeveloperFolder, files: FileManager = .default,
-        gitHubCLI: String? = GitHub.CLI.installedPath(), environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        gitHubCLIs: [String] = GitHub.CLI.candidates(environment: ProcessInfo.processInfo.environment, stateDirectory: Persistence.stateDirectory)
     ) -> InstallTools {
         let brew = AgentCLILocator.executable(named: "brew", in: AgentCLILocator.searchDirectories(path: path, home: home))
         let isOwnFolder = { (folder: String) in
             files.isWritableFile(atPath: folder)
                 && (try? files.attributesOfItem(atPath: folder)[.ownerAccountID] as? NSNumber)?.uint32Value == getuid()
         }
+        let ownBrewFolder = brew.map { ($0 as NSString).deletingLastPathComponent }.flatMap { isOwnFolder($0) ? $0 : nil }
         return InstallTools(
             commandLineTools: AgentCLILocator.isExecutableFile(developerFolder + "/usr/bin/git"),
-            homebrew: brew.map { isOwnFolder(($0 as NSString).deletingLastPathComponent) } ?? false,
-            gitHub: gitHubCLI == nil ? .missing
+            homebrew: ownBrewFolder != nil,
+            gitHub: GitHub.CLI.installedPath(among: gitHubCLIs) == nil
+                ? .missing(canInstall: ownBrewFolder.map { gitHubCLIs.contains($0 + "/gh") } ?? false)
                 : NiruxShellView.gitHubCLISignedIn(environment: environment, home: home) ? .signedIn : .signedOut
         )
     }

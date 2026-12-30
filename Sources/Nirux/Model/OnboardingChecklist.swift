@@ -53,7 +53,9 @@ struct AgentHooksStatus: Hashable, Sendable {
 
 /// The gh Nirux reads GitHub with.
 enum GitHubCLIStatus: Hashable, Sendable {
-    case missing, signedOut, signedIn
+    /// `canInstall`: this account's Homebrew puts it where Nirux looks.
+    case missing(canInstall: Bool)
+    case signedOut, signedIn
 }
 
 /// What the Install buttons depend on.

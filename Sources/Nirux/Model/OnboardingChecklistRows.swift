@@ -157,12 +157,12 @@ extension OnboardingChecklist {
                 mark: .off, title: "Sign in to GitHub", detail: "Optional. \(purpose) Sign In runs gh auth login in a terminal.",
                 controls: [.button("Sign In", .install(.gitHub))]
             )
-        case .missing:
+        case .missing(let canInstall):
             return OnboardingChecklistRow(
                 mark: .off, title: "Connect GitHub",
-                detail: "Optional. \(purpose) " + (tools.homebrew ? "Connect installs the GitHub CLI in a terminal, then signs you in."
+                detail: "Optional. \(purpose) " + (canInstall ? "Connect installs the GitHub CLI in a terminal, then signs you in."
                     : "It needs the GitHub CLI, from Homebrew."),
-                controls: [tools.homebrew ? .button("Connect", .install(.gitHub)) : .link("Homebrew ↗", Self.homebrewURL)]
+                controls: [canInstall ? .button("Connect", .install(.gitHub)) : .link("Homebrew ↗", Self.homebrewURL)]
             )
         }
     }

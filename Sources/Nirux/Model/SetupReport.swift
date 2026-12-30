@@ -26,6 +26,8 @@ struct SetupReport: Sendable {
         let repository: String?
         /// Why it can't start; nil when it can.
         let problem: String?
+        /// Why it takes no pull request a task queues itself.
+        var trainProblem: String?
     }
 
     struct Feature: Equatable, Sendable {
@@ -41,6 +43,10 @@ struct SetupReport: Sendable {
     let checklist: OnboardingChecklist
     let settings: PersistedSettings
     let defaults: SpaceDefaults
+    /// Why `defaults` isn't all the user chose (`SpaceDefaultsStore.Loaded.problem`).
+    let defaultsProblem: String?
+    /// Why Nirux won't write board.json (`BoardConfigStore.ReadOnlyReason`).
+    let boardProblem: String?
     let hasLead: Bool
     let keptAgents: [String]
     let queues: [Queue]
@@ -56,7 +62,8 @@ struct SetupReport: Sendable {
     var text: String {
         let (waiting, ready) = (features.filter { $0.step != nil }, features.filter { $0.step == nil })
         let sections = [
-            "Nirux in the space “\(space)”, the most useful first in each list.",
+            "Nirux in the space “\(space)”, the most useful first in each list."
+                + (defaultsProblem.map { " Some choices below may not be the user's: \($0)" } ?? ""),
             "Set up:\n" + ready.map { "- \($0.name): \($0.state)" }.joined(separator: "\n"),
             waiting.isEmpty ? nil : "Not set up:\n" + waiting.map { "- \($0.name): \($0.state) Step: \($0.step ?? "")" }.joined(separator: "\n"),
             "No tool changes these settings yet. Give the user the steps that serve what they asked, not the whole list, and never write "
@@ -70,7 +77,7 @@ struct SetupReport: Sendable {
     private var agents: Feature {
         let found = checklist.agents.found.map(\.productName)
         return found.isEmpty
-            ? Feature(name: "Coding agents", state: "none found.", step: "⌘P › Show Getting Started installs one, then the user signs in.")
+            ? Feature(name: "Coding agents", state: "none where Nirux looks, though you may be one.", step: "⌘P › Show Getting Started installs one, then the user signs in.")
             : Feature(name: "Coding agents", state: "\(found.joined(separator: ", ")) installed. Nirux can't tell whether each is signed in.")
     }
 
@@ -94,11 +101,11 @@ struct SetupReport: Sendable {
             Feature(name: "GitHub", state: "gh has an account. If GitHub refuses it, gh auth status says so.")
         case .signedOut:
             Feature(name: "GitHub", state: "gh isn't signed in.", step: "⌘P › Show Getting Started › Sign In.")
-        case .missing:
+        case .missing(let canInstall):
             Feature(
                 name: "GitHub", state: "no gh from Homebrew, where Nirux looks for it: no pull request, check or merge queue.",
-                step: checklist.tools.homebrew ? "⌘P › Show Getting Started › Connect."
-                    : "the user installs Homebrew for their account (brew.sh), then ⌘P › Show Getting Started › Connect."
+                step: canInstall ? "⌘P › Show Getting Started › Connect."
+                    : "the user installs Homebrew in its usual folder (brew.sh), then ⌘P › Show Getting Started › Connect."
             )
         }
     }
@@ -123,14 +130,14 @@ struct SetupReport: Sendable {
         }
         let isSignedIn = checklist.tools.gitHub == .signedIn
         let ready = queues.filter { $0.problem == nil }.compactMap(\.repository)
-        let problems = queues.compactMap { queue in queue.problem.map { (queue.repository.map { $0 + ": " } ?? "") + $0 } }
+        let problems = boardProblem.map { [$0] } ?? queues.compactMap { queue in queue.problem.map { (queue.repository.map { $0 + ": " } ?? "") + $0 } }
         let state = [ready.isEmpty ? nil : "its settings are ready for \(ready.joined(separator: ", "))."] + problems + [
             isSignedIn ? nil : "It merges through gh, which has no account here.",
             defaults.leadCanStartMergeQueue && (ready.isEmpty || !isSignedIn) ? "The Lead may start it already, to no effect until then." : nil,
         ]
         let steps = [
             isSignedIn ? nil : "GitHub first",
-            problems.isEmpty ? nil : "Space Settings › Board: the repository, its base branch, the checks it requires, the workflow to wait for after a "
+            boardProblem != nil ? "the file first, as said above: Space Settings can't save it meanwhile" : problems.isEmpty ? nil : "Space Settings › Board: the repository, its base branch, the checks it requires, the workflow to wait for after a "
                 + "merge. Read the last three in the repository and on GitHub, and tell the user what to type",
         ].compactMap(\.self)
         return Feature(
@@ -145,7 +152,8 @@ struct SetupReport: Sendable {
             "the Lead " + may(defaults.leadStartsTasksWithoutAsking, "start tasks without asking"),
             "the Lead " + may(defaults.leadCanStartMergeQueue, "start the merge queue")
                 + (defaults.leadCanStartMergeQueue && defaults.leadCanStartMergeQueueWithoutLocalReview ? ", without a local code review" : ""),
-            "tasks " + may(defaults.tasksCanQueuePullRequests, "queue their own pull request"),
+            "tasks " + may(defaults.tasksCanQueuePullRequests, "queue their own pull request")
+                + (defaults.tasksCanQueuePullRequests ? queues.compactMap(\.trainProblem).first.map { " (to no effect: \($0))" } ?? "" : ""),
         ] : []
         let tasks = defaults.hasTeam ? ["tasks " + may(defaults.tasksCanManageSpaces(inSpace: spaceID), "manage spaces")] : []
         let modes = [
@@ -170,7 +178,7 @@ struct SetupReport: Sendable {
         guard settings.showsAllSpacesInCloud || defaults.showsTasksInCloud else {
             return Feature(
                 name: name, state: "a server is set; this space's tasks aren't on it.",
-                step: "Space Settings › Defaults › Show tasks in Nirux Cloud. Their titles, status and final messages then go to that server."
+                step: "Space Settings › Defaults › Show tasks in Nirux Cloud. \(SpaceSettingsDefaultsPane.cloudHint)"
             )
         }
         return Feature(
@@ -200,7 +208,7 @@ struct SetupReport: Sendable {
     }
 
     private var rules: Feature {
-        hasRules ? Feature(name: "The space's rules", state: "written; every session of the space starts with them.")
-            : Feature(name: "The space's rules", state: "none.", step: "Space Settings › Brief: what every session of the space should know.")
+        hasRules ? Feature(name: "The space's rules", state: "written; every Claude Code and Codex session of the space starts with them.")
+            : Feature(name: "The space's rules", state: "none.", step: "Space Settings › Brief: what every Claude Code and Codex session of the space should know.")
     }
 }

@@ -5,7 +5,7 @@ final class SetupReportTests: XCTestCase {
     private func report(
         in spaceID: String = "acme", agents: AgentCLIAvailability = .init(claudePath: "/bin/claude"), tools: InstallTools = InstallTools(),
         settings: PersistedSettings = PersistedSettings(), queues: [SetupReport.Queue] = [.init(repository: "widgets", problem: nil)],
-        _ change: (inout SpaceDefaults) -> Void = { _ in }
+        defaultsProblem: String? = nil, boardProblem: String? = nil, _ change: (inout SpaceDefaults) -> Void = { _ in }
     ) -> SetupReport {
         var defaults = SpaceDefaults()
         change(&defaults)
@@ -14,7 +14,7 @@ final class SetupReportTests: XCTestCase {
             checklist: OnboardingChecklist(
                 agents: agents, skills: .installed, hooks: AgentHooksStatus(claude: true, codex: true, installsHooks: true), tools: tools
             ),
-            settings: settings, defaults: defaults, hasLead: true, keptAgents: [], queues: queues, hasRules: false
+            settings: settings, defaults: defaults, defaultsProblem: defaultsProblem, boardProblem: boardProblem, hasLead: true, keptAgents: [], queues: queues, hasRules: false
         )
     }
 
@@ -38,6 +38,17 @@ final class SetupReportTests: XCTestCase {
         XCTAssertTrue(mixed.state.hasPrefix("its settings are ready for app. widgets: Set"), mixed.state)
         XCTAssertFalse(mixed.state.contains("to no effect"), mixed.state)
         XCTAssertTrue(try XCTUnwrap(feature("Merge queue", in: report { $0.team = false }).step).hasPrefix("the Lead and team first"))
+    }
+
+    /// Files Nirux won't write, and tasks that only ride trains: the step isn't the usual one.
+    func testWhatHoldsASettingBackIsSaid() throws {
+        let stuck = report(queues: [.init(repository: "widgets", problem: "Update Nirux.")], defaultsProblem: "It is a link.", boardProblem: "Update Nirux.")
+        XCTAssertTrue(stuck.text.contains("may not be the user's: It is a link."), stuck.text)
+        let queue = try feature("Merge queue", in: stuck)
+        XCTAssertEqual(queue.state, "Update Nirux.")
+        XCTAssertTrue(try XCTUnwrap(queue.step).hasPrefix("the file first"), queue.step ?? "")
+        let squash = report(queues: [.init(repository: "widgets", problem: nil, trainProblem: "No train.")]) { $0.tasksQueuePullRequests = true }
+        XCTAssertTrue(try feature("What agents may do alone", in: squash).state.contains("queue their own pull request (to no effect: No train.)"))
     }
 
     /// General takes what no other space claims: no Lead, no merge queue, no step that leads to a switch it doesn't have.

@@ -46,6 +46,9 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let agyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let followUpSwitch = NSSwitch()
     let relaunchSwitch = NSSwitch()
+    /// Also what `read_setup` says before a yes.
+    nonisolated static let cloudHint = "Shares Claude, Codex and Antigravity task titles, repository URLs, branches, status, space, "
+        + "Claude conversation IDs, tools, targets, updates and final messages. Any connected screen can reply."
     let planLimitSwitch = NSSwitch()
     let manageSpacesSwitch = NSSwitch()
     let modelsSwitch = NSSwitch()
@@ -565,9 +568,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             + "Connect in Settings › Nirux Cloud. Task sharing is off by default unless Show all my spaces is on."
         let cloud = switchRow(
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
-            hint: "Shares Claude, Codex and Antigravity task titles, repository URLs, branches, status, space, Claude conversation IDs, "
-                + "tools, targets, updates and final messages. Any connected screen can reply. "
-                + "Codex queues replies. Claude accepts them at an empty prompt. Antigravity threads are read-only.",
+            hint: Self.cloudHint + " Codex queues replies. Claude accepts them at an empty prompt. Antigravity threads are read-only.",
             details: delivery, note: cloudProblemLabel
         )
 
