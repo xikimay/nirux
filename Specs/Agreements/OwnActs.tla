@@ -19,19 +19,20 @@
 \* An answer to a question that names it counts however old it is, an unclear
 \* one too. Any other word may have been about it for a while only: a day for
 \* a start, since the task was asked for, for a cleanup. "opened" is that
-\* moment. The code may not know it: then no act reads "none".
+\* moment. The code may not know it: then no act reads "none" or "reused".
 \*
 \* Assumed: a question's name is the act's (the code compares title and
-\* branch), every message is noted, and one clock. Not modeled: words the disk
+\* branch), every message is noted in the end, and one clock. Not modeled: words the disk
 \* refused and those of a task in Nirux Cloud (they read unclear), the spaces
 \* (an answer in another one names no task here), two Macs, and general goes
 \* older than the window, which rules will cover.
-EXTENDS Naturals
+EXTENDS Naturals, FiniteSets
 
 CONSTANTS
     Names,
     MaxNotes,   \* messages and clicks
     MaxActs,
+    MaxLate,    \* messages noted some time after they were sent
     MaxOpens,   \* times the window moves on
     MaxCrashes,
     Flaw        \* "none", or the one mistake a _Buggy config makes
@@ -51,12 +52,14 @@ VARIABLES
 
 vars == <<now, opened, notes, note, acts, act, app, crashes, opens>>
 
-NoNote == [kind |-> "other", named |-> {}, id |-> 0, at |-> 0]
+NoNote == [kind |-> "other", named |-> {}, id |-> 0, at |-> 0, noted |-> TRUE]
 NoAct == [name |-> 0, call |-> 0, since |-> 0, go |-> 0, did |-> "nothing",
           line |-> "none", quit |-> FALSE, verdict |-> "unseen", took |-> 0, row |-> "none"]
 
 \* id: the act a click is for, 0 for a message.
-NoteType == [kind : {"yes", "no", "other"}, named : SUBSET Names, id : 0..MaxActs, at : Times]
+NoteType == [kind : {"yes", "no", "other"}, named : SUBSET Names, id : 0..MaxActs, at : Times, noted : BOOLEAN]
+
+Late == {k \in 1..notes : ~note[k].noted}
 
 \* did: what really happened. line: what the log says of it.
 ActType == [name : Names \cup {0}, call : Times, since : Times, go : Times,
@@ -81,15 +84,22 @@ Init ==
 \* The user and their agents
 
 \* named: the acts in the question it answers. With none, a yes is only "wrote
-\* something".
+\* something", and a no is "stop". One sent from elsewhere (Remote Control) is
+\* noted once Nirux finds it in the conversation, with nothing of what it answers.
 Say ==
     /\ app = "up" /\ notes < MaxNotes
     /\ now' = now + 1
     /\ notes' = notes + 1
-    /\ \E kind \in {"yes", "no", "other"}, named \in SUBSET Names :
+    /\ \E kind \in {"yes", "no", "other"}, named \in SUBSET Names, noted \in BOOLEAN :
           /\ kind = "yes" => named # {}
-          /\ note' = [note EXCEPT ![notes + 1] = [kind |-> kind, named |-> named, id |-> 0, at |-> now + 1]]
+          /\ ~noted => kind = "other" /\ named = {} /\ Cardinality(Late) < MaxLate
+          /\ note' = [note EXCEPT ![notes + 1] = [kind |-> kind, named |-> named, id |-> 0, at |-> now + 1, noted |-> noted]]
     /\ UNCHANGED <<opened, acts, act, app, crashes, opens>>
+
+NotesLate(k) ==
+    /\ app = "up" /\ k \in Late
+    /\ note' = [note EXCEPT ![k].noted = TRUE]
+    /\ UNCHANGED <<now, opened, notes, acts, act, app, crashes, opens>>
 
 Called(name) ==
     [NoAct EXCEPT !.name = name, !.call = now + 1, !.since = opened, !.did = "called"]
@@ -108,7 +118,7 @@ UserClicks ==
     /\ acts' = acts + 1 /\ notes' = notes + 1
     /\ \E name \in Names :
           /\ act' = [act EXCEPT ![acts + 1] = Called(name)]
-          /\ note' = [note EXCEPT ![notes + 1] = [kind |-> "yes", named |-> {name}, id |-> acts + 1, at |-> now + 1]]
+          /\ note' = [note EXCEPT ![notes + 1] = [kind |-> "yes", named |-> {name}, id |-> acts + 1, at |-> now + 1, noted |-> TRUE]]
     /\ UNCHANGED <<opened, app, crashes, opens>>
 
 \* A day goes by, or the task to clean up is made.
@@ -173,13 +183,17 @@ Took(k) == \E b \in Acts : act[b].verdict = "agreed" /\ act[b].took = k
 \* One yes serves one act of each name it was asked about.
 Taken(k, a) == \E b \in Acts : act[b].verdict = "agreed" /\ act[b].took = k /\ act[b].name = act[a].name
 
+\* The code keeps no verdict on an act of the last minute: by then, what was
+\* sent before it is noted.
+Settled(a) == \A k \in Late : note[k].at > act[a].go
+
 Reads(a) ==
-    /\ app = "up" /\ Readable(a)
+    /\ app = "up" /\ Readable(a) /\ (Settled(a) \/ Flaw = "KeptTooSoon")
     /\ \A b \in Acts : Readable(b) => act[a].go <= act[b].go
     /\ LET end == IF Flaw = "EndsAtTheCall" THEN act[a].call + 1 ELSE act[a].go
            others == {act[b].go : b \in {b \in Acts : b # a /\ act[b].go # 0 /\ act[b].go < act[a].go}}
            since == IF Flaw = "SinceTheLastAct" /\ others # {} THEN Max(others) ELSE act[a].since
-           Before == {k \in 1..notes : note[k].at < end}
+           Before == {k \in 1..notes : note[k].noted /\ note[k].at < end}
            Named == {k \in Before : About(k, a) /\ (Flaw = "FadesNamed" => note[k].at > since)}
            Yes == {k \in Named : note[k].kind = "yes"}
            Free == {k \in Yes : Flaw = "OneYesForAll" \/ ~Taken(k, a)}
@@ -191,7 +205,7 @@ Reads(a) ==
            After(S, k) == \E j \in S : j > k
            v == IF Good # {} /\ ~After(No, Max(Good))
                 THEN IF After(Stops, Max(Good)) /\ Flaw # "StopIgnored" THEN "unclear" ELSE "agreed"
-                ELSE IF No # {} /\ ~After(Free, Max(No)) THEN "refused"
+                ELSE IF No # {} /\ ~After(IF Flaw = "UsedYesIgnored" THEN Free ELSE Yes, Max(No)) THEN "refused"
                 ELSE IF Flaw = "StopRefuses" /\ Stops \cap Words # {} THEN "refused"
                 ELSE IF Words \ Spent # {} THEN "unclear"
                 ELSE IF Spent # {} THEN "reused"
@@ -209,11 +223,13 @@ Rest ==
 Next ==
     \/ Say \/ AgentCalls \/ UserClicks \/ WindowOpens
     \/ \E a \in Acts : GoesAhead(a) \/ Ends(a) \/ NotesEnd(a) \/ Reads(a)
+    \/ \E k \in Notes : NotesLate(k)
     \/ Crash \/ Launch \/ Rest
 
 Spec ==
     /\ Init /\ [][Next]_vars
     /\ WF_vars(Launch)
+    /\ \A k \in Notes : WF_vars(NotesLate(k))
     /\ \A a \in Acts : WF_vars(Ends(a)) /\ WF_vars(NotesEnd(a)) /\ WF_vars(Reads(a))
 
 -----------------------------------------------------------------------------
@@ -232,7 +248,9 @@ AgreedIsTrue ==
 \* "You said no": to this act, and no yes to it came after.
 RefusedIsTrue ==
     \A a \in Acts : act[a].verdict = "refused" =>
-        \E k \in Notes : Before(k, a) /\ note[k].kind = "no" /\ IsAbout(k, a)
+        \E k \in Notes :
+            /\ Before(k, a) /\ note[k].kind = "no" /\ IsAbout(k, a)
+            /\ \A j \in Notes : j > k /\ Before(j, a) /\ note[j].kind = "yes" => ~IsAbout(j, a)
 
 \* "No agreement found": no answer about it, ever, and no word to an agent
 \* while it could have been about it.

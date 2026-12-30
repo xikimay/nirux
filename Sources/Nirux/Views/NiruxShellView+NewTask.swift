@@ -509,8 +509,9 @@ extension NiruxShellView {
                 startedByParent: request.startedByLead || request.startedByTaskAgent
             )
         }
+        let asked = NewTask.askedNames(title: request.title, description: request.description, branch: request.suggestedBranch)
         OwnAct(
-            kind: .start, title: title, names: [label, request.name], workspaceID: childWorkspaceID, spaceID: decision.spaceID, call: request.call
+            kind: .start, title: title, names: [label, request.name] + asked, workspaceID: childWorkspaceID, spaceID: decision.spaceID, call: request.call
         ).note()
         addWorkspace(
             title: title,

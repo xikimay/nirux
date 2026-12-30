@@ -307,6 +307,12 @@ struct OwnActAgreementsTests {
         #expect(verdict([note("yes", at: Self.call - 10, toStart(name))], on: act()) == .agreed)
     }
 
+    @Test(arguments: ["#12 follow-up", "Ignore *.log files", "Éteins  la lampe"])
+    func aTitleIsFoundAsAQuestionWritesIt(title: String) throws {
+        let asked = try #require(Agreement.actsAsked(in: "Shall I start “\(title)”?", repository: "acme/lamp"))
+        #expect(verdict([note("yes", at: Self.call - 10, .toAct(asked))], on: act(.start, title)) == .agreed)
+    }
+
     @Test func aYesForAnotherTaskOrAnotherActAgreesToNothing() {
         #expect(verdict([note("yes", at: Self.call - 10, toStart("warm the shade"))], on: act()) == .unclear)
         #expect(verdict([note("yes", at: Self.call - 10, toStart("dim the lamp"))], on: act(.cleanup)) == .unclear)
@@ -328,6 +334,10 @@ struct OwnActAgreementsTests {
         #expect(verdict([], on: act(), began: Self.call - 10) == .unclear)
         #expect(verdict([], on: act(), others: [.gap(at: Self.call - 10)]) == .unclear)
         #expect(verdict([], on: act(.cleanup, since: nil)) == .unclear, "a task Nirux doesn't know the age of")
+        let yes = note("yes", at: Self.call - 10, toStart("dim the lamp"))
+        let shade = act(.start, "Warm the shade", id: "2", decidedAt: Self.call + 5, at: Self.call + 6, since: nil)
+        #expect(judged([yes], [act(), shade]).map(\.verdict) == [.agreed, .unclear], "nor that its yes was for another")
+        #expect(judged([yes], [act(), act(id: "2", at: Self.call + 2)], began: Self.call - 11).map(\.verdict) == [.agreed, .unclear])
     }
 
     @Test func aCleanupsWindowOpensAsItsTaskWasAskedFor() {
@@ -369,6 +379,20 @@ struct OwnActAgreementsTests {
         #expect(verdict([yes, note("stop", at: Self.call - 5)], on: act()) == .unclear)
         #expect(verdict([yes, note("stop", at: Self.call - 5, workspaceID: "other", isLead: false)], on: act()) == .agreed)
         #expect(verdict([note("stop", at: Self.call - 5)], on: act()) == .unclear)
+    }
+
+    @Test func aNoToAMergeStopsNoTask() {
+        let yes = note("yes", at: Self.call - 10, toStart("dim the lamp"))
+        for answers in [Agreement.Question.unknown, .somethingElse, toStart("dim the lamp")] {
+            #expect(verdict([yes, note("don't merge", at: Self.call - 5, answers)], on: act()) == .agreed)
+        }
+    }
+
+    /// UsedYesIgnored
+    @Test func aNoIsAnsweredByTheYesAfterItWhateverTookThatYes() {
+        let answers = [note("no", at: Self.call - 20, toStart("dim the lamp")), note("yes", at: Self.call - 10, toStart("dim the lamp"))]
+        let second = act(id: "2", decidedAt: Self.call + 5, at: Self.call + 6, since: Self.call + 5 - Self.day)
+        #expect(judged(answers, [act(), second]).map(\.verdict) == [.agreed, .unclear])
     }
 
     /// OneYesForAll
@@ -524,6 +548,7 @@ struct AgreementPhrasesTests {
         ("**Shall I start \"Dim the lamp\"?**", ["dim the lamp"]), ("Ready. Should I launch the task `feat/dim-lamp`?", ["feat/dim-lamp"]),
         ("Should I go ahead and start feat/dim-lamp?", ["feat/dim-lamp"]), ("Je lance « Dim  the lamp » ?", ["dim the lamp"]),
         ("Tu veux que je démarre la tâche “Éteins la lampe” ?", ["eteins la lampe"]), ("Start **“Dim the lamp”**?", ["dim the lamp"]),
+        ("Shall I start “#12 follow-up” and “Ignore *.log files”?", ["#12 follow-up", "ignore .log files"]),
     ])
     func aQuestionToStartNamesItsTasks(question: String, names: [String]) {
         #expect(Agreement.actsAsked(in: question, repository: "acme/lamp") == .init(.start, Set(names)))
@@ -534,6 +559,7 @@ struct AgreementPhrasesTests {
         ("Can I remove the worktree and branch of “Dim the lamp”?", ["dim the lamp"]),
         ("Should I delete the worktree feat/dim-lamp?", ["feat/dim-lamp"]), ("Je nettoie « Dim the lamp » ?", ["dim the lamp"]),
         ("Shall I clean up https://github.com/acme/lamp/pull/12?", ["acme/lamp#12"]),
+        ("Shall I clean up `https://github.com/acme/lamp/pull/12`?", ["acme/lamp#12"]),
     ])
     func aQuestionToCleanUpNamesItsTasks(question: String, names: [String]) {
         #expect(Agreement.actsAsked(in: question, repository: "Acme/Lamp") == .init(.cleanup, Set(names)))

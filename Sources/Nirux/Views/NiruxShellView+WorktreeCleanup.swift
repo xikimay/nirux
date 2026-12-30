@@ -269,7 +269,10 @@ extension NiruxShellView {
 
     private func clickedCleanup(_ plan: WorktreeCleanup.Plan, of candidate: WorktreeCleanupCandidate) -> OwnAct {
         let task = workspaces.first { $0.id == candidate.workspaces.first?.id }
-        return OwnAct(cleaningUp: plan, title: task?.title, workspaceID: task?.id, spaceID: task?.profileID ?? activeProfileID, call: nil)
+        // One no workspace has open is its repository's space's.
+        let repository = plan.worktree.mainCheckout.comparablePath
+        let space = task?.profileID ?? profiles.first { $0.anchors.contains { $0.folder?.comparablePath == repository } }?.id
+        return OwnAct(cleaningUp: plan, title: task?.title, workspaceID: task?.id, spaceID: space ?? activeProfileID, call: nil)
     }
 
     /// Runs `plan` off the main thread once nothing runs in the worktree

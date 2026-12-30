@@ -30,9 +30,24 @@ final class AgreementLogTests: XCTestCase {
         let log = AgreementLog()
         log.begin(spaceIDs: ["space"], at: 50, stateDirectory: root)
         XCTAssertEqual(judge(log), Agreement.Verdict.none)
-        let again = AgreementLog().read(spaceID: "space", others: [], stateDirectory: root)
+        let again = AgreementLog().judge([], read: [], spaceID: "space", others: [], at: 901, stateDirectory: root)
         XCTAssertEqual(again.judged.map(\.verdict), [.none])
         XCTAssertEqual(again.readsMerges(of: "acme/widgets"), 50)
+    }
+
+    /// One sent from Remote Control is noted some seconds after it was.
+    func testAMessageNotedLateCorrectsAFreshVerdict() {
+        let log = AgreementLog()
+        let act = Agreement.Act(
+            id: "1", kind: .start, title: "Lamp", names: [], workspaceID: nil, call: .init(at: 199, by: nil, since: 100), at: 200, state: .done
+        )
+        log.write([.began(at: 50), .act(act)], spaceID: "space", stateDirectory: root)
+        func verdicts(at now: TimeInterval) -> [Agreement.Verdict] {
+            log.judge([], read: [], spaceID: "space", others: [], at: now, stateDirectory: root).judged.map(\.verdict)
+        }
+        XCTAssertEqual(verdicts(at: 201), [.none])
+        log.write([note(at: 150)], spaceID: "space", stateDirectory: root)
+        XCTAssertEqual(verdicts(at: 300), [.unclear])
     }
 
     /// A file sits where the space's folder goes: the disk refuses the note.

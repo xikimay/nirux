@@ -149,6 +149,8 @@ extension NiruxShellView {
             focusWorkspace(id: task.id)
         } else if let url = url.flatMap(URL.init(string:)) {
             sideEffects.openURL(url)
+        } else {
+            showToast("Nothing left to open: that task is closed.")
         }
     }
 }

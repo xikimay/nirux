@@ -237,6 +237,7 @@ extension NiruxShellView {
                 description: description, template: template, agent: selection.agent, model: selection.model, projectID: spaceID,
                 place: .worktree(target, branch: branch), fetchesFirst: true, reportsTo: parent
             )
+            request.suggestedBranch = suggested
             request.productStart = options.productStart
             request.title = options.title
             request.goal = options.goal

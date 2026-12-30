@@ -76,13 +76,14 @@ enum AgreementPhrases {
         taskName.matches(in: listed, range: NSRange(listed.startIndex..., in: listed)).compactMap { match in
             guard let range = Range(match.range, in: listed) else { return nil }
             let task = name(listed[range].trimmingCharacters(in: ["\""]))
-            return task.hasPrefix("#") ? repository + task : task
+            return task.wholeMatch(of: /#\d+/) == nil ? task : repository + task
         }
     }
 
-    /// A title, a branch or a pull request, as two texts that name the same one have it.
+    /// A title, a branch or a pull request, as two texts that name the same one
+    /// have it. No asterisk: one may be Markdown's.
     static func name(_ text: String) -> String {
-        folded(text).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        folded(text).replacingOccurrences(of: "*", with: "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// The question itself, a link to a pull request as `owner/name#12`.
@@ -90,7 +91,7 @@ enum AgreementPhrases {
         folded(TurnProse.lastSentence(of: question)).replacingOccurrences(
             of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression
         ).replacingOccurrences(
-            of: #"https?://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)[^\s?,;)]*"#, with: "$1#$2", options: .regularExpression
+            of: #"https?://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)[^\s?,;)*`"”»]*"#, with: "$1#$2", options: .regularExpression
         ).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

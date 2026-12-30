@@ -152,14 +152,12 @@ public enum Agreement {
 
         /// `message`: nil when nothing proves the user typed all of it.
         public init(at time: TimeInterval, message: String?, place: Place, question: Question) {
-            // "Don't merge" is about a merge, whatever was asked.
-            let refusesMerge = message.map { AgreementPhrases.word($0, answering: .somethingElse) } == .no
             at = time
             word = message.map { AgreementPhrases.word($0, answering: question) } ?? .other
             words = word == .other ? nil : message
             self.place = place
             asked = if case .toMerge(let versions) = question { versions } else { [] }
-            acts = if case .toAct(let named) = question, !refusesMerge { named } else { nil }
+            acts = if case .toAct(let named) = question, !Self.refusesMerge(message) { named } else { nil }
         }
 
         /// The merge queue's Start (yes) or Stop (no).
@@ -194,6 +192,13 @@ public enum Agreement {
 
         /// A no to nothing Nirux can name: "stop".
         var isBareNo: Bool { word == .no && asked.isEmpty && acts == nil }
+
+        /// "Don't merge" is about a merge, whatever was asked.
+        var isAboutAMerge: Bool { Self.refusesMerge(words) }
+
+        private static func refusesMerge(_ message: String?) -> Bool {
+            message.map { AgreementPhrases.word($0, answering: .somethingElse) } == .no
+        }
 
         func names(of act: Act) -> Set<String> { acts?.names(of: act) ?? [] }
 
@@ -464,22 +469,21 @@ extension Agreement {
         private func verdict(on act: Act) -> (Verdict, Note?) {
             let before = notes.filter { $0.at <= act.at }
             let answers = before.filter { !$0.names(of: act).isEmpty }
-            let free = answers.filter { $0.word == .yes && !isSpent($0, for: act) }
-            let no = answers.last { $0.word == .no }
-            if let yes = free.last(where: { $0.at <= act.decidedAt }), no.map({ $0.at < yes.at }) != false {
-                let stop = before.last { $0.isBareNo && $0.isNear(act) && $0.at > yes.at }
+            let (yeses, no) = (answers.filter { $0.word == .yes }, answers.last { $0.word == .no })
+            if let yes = yeses.last(where: { $0.at <= act.decidedAt && !isSpent($0, for: act) }), no.map({ $0.at < yes.at }) != false {
+                let stop = before.last { $0.isBareNo && !$0.isAboutAMerge && $0.isNear(act) && $0.at > yes.at }
                 return stop.map { (.unclear, $0) } ?? (.agreed, yes)
             }
-            if let no, free.last.map({ $0.at < no.at }) != false { return (.refused, no) }
+            if let no, yeses.last.map({ $0.at < no.at }) != false { return (.refused, no) }
             let since = since(of: act)
             let words = before.filter { note in
                 note.place != nil && (note.at >= (since ?? -.infinity) - Self.clockSlack || !note.names(of: act).isEmpty)
             }
             let open = words.filter { !isSpent($0, for: act) }
             if let word = open.last(where: { $0.isNear(act) }) ?? open.last { return (.unclear, word) }
-            if let spent = words.last { return (.reused, spent) }
-            let isWhole = isWholeSince.flatMap { whole in since.map { whole <= $0 } } == true
-            return (isWhole ? .none : .unclear, nil)
+            // Nirux doesn't know since when a word counts, or may have missed one.
+            guard let since, let isWholeSince, isWholeSince <= since else { return (.unclear, nil) }
+            return words.last.map { (.reused, $0) } ?? (.none, nil)
         }
 
         /// `act.since`, or the call that started the task it cleans up: a task may have waited.

@@ -8,6 +8,10 @@ final class AgreementLog: Sendable {
     static let shared = AgreementLog()
     /// The longest a write holds back the message it is about.
     static let patience: TimeInterval = 0.1
+    /// How late a message sent from elsewhere may be noted
+    /// (`PtySession.readTranscriptPrompts`): a verdict on what is younger is
+    /// shown, not kept.
+    static let settling: TimeInterval = 60
 
     let lines: SpaceLog<Agreement.Line>
 
@@ -70,20 +74,17 @@ final class AgreementLog: Sendable {
         }
     }
 
-    /// Off the main thread. `others`: the other spaces.
-    func read(spaceID: String, others: [String], stateDirectory: URL = Persistence.stateDirectory) -> Agreement.Log {
-        lines.queue.sync { load(spaceID: spaceID, others: others, stateDirectory: stateDirectory) }
-    }
-
     /// The log with the verdicts on Nirux's own acts and on `merges` added, and
-    /// that `repositories` were read whole, as of `now`. Off the main thread.
+    /// that `repositories` were read whole, as of `now`. `others`: the other
+    /// spaces. Off the main thread.
     func judge(
         _ merges: [Agreement.Merge], read repositories: [String], spaceID: String, others: [String], at now: TimeInterval,
         stateDirectory: URL = Persistence.stateDirectory
     ) -> Agreement.Log {
         lines.queue.sync {
             var log = load(spaceID: spaceID, others: others, stateDirectory: stateDirectory)
-            let new = (log.judgeActs(underway: underway.withLock { $0 }, at: now) + log.judge(merges, at: now)).map(Agreement.Line.judged)
+            let verdicts = log.judgeActs(underway: underway.withLock { $0 }, at: now) + log.judge(merges, at: now)
+            let new = verdicts.filter { $0.subject.at <= now - Self.settling }.map(Agreement.Line.judged)
                 + repositories.map { .read(at: now, repository: $0.lowercased()) }
             for line in new { lines.append(line, spaceID: spaceID, stateDirectory: stateDirectory, trims: false) }
             return log
