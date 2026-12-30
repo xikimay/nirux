@@ -1,6 +1,33 @@
 import Foundation
+import NiruxCore
 
 extension NiruxShellView {
+    /// "Set Up Nirux", for the space on screen, with its agent for new tasks,
+    /// else one this Mac has; without any, Getting Started, which installs one.
+    func setUpNirux() {
+        let found = sideEffects.installedAgents(sideEffects.homeDirectory()).found
+        let usual = defaultTaskAgent(forSpace: activeProfileID)
+        guard let agent = found.contains(usual) ? usual : found.first else { return showOnboardingChecklist() }
+        setUpNirux(with: agent, inSpace: activeProfileID)
+    }
+
+    /// `TaskSuggestion.setUpNirux` in a workspace of its own, in the space's
+    /// folder. Pressed again, goes back to it while its agent runs.
+    func setUpNirux(with agent: CodingAgent, inSpace spaceID: String, snapshot: ProcessSnapshot = ProcessSnapshot()) {
+        let key = "setup:\(spaceID)" as NSString
+        guard !returnToInstallTerminal(key, snapshot: snapshot) else { return }
+        let setUp = TaskSuggestion.setUpNirux
+        addWorkspace(title: setUp.title, profileID: spaceID)
+        guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex],
+              let launch = Self.launch(of: agent, resume: nil, in: workspace) else { return }
+        installTerminals.setObject(column, forKey: key)
+        let command = freshAgentCommand(
+            launch, in: workspace, column: column, launchDirectory: workspace.cwd, worktreeBranch: nil, handoverPrompt: setUp.description
+        )
+        sideEffects.launchAgent(column, command, agent, nil)
+        saveState()
+    }
+
     /// `read_setup` (SetupReport).
     func readSetup(_ request: LeadChannel.Request, answer: @escaping LeadAnswer) {
         guard let caller = requestingTerminal(workspaceID: request.workspaceID, agentUUID: request.agentUUID)?.workspace,

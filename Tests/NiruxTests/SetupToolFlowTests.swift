@@ -43,4 +43,40 @@ final class SetupToolFlowTests: XCTestCase {
             XCTAssertTrue(try harness.callLeadTool(SetupTool.name, from: linked, agentUUID: XCTUnwrap(linked.columns.first?.agentUUID)).isError)
         }
     }
+
+    /// Set Up Nirux through a real shell, with an agent that has none of
+    /// Nirux's tools: the command in its prompt, run as it reads, prints its
+    /// space's setup.
+    func testAnAgentWithoutNiruxsToolsReadsItWithTheCommandInItsPrompt() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
+            let space = shell.workspaceStore.createProfile(named: "Tools", anchors: [repository], select: true).id
+            let grok = harness.root + "/grok", read = harness.root + "/read"
+            try """
+            #!/bin/zsh
+            print -r -- "${@[-1]}" | sed -n '/ --agent-tool /,/^END$/p' | sed "s|^.* --agent-tool|'\(niruxExecutable())' --agent-tool|" > '\(read).sh'
+            sh '\(read).sh' > '\(read).tmp' 2>&1
+            mv '\(read).tmp' '\(read)'
+            exec -a grok /bin/cat > /dev/null
+
+            """.write(toFile: grok, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: grok)
+            let launch = ShellSideEffects().runAgentLaunch
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs, sessionID in
+                launch(column, command.replacingOccurrences(of: "command grok ", with: "command '\(grok)' "), agent, setup, jobs, sessionID)
+            }
+            shell.setUpNirux(with: .grok, inSpace: space)
+            harness.waitUntil("what its command printed") {
+                for request in LeadChannel.takeRequests(stateDirectory: Persistence.stateDirectory) {
+                    shell.handleLeadRequest(request) { text, isError in
+                        LeadChannel.respond(.init(id: request.id, text: text, isError: isError), stateDirectory: Persistence.stateDirectory)
+                    }
+                }
+                return FileManager.default.fileExists(atPath: read)
+            }
+            let printed = try String(contentsOfFile: read, encoding: .utf8)
+            XCTAssertTrue(printed.hasPrefix("Nirux in the space “Tools”"), printed)
+        }
+    }
 }

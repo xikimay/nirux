@@ -49,6 +49,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testSessionPullRequestsCommand": ["Session Pull Requests…"],
             "testReviewBranchCommand": ["Review Branch"],
             "testAgreementsCommand": [NiruxShellView.agreementsTitle],
+            "testSetUpNiruxCommand": ["Set Up Nirux"],
             "testSetupCommands": [
                 "Show Getting Started", "Install Skills", NiruxShellView.installNiruxCommandTitle, "Open Settings"
             ]
@@ -1435,6 +1436,33 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertTrue(thread.contains("Antigravity needs an updated iPhone app"), thread)
             XCTAssertEqual(pane.conversationSwitch.state, .off)
             section.panel?.performClose(nil)
+        }
+    }
+
+    /// With the agent this Mac has, in the folder of the space on screen;
+    /// without any, Getting Started installs one.
+    func testSetUpNiruxCommand() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
+            let space = shell.workspaceStore.createProfile(named: "Tools", anchors: [repository], select: true).id
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability() }
+            harness.runPaletteCommand("Set Up Nirux")
+            XCTAssertEqual(shell.onboardingState, .pending)
+            XCTAssertEqual(harness.agentLaunches, [], "no agent to start")
+
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability(codexPath: "/bin/codex", agyPath: "/bin/agy") }
+            harness.runPaletteCommand("Set Up Nirux")
+            let session = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertEqual([session.title, session.profileID], ["Set Up Nirux", space])
+            XCTAssertEqual(session.cwd.comparablePath, harness.repo.comparablePath)
+            let launch = try XCTUnwrap(harness.agentLaunches.last)
+            XCTAssertTrue(launch.hasPrefix("command codex") && launch.hasSuffix(TaskSuggestion.setUpNirux.description.shellQuoted), launch)
+
+            shell.addWorkspace(title: "Elsewhere", profileID: space)
+            harness.runPaletteCommand("Set Up Nirux")
+            XCTAssertIdentical(shell.activeWorkspace, session, "back to it")
+            XCTAssertEqual(harness.agentLaunches.count, 1)
         }
     }
 

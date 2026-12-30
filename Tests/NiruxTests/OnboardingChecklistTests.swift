@@ -173,7 +173,8 @@ final class OnboardingChecklistTests: XCTestCase {
     }
 
     func testMissingCommandLineToolsAddAStep() {
-        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "GitHub account found", "Skills installed", "Status hooks installed"])
+        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "Set Up Nirux", "GitHub account found", "Skills installed", "Status hooks installed"])
+        XCTAssertNil(checklist(claude: false).setUpRow, "no agent to do it")
         let missing = checklist(tools: InstallTools(commandLineTools: false))
         XCTAssertEqual(missing.rows[1].title, "Install Apple's command line tools")
         XCTAssertEqual(missing.rows[1].controls.first, .button("Install Tools", .install(.commandLineTools)))

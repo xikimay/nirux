@@ -82,7 +82,7 @@ extension NiruxShellView {
             let project = FirstProject(repository: repository, target: target, spaceID: spaceID, agent: agent)
             hello.onLaunch = { [weak self] in self?.launchFirstTasks($0, of: project, fetchesFirst: true) }
             Self.readTaskSuggestions(folder: repository.folder, listOpenIssues: listOpenIssues, cancellation: reading) { [weak hello] suggestions in
-                hello?.showFirstTasks(suggestions, readOnlyMode: Self.readOnlyAgents.contains(agent) ? Self.readOnlyModeName(of: agent) : nil)
+                hello?.showFirstTasks(suggestions + [.setUpNirux], readOnlyMode: Self.readOnlyAgents.contains(agent) ? Self.readOnlyModeName(of: agent) : nil)
             }
         }
     }
@@ -111,10 +111,15 @@ extension NiruxShellView {
     /// ⌘N's Start for `task`: its read-only mode for Explain, its name from
     /// the model when the setting asks, then the first free branch of the
     /// one its name gives: the screen has no branch field to fix one taken.
+    /// Set Up Nirux takes no branch.
     private func startFirstTask(
         _ task: TaskSuggestion, of project: FirstProject, fetchesFirst: Bool,
         completion: @escaping @MainActor @Sendable (NewTaskPanel.Outcome) -> Void
     ) {
+        if task == .setUpNirux {
+            setUpNirux(with: project.agent, inSpace: openingSpace(of: project.repository, fromSpace: project.spaceID))
+            return completion(.opened)
+        }
         let suggested = NewTask.suggestedBranch(description: task.description, templateName: nil)
         guard !suggested.isEmpty else { return completion(.failed("No branch name comes out of “\(task.title)”.")) }
         var request = NewTask.Request(
@@ -131,7 +136,8 @@ extension NiruxShellView {
             Self.unusedBranch(branch, repository: project.target.repository) { [weak self] free in
                 var request = named
                 request.place = .worktree(project.target, branch: free)
-                self?.startTask(request, completion: completion)
+                // The next one starts once this one's workspace is there: the last stays in front.
+                self?.startTask(request, completion: { if $0 != .opened { completion($0) } }, opened: { _, _ in completion(.opened) })
             }
         }
     }

@@ -789,7 +789,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
     /// From scratch on the first-run screen: a folder picked (a missing one
     /// says why), its first tasks checked, and only Launch starts them, each
     /// as ⌘N's Start would: in the space born from the repository, Explain
-    /// in plan mode. All started, the screen goes.
+    /// in plan mode, Set Up Nirux on no branch. All started, the screen goes.
     func testTheFirstRunScreenLaunchesAProjectsFirstTasks() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -810,21 +810,52 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertTrue(hello.message.stringValue.hasPrefix("That folder is gone"), hello.message.stringValue)
             hello.tiles[0].performClick(nil)
             XCTAssertTrue(hello.tileList.isHidden, "read at once: no other pick meanwhile")
-            harness.waitUntil("its first tasks") { hello.taskRows.count == 3 }
-            XCTAssertEqual(hello.taskRows.map(\.suggestion.title), ["Explain this project", "#7 Login fails on Safari", "TODO: Handle empty carts"])
-            XCTAssertEqual(hello.launchButton.title, "Launch 3")
+            harness.waitUntil("its first tasks") { hello.taskRows.count == 4 }
+            XCTAssertEqual(hello.taskRows.map(\.suggestion.title), [
+                "Explain this project", "#7 Login fails on Safari", "TODO: Handle empty carts", "Set Up Nirux"
+            ])
+            XCTAssertEqual(hello.launchButton.title, "Launch 4")
             XCTAssertEqual(harness.agentLaunches, [], "nothing starts before Launch")
 
             hello.taskRows[1].checkbox.performClick(nil)
             hello.launchButton.performClick(nil)
-            harness.waitUntil("both agents", timeout: .gitWork) { harness.agentLaunches.count == 2 }
+            harness.waitUntil("the three agents", timeout: .gitWork) { harness.agentLaunches.count == 3 }
             harness.waitUntil("the screen gone") { shell.firstRunHello == nil }
             XCTAssertTrue(harness.agentLaunches[0].contains("--permission-mode plan"), "Explain only reads")
             XCTAssertFalse(harness.agentLaunches[1].contains("--permission-mode plan"))
             let space = try XCTUnwrap(shell.profiles.first { $0.name == "repo" }, "a space born from the repository")
             let tasks = shell.workspaces.filter { $0.profileID == space.id }
-            XCTAssertEqual(tasks.count, 2)
+            XCTAssertEqual(tasks.count, 3)
             XCTAssertEqual(tasks.first?.title, "Explain this project")
+            XCTAssertTrue(harness.agentLaunches[2].contains("--agent-tool read_setup"), harness.agentLaunches[2])
+            XCTAssertEqual(shell.activeWorkspace?.title, "Set Up Nirux", "the last one started, in front")
+            XCTAssertEqual(shell.activeWorkspace?.cwd.comparablePath, harness.repo.comparablePath)
+        }
+    }
+
+    /// Set Up Nirux alone: the project gets its space first, which its agent
+    /// then reads.
+    func testTheFirstRunScreenSetsUpNiruxForAProject() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.sideEffects.firstRunScan = { _, found in
+                found(FirstRunScan(installedAgents: [.claude], conversations: [], repositories: [], runningAgents: 0))
+            }
+            shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+            shell.showFirstRunHelloIfDue()
+            let hello = try XCTUnwrap(shell.firstRunHello)
+            harness.waitUntil("the ways to a project") { hello.defaultButton === hello.tiles[0] }
+            harness.chosenFolders = [harness.repo]
+            hello.tiles[0].performClick(nil)
+            harness.waitUntil("its first tasks") { !hello.taskRows.isEmpty }
+            for row in hello.taskRows where row.suggestion != .setUpNirux { row.checkbox.performClick(nil) }
+            XCTAssertEqual(shell.profiles.map(\.id), [WorkspaceProfile.defaultID], "no space before Launch")
+            hello.launchButton.performClick(nil)
+            harness.waitUntil("the screen gone") { shell.firstRunHello == nil }
+            XCTAssertEqual(harness.agentLaunches.count, 1)
+            let space = try XCTUnwrap(shell.profiles.first { $0.name == "repo" }, "a space born from the repository")
+            XCTAssertEqual(shell.workspaces.filter { $0.profileID == space.id }.map(\.title), ["Set Up Nirux"])
+            XCTAssertEqual(shell.activeProfileID, space.id)
         }
     }
 
@@ -873,9 +904,10 @@ final class NewTaskFlowTests: UIFlowTestCase {
 
             typed = ["Notes"]
             newProject.performClick(nil)
-            harness.waitUntil("its first task") { hello.taskRows.count == 1 }
-            XCTAssertEqual(hello.subtitle.stringValue, "A first task for Notes")
-            XCTAssertEqual(hello.taskRows.map(\.suggestion), [.explainProject], "nothing else in an empty project")
+            harness.waitUntil("its first tasks") { hello.taskRows.count == 2 }
+            XCTAssertEqual(hello.subtitle.stringValue, "First tasks for Notes")
+            XCTAssertEqual(hello.taskRows.map(\.suggestion), [.explainProject, .setUpNirux], "nothing else in an empty project")
+            hello.taskRows[1].checkbox.performClick(nil)
             XCTAssertEqual(harness.agentLaunches, [])
             // The model's name gives a branch already there: the first free one.
             shell.sideEffects.generateTaskNames = { _, _ in TaskNameSuggestion(title: "Notes tour", goal: "Explain the notes") }

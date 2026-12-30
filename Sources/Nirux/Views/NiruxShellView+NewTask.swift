@@ -86,14 +86,7 @@ extension NiruxShellView {
         panel.onOpenShell = { [weak self] repository in
             guard let self else { return }
             // In the space the heading named.
-            var target = spaceID
-            switch repository?.elsewhere {
-            case .space(let other)?: target = other.id
-            case .newRepository(let anchor, let spaceName, let joining)?:
-                target = self.placeNewRepository(.init(anchor: anchor, spaceName: spaceName, joining: joining?.id)) ?? spaceID
-            case nil: break
-            }
-            self.openPlainWorkspace(spaceID: target, folder: repository?.folder ?? homeFolder)
+            self.openPlainWorkspace(spaceID: self.openingSpace(of: repository, fromSpace: spaceID), folder: repository?.folder ?? homeFolder)
         }
         panel.onAddSuggested = { [weak self] anchor in
             self?.runFromRunLoop { [weak self] in self?.addAnchor(anchor, toSpace: spaceID, pickedInSheet: true) }
@@ -329,6 +322,16 @@ extension NiruxShellView {
         spaceSettingsSpacesChanged()
         refreshNewTaskPanelRepositories()
         return spaceID
+    }
+
+    /// The space `repository` opens in, made when none has it.
+    func openingSpace(of repository: NewTaskPanel.Repository?, fromSpace spaceID: String) -> String {
+        switch repository?.elsewhere {
+        case .space(let other)?: other.id
+        case .newRepository(let anchor, let spaceName, let joining)?:
+            placeNewRepository(.init(anchor: anchor, spaceName: spaceName, joining: joining?.id)) ?? spaceID
+        case nil: spaceID
+        }
     }
 
     /// "New Sub-task…": the sheet in the task's space and repository (see
