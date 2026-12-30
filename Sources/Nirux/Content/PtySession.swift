@@ -251,6 +251,8 @@ final class PtySession: @unchecked Sendable {
     var lastUserInputAt: TimeInterval { state.machine.lastUserInputAt }
     /// The same, for what may sit in the prompt (scrolled arrows too).
     var lastDraftInputAt: TimeInterval { state.machine.lastDraftInputAt }
+    /// The same, for keys that may have left words there.
+    var lastTextInputAt: TimeInterval { state.machine.lastTextInputAt }
 
     /// See `AgentStatusMachine.hold`.
     var agentHold: AgentHold? {
@@ -1143,17 +1145,20 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether `front` took `text`, sent with the Enter of `time`: it started a
     /// turn, or Claude's hook told of a prompt, at work too. That one may be
-    /// another's while `text` stays in the box.
+    /// another's: `text` left the box or, in one Nirux can't read, a prompt
+    /// typed there did.
     func tookPrompt(_ text: String, enteredAt time: TimeInterval, by front: ForegroundProcess) -> Bool {
         guard front.interactiveAgent == .claude else { return startedTurn(since: time, by: front.instance) }
-        return (agentLastPromptAt ?? 0) > time && !promptShows(text, of: front)
+        guard (agentLastPromptAt ?? 0) > time, terminalSession.pendingOutputByteCount == 0 else { return false }
+        if let box = claudePromptBox { return !box.holds(text) }
+        readTranscriptPrompts()
+        return (state.machine.boxEmptiedAt ?? 0) >= time
     }
 
     /// Whether `text`, pasted at `time`, is still at the prompt of `front`: no
     /// Enter since, or Claude's box shows it all the same.
-    func keepsPaste(_ text: String, since time: TimeInterval, of front: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {
-        snapshot.contains(front.instance)
-            && (lastEnter(since: time) == nil || front.interactiveAgent == .claude && promptShows(text, of: front))
+    func keepsPaste(_ text: String, since time: TimeInterval, of front: ForegroundProcess) -> Bool {
+        lastEnter(since: time) == nil || front.interactiveAgent == .claude && promptShows(text, of: front)
     }
 
     /// The last Enter after `time` a prompt may have left with.

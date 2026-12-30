@@ -1096,15 +1096,18 @@ extension NiruxShellView {
                     showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
                 } else if isWhole && !isSent && pty.showsClaudeOffer(of: foreground) {
                     showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: answer Claude’s offer there, then press Enter")
-                } else if isWhole, clicked == nil, !isSent, !workspace.isClosing,
-                          pty.keepsPaste(words, since: typedAt, of: foreground, snapshot: readsProcesses()) {
-                    showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: send it from there")
+                } else if isWhole, clicked == nil, !isSent, !workspace.isClosing, readsProcesses().contains(foreground.instance) {
+                    if pty.keepsPaste(words, since: typedAt, of: foreground) {
+                        showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: send it from there")
+                    } else if pty.lastTextInputAt <= typedAt {
+                        showToast("The answer from Nirux Cloud may be unsent: check the prompt of “\(workspace.title)”")
+                    }
                 }
                 updateCloudJournal(journal)
                 saveState()
                 followCloudJournalsAway(soon: true)
             }
-            guard clicked == nil, isWhole else { return settle(isSent: false) }
+            guard clicked == nil, isWhole, !pastedOnOffer else { return settle(isSent: false) }
             Task {
                 settle(isSent: await submitPaste(
                     of: words, typedAt: typedAt, to: foreground, in: pty, isMidTurn: false,

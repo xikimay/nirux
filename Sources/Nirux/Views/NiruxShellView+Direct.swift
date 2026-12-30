@@ -738,19 +738,21 @@ extension NiruxShellView {
         guard result.written > 0 else { return .init(state: .refused, reason: result.outcome == .agentLeft ? .agentGone : nil) }
         let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
         func leftUnsent() -> DirectOutcome {
-            guard result.outcome != .agentLeft, !task.isClosing,
-                  pty.keepsPaste(text, since: typedAt, of: prompt.foreground, snapshot: readsProcesses())
-            else { return .init(state: .uncertain) }
+            guard result.outcome != .agentLeft, !task.isClosing, readsProcesses().contains(process) else { return .init(state: .uncertain) }
+            guard pty.keepsPaste(text, since: typedAt, of: prompt.foreground) else {
+                if pty.lastTextInputAt <= typedAt { showToast("The message from your iPhone may be unsent: check the prompt of “\(task.title)”") }
+                return .init(state: .uncertain)
+            }
             showToast("\(isWhole ? "The message" : "Part of the message") from your iPhone stayed in the prompt of “\(task.title)”, unsent")
             // Only Claude's prompt can be read.
             return .init(state: .uncertain, reason: isWhole && agent == .claude && pty.promptShows(text, of: prompt.foreground) ? .returned : nil)
         }
         guard isWhole else { return leftUnsent() }
-        let limit = agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.promptPatience
         async let access = recheck()
         if readsFirst { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
         guard await access, let enteredAt = await submitPaste(
-            of: text, typedAt: typedAt, to: prompt.foreground, in: pty, isMidTurn: prompt.isMidTurn, until: limit, while: { snapshot in
+            of: text, typedAt: typedAt, to: prompt.foreground, in: pty, isMidTurn: prompt.isMidTurn,
+            until: agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.promptPatience, while: { snapshot in
                 guard directAllowed(task, journal: journal),
                       (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === prompt.column,
                       case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
@@ -790,7 +792,11 @@ extension NiruxShellView {
             unanswered = isWhole == nil ? unanswered + 1 : 0
             let hasHooks = hooksReadBeforeTyping()
             let enteredAt = pty.lastEnter(since: typedAt)
-            if let enteredAt, pty.tookPrompt(text, enteredAt: enteredAt, by: front) { return enteredAt }
+            if let enteredAt {
+                // Words typed since went with it.
+                guard pty.lastTextInputAt <= typedAt || pty.lastTextInputAt > enteredAt else { return nil }
+                if isWhole == true, pty.tookPrompt(text, enteredAt: enteredAt, by: front) { return enteredAt }
+            }
             let now = Date().timeIntervalSince1970
             guard now < limit, unanswered < PtySession.readWrittenTries, !pty.hasExited else { return nil }
             let isShown = pty.promptShows(text, of: front)

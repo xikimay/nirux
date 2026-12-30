@@ -846,6 +846,27 @@ extension CloudJournalFlowTests {
         }
     }
 
+    /// A slow check of its access takes nothing from the time its Enter has.
+    func testASlowAccessCheckHoldsNoEnter() throws {
+        try withSharedLead { harness, _, column, cloud, worker in
+            let shell = harness.shell
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Ready.")
+            let pty = try XCTUnwrap(column.pty)
+            pty.enterPatience = 0
+            cloud.onTake = { pty.promptPatience = 0.2 }
+            defer { cloud.onTake = nil }
+            let transport = shell.sideEffects.cloudTransport
+            shell.sideEffects.cloudTransport = { request in
+                let answer = try await transport(request)
+                if await cloud.checks == 2 { try await Task.sleep(for: .seconds(0.4)) }
+                return answer
+            }
+            cloud.directText = "Check my notebook"
+            sync(harness, seeing: cloud, until: "its Enter") { worker.input.hasSuffix("Check my notebook\u{1B}[201~\n") }
+        }
+    }
+
     /// Its access is checked again between the paste and its Enter.
     func testLeadTakesAMessageIntoItsTurnAndSharesItsReply() throws {
         let folder = try temporaryFolder("nirux-mid-turn")
@@ -2026,7 +2047,7 @@ extension CloudJournalFlowTests {
             held.end?()
             held.end = nil
             harness.waitUntil("its Enter") { worker.input.hasSuffix("Yes, renew it\u{1B}[201~\n") }
-            try hook(.userPromptSubmit, of: XCTUnwrap(task.columns.first), in: shell)
+            try submitTyped(in: column, shell)
             harness.waitUntil("its wait closed on the server, before the away watch", timeout: 15) {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait }
             }
@@ -2255,10 +2276,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             FileManager.default.createFile(atPath: transcript, contents: nil)
             @MainActor func prompt() throws { try hook(.userPromptSubmit, of: column, in: shell, transcript: transcript) }
             try body(harness, task, cloud, prompt) { line in
-                let file = try FileHandle(forWritingTo: URL(fileURLWithPath: transcript))
-                try file.seekToEnd()
-                try file.write(contentsOf: Data((line + "\n").utf8))
-                try file.close()
+                try WorkingClaude.write(line, to: URL(fileURLWithPath: transcript))
                 try prompt()
                 try hook(.stop, of: column, in: shell, saying: "Done.", transcript: transcript)
             }
@@ -2682,7 +2700,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             refused(task, harness, waits)
             XCTAssertEqual(harness.alerts.count, asked + 1)
             sync(harness, until: "its Enter") { pty.lastEnter(since: asking) != nil }
-            try prompt()
+            try submitTyped(in: XCTUnwrap(task.columns.first), shell)
             sync(harness, until: "the answer given") { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer } }
             XCTAssertNil(shell.cloudMoves[task.id])
         }
@@ -3962,7 +3980,13 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
     /// Given only once Claude took it, whoever pressed Enter: left in its box by
     /// a key typed on the Mac, or an Enter Claude dropped, both sides hear it.
     func testAnAnswerIsGivenOnlyOnceClaudeTookIt() throws {
-        for (key, isTaken) in [("x", false), ("\r", true), (nil, true), (nil, false)] {
+        let left = "The answer from Nirux Cloud is in the prompt of “Review invoices”, unsent: send it from there"
+        let maybe = "The answer from Nirux Cloud may be unsent: check the prompt of “Review invoices”"
+        let cases: [(key: String?, isShown: Bool, notice: String?)] = [
+            ("x", true, left), ("\r", false, nil), (nil, false, nil), (nil, true, left), (nil, false, maybe)
+        ]
+        for (key, isShown, notice) in cases {
+            let isTaken = notice == nil
             try withClaudeTask { harness, task, cloud, worker in
                 let shell = harness.shell
                 let pty = try XCTUnwrap(task.columns.first?.pty)
@@ -3972,7 +3996,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
                     writer(pty, bytes, owner) { result, typedAt in
                         if let key { pty.sendRaw(key) }
-                        if !isTaken { pty.terminalSession.receive(WorkingClaude.screen("Renew it")) }
+                        if isShown { pty.terminalSession.receive(WorkingClaude.screen("Renew it")) }
                         done(result, typedAt)
                     }
                 }
@@ -3980,10 +4004,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 if isTaken { try takes("Renew it", worker, in: task, harness) }
                 sync(harness, until: "its question closed") { cloud.entries.contains { $0.type == "wait.closed" } }
                 XCTAssertEqual(cloud.entries.last { $0.type == "wait.closed" }?.fields["by"] as? Int, isTaken ? answer : nil)
-                XCTAssertEqual(
-                    shell.toast?.message,
-                    isTaken ? nil : "The answer from Nirux Cloud is in the prompt of “\(task.title)”, unsent: send it from there"
-                )
+                XCTAssertEqual(shell.toast?.message, notice)
             }
         }
     }
@@ -5141,8 +5162,12 @@ private struct WorkingClaude {
             try write(#"{"type":"queue-operation","operation":"enqueue","timestamp":"\#(Self.stamp(time + 0.005))","content":"x"}"#)
             try write(#"{"type":"queue-operation","operation":"dequeue","timestamp":"\#(now)"}"#)
         }
-        try write(#"{"type":"user","origin":{"kind":"human"},"promptId":"\#(id)","promptSource":"\#(queued ? "queued" : "typed")","#
-            + #""timestamp":"\#(now)","message":{"role":"user","content":"x"}}"#)
+        try write(Self.prompt(id, from: queued ? "queued" : "typed", at: now))
+    }
+
+    static func prompt(_ id: String, from source: String = "typed", at stamp: String = stamp(Date().timeIntervalSince1970)) -> String {
+        #"{"type":"user","origin":{"kind":"human"},"promptId":"\#(id)","promptSource":"\#(source)","#
+            + #""timestamp":"\#(stamp)","message":{"role":"user","content":"x"}}"#
     }
 
     /// It stops its turn at an Esc.
@@ -5155,7 +5180,9 @@ private struct WorkingClaude {
         Date(timeIntervalSince1970: time).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     }
 
-    private func write(_ line: String) throws {
+    private func write(_ line: String) throws { try Self.write(line, to: transcript) }
+
+    static func write(_ line: String, to transcript: URL) throws {
         let handle = try FileHandle(forWritingTo: transcript)
         defer { try? handle.close() }
         try handle.seekToEnd()
@@ -6060,6 +6087,37 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    /// Its box out of sight, another's prompt proves nothing either: the Mac says where to look.
+    func testAMessageNothingConfirmsIsSaidMaybeUnsent() throws {
+        try withClaudeAtWork { turn in
+            turn.pty.promptPatience = 0.5
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: "\u{1B}[2J")
+            turn.cloud.directText = Self.text
+            enters(turn)
+            try submit(turn)
+            poll(turn, until: "unconfirmed") { turn.cloud.outcomes == ["uncertain"] }
+            XCTAssertEqual(turn.cloud.reasons, [nil])
+            XCTAssertEqual(turn.shell.toast?.message, "The message from your iPhone may be unsent: check the prompt of “\(turn.task.title)”")
+        }
+    }
+
+    /// The user clears the message Claude left in its box and sends their own words.
+    func testTheUsersNextPromptIsNotTheMessage() throws {
+        try withClaudeAtWork { turn in
+            try rest(turn)
+            turn.pty.enterPatience = 60
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
+            turn.cloud.directText = Self.text
+            enters(turn)
+            try say(WorkingClaude.screen(), turn)
+            turn.pty.sendRaw("Run the tests")
+            turn.pty.sendRaw("\r")
+            try submit(turn)
+            poll(turn, until: "unconfirmed") { turn.cloud.outcomes == ["uncertain"] }
+            XCTAssertNil(turn.shell.toast, "they are at that prompt")
+        }
+    }
+
     /// Its Enter never comes once `act` ran, after the paste.
     /// `isSeen`: its prompt shows the message; nil when `act` may leave output not read yet.
     private func checkUnsent(
@@ -6359,6 +6417,13 @@ private extension XCTestCase {
             .userPromptSubmit, of: XCTUnwrap(task.columns.first), in: harness.shell, emitter: emitter,
             session: task.cloudJournal?.conversation?.session
         )
+    }
+
+    /// Claude submits what was typed: a line of its transcript says so, then its hook.
+    func submitTyped(in column: ColumnState, _ shell: NiruxShellView) throws {
+        let transcript = try XCTUnwrap(column.pty?.transcriptPath), id = UUID().uuidString
+        try WorkingClaude.write(WorkingClaude.prompt(id), to: URL(fileURLWithPath: transcript))
+        try hook(.userPromptSubmit, of: column, in: shell, transcript: transcript, promptID: id)
     }
 
     /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
@@ -7269,7 +7334,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
             agy.cloud.directText = Self.text
             poll(agy, until: "no turn") { agy.cloud.outcomes == ["uncertain"] }
             XCTAssertEqual(agy.printer.received.filter { $0 == "\n" }.count, 1)
-            XCTAssertNil(agy.shell.toast)
+            XCTAssertEqual(agy.shell.toast?.message, "The message from your iPhone may be unsent: check the prompt of “\(agy.task.title)”")
         }
     }
 
