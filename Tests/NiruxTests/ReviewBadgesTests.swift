@@ -233,15 +233,17 @@ final class ReviewBadgesTests: XCTestCase {
             try XCTUnwrap(AgentHookEvent(kind: .claude, payload: ["hook_event_name": name, "agent_id": agent, "agent_type": "general-purpose"]
                 .merging(more) { $1 }, env: self.env, now: 20))
         }
-        let ends = { (agent: String, working: [String]) in
-            try event("SubagentStop", agent, ["background_tasks": working.map { ["id": $0, "type": "subagent", "status": "running"] }])
+        let ends = { (agent: String, working: [String]?) in
+            try event("SubagentStop", agent, working.map { ["background_tasks": $0.map { ["id": $0, "type": "subagent", "status": "running"] }] } ?? [:])
         }
         typealias Start = (head: String, at: TimeInterval, fork: String?)
-        let cases: [(starts: [Start], end: String, working: [String], finished: Set<String>?, what: String)] = [
+        let cases: [(starts: [Start], end: String, working: [String]?, finished: Set<String>?, what: String)] = [
             ([("aaa", 10, nil), ("aaa", 11, "a1"), ("aaa", 11.1, nil)], "a1", ["a1"], ["aaa"], "typed or called"),
             ([("aaa", 11.1, nil), ("aaa", 11, "a1")], "a1", [], ["aaa"], "the other order"),
             ([("aaa", 11, "a1")], "a1", ["a1", "helper"], nil, "it waits for its own"),
-            ([("aaa", 11, "a1"), ("aaa", 12, "a2")], "a1", ["a1", "a2", "other"], ["aaa"], "others work, not its own"),
+            ([("aaa", 11, "a1")], "a1", nil, nil, "nothing says its own is done"),
+            ([("aaa", 11, "a1"), ("aaa", 12, "a2")], "a2", ["a1", "a2", "helper", "other"], ["aaa"], "others work, not its own"),
+            ([("aaa", 11, "a2")], "a2", nil, ["aaa"], "it started none"),
             ([("aaa", 11, "a1"), ("bbb", 12, nil)], "a1", ["a1"], ["aaa"], "another commit reviewed since"),
             ([("aaa", 11, "a1"), ("bbb", 13, "a1")], "a1", ["a1"], ["aaa"], "it waited, and started again after a commit"),
             ([("aaa", 11, "a1")], "a2", ["a2"], nil, "another subagent’s end"),

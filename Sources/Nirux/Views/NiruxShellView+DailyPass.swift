@@ -44,7 +44,7 @@ extension NiruxShellView {
                     // One of another commit counts for it, as older than the HEAD's own, which stays the latest.
                     let isOlder = reviewed != head && task.reviewRuns[.codeReview]?.head == head
                     if task.recordReviewPasses(
-                        [.codeReview], head: reviewed, branch: folder?.branchName, at: isOlder ? 0 : entry.time, isFinished: commit != nil
+                        [.codeReview], head: reviewed, branch: (folder ?? task.gitContext)?.branchName, at: isOlder ? 0 : entry.time, isFinished: commit != nil
                     ) {
                         self.updateSidebar()
                         self.saveState()

@@ -35,9 +35,10 @@ extension WorkspaceState {
         let before = reviewRuns
         for (pass, run) in reviewRuns {
             guard let head = run.forks?[agent] else { continue }
+            let helpers = (run.helpers ?? [:]).filter { $0.value == agent }
             if event.name == .postToolUse, let started = event.workingAgent?.id, started != agent {
-                reviewRuns[pass]?.helpers = (run.helpers ?? []).union([started])
-            } else if event.name == .subagentStop, let working = event.backgroundAgents, run.helpers?.isDisjoint(with: working) ?? true {
+                reviewRuns[pass]?.helpers = (run.helpers ?? [:]).merging([started: agent]) { $1 }
+            } else if event.name == .subagentStop, helpers.isEmpty || event.backgroundAgents?.allSatisfy({ helpers[$0] == nil }) == true {
                 reviewRuns[pass]?.finishedHeads = (run.finishedHeads ?? []).union([head])
             }
         }
