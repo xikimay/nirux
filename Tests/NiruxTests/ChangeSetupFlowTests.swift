@@ -185,6 +185,26 @@ final class ChangeSetupFlowTests: XCTestCase {
         }
     }
 
+    /// The second save lands while the tab still reads the first one's file.
+    func testTheOpenBoardTabEndsOnTheLastSave() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let task = try task(in: lead, harness)
+            try gitHub(harness)
+            shell.showSpaceSettings(profileID: lead.space, tab: .board)
+            harness.waitUntil("Board Settings to open") { shell.boardSettingsPanel?.hostView != nil }
+            XCTAssertFalse(try change(["merge_queue": [String: Any]()], from: task, harness).isError)
+            XCTAssertTrue(shell.isReadingBoardSettings)
+            shell.undoSetupChange(try XCTUnwrap(row(of: task.0, shell)).id, workspaceID: task.0.id)
+            harness.waitUntil("the tab to have read") { !shell.isReadingBoardSettings && shell.boardSettingsPanel?.hostView != nil }
+            XCTAssertNoThrow(try XCTUnwrap(BoardConfigStore(spaceID: lead.space)).load())
+            let form = try XCTUnwrap(shell.boardSettingsPanel)
+            form.baseBranchField.stringValue = "next"
+            XCTAssertTrue(form.save(), "its file is the one it read")
+        }
+    }
+
     /// A checkout of a fork: the queue is set for the one asked, never the other.
     func testAForkAndItsUpstreamAreToldApart() throws {
         try UIFlowHarness.run { harness in

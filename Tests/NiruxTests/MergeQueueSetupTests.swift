@@ -51,6 +51,14 @@ final class MergeQueueSetupTests: XCTestCase {
         XCTAssertTrue(new.contains("GitHub requires “e2e”"), new)
     }
 
+    /// GitHub merges with it skipped; the queue would stop.
+    func testARequiredCheckThatIsSometimesSkippedIsSaid() throws {
+        let setup = setup(required: ["e2e", "test"], merged: [["test": .success, "e2e": .success], ["test": .success, "e2e": .skipped]])
+        let config = try setup.fill(nil, checks: [], postMergeWorkflow: .noWorkflow)
+        XCTAssertEqual(config.requiredChecks, ["e2e", "test"])
+        XCTAssertTrue(setup.text(config).contains("Skipped on some of the last 2: e2e."), setup.text(config))
+    }
+
     func testOnlyWhatGitHubHasIsTaken() throws {
         let check = try XCTUnwrap(refusal { try setup().fill(nil, checks: ["tset"], postMergeWorkflow: .unset) })
         XCTAssertTrue(check.contains("“tset”") && check.contains("“lint”, “test”"), check)

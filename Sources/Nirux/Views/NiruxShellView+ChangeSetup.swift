@@ -161,8 +161,10 @@ extension NiruxShellView {
         }
         let names = BoardSections.displayNames(read.sections)
         let (named, remotes) = (ask.repository.flatMap(GitHubRepository.init(ownerAndName:)), read.context.remotes)
+        /// On github.com, or an SSH host that stands for it (`git@github-work:…`).
         func hasRemote(_ section: BoardSections.Section) -> Bool {
-            named.flatMap { named in section.commonDir.flatMap { remotes[$0] }?.contains(named) } == true
+            guard let named, let own = section.commonDir.flatMap({ remotes[$0] }) else { return false }
+            return own.contains { $0.hasOwnerAndName(of: named) && SSHHostAlias.resolve($0.host) == true }
         }
         let asked = read.sections.filter { section in
             guard let name = ask.repository else { return read.sections.count == 1 }
@@ -230,7 +232,8 @@ extension NiruxShellView {
     }
 
     private func showSavedBoard(ofSpace spaceID: String) {
-        if boardSettingsPanel?.spaceID == spaceID { loadBoardTab(spaceID: spaceID) }
+        // While it reads, the form is gone and the file may be the one before.
+        if boardSettingsPanel?.spaceID == spaceID || isReadingBoardSettings { loadBoardTab(spaceID: spaceID) }
     }
 
     // MARK: On its row
