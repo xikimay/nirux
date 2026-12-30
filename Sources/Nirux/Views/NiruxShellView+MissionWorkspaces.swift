@@ -827,8 +827,8 @@ extension NiruxShellView {
                               now: now, title: workspace.title, sender: nil) { [weak self] outcome in
                     if case .refused = outcome { return }
                     self?.pendingLeadNotices.removeAll { $0 == notice }
-                    self?.letterTyped(notice.waitID)
                     self?.noteTaken(notice)
+                    self?.letterTyped(notice.waitID)
                 }
                 continue
             }
@@ -844,8 +844,8 @@ extension NiruxShellView {
                 guard let self else { return }
                 self.missionWaits.typing.remove(notice.id)
                 if typed == .left { self.pendingLeadNotices.append(notice) } else {
-                    self.letterTyped(notice.waitID)
                     self.noteTaken(notice)
+                    self.letterTyped(notice.waitID)
                 }
                 self.reportUnsent(typed, what: "a message", for: lead, telling: nil)
                 if typed == .sent, agent == .agy {

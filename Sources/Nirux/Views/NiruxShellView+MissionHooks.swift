@@ -137,14 +137,14 @@ extension NiruxShellView {
         if let readAt, !LeadNotice.isNotice(id), !recordHookDelivery(of: claim, readAt: readAt) {
             return recordLater(claim, readAt: readAt, lastWait: lastWait)
         }
-        try? mailbox.forget(claim)
-        missionWaits.handedToHooks[id] = nil
-        if readAt == nil {
-            typeMissionMessages()
-        } else if let notice = pendingLeadNotices.first(where: { $0.waitID == id }) {
+        // Before its claim goes: a crash in between would send it again.
+        if readAt != nil, let notice = pendingLeadNotices.first(where: { $0.waitID == id }) {
             pendingLeadNotices.removeAll { $0 == notice }
             noteTaken(notice)
         }
+        try? mailbox.forget(claim)
+        missionWaits.handedToHooks[id] = nil
+        if readAt == nil { typeMissionMessages() }
     }
 
     /// Tries again to record a claim the model read, once its record
