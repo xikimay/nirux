@@ -1661,6 +1661,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
     func testGettingStartedCardButtons() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability() }
             shell.showOnboardingChecklist()
             // Laid out once the sidebar is open at full width. Its width
             // animates, and an animation never lands while the screen is
@@ -1683,11 +1684,13 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.sidebar.onboardingChecklist?.skills, .installed)
             XCTAssertTrue(FileManager.default.fileExists(atPath: harness.home + "/.claude/skills/nirux-worktree/SKILL.md"))
 
-            // Offered while no agent CLI is on the PATH, as on CI.
-            if shell.sidebar.onboardingChecklist?.agents.anyFound == false {
-                XCTAssertTrue(try button("Check again").accessibilityPerformPress())
-                XCTAssertEqual(shell.onboardingState, .pending)
-            }
+            XCTAssertFalse(card.subviews.contains { $0.accessibilityLabel() == "Set Up" }, "no agent to do it")
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability(claudePath: "/bin/claude") }
+            XCTAssertTrue(try button("Check again").accessibilityPerformPress())
+            XCTAssertEqual(shell.onboardingState, .pending)
+            XCTAssertTrue(try button("Set Up").accessibilityPerformPress())
+            XCTAssertEqual(harness.agentLaunches.count, 1)
+            XCTAssertEqual(shell.activeWorkspace?.title, "Set Up Nirux")
             XCTAssertTrue(try button("Hide Getting Started").accessibilityPerformPress())
             XCTAssertNotEqual(shell.onboardingState, .pending)
             XCTAssertNil(shell.sidebar.onboardingChecklist)

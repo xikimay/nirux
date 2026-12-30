@@ -23,6 +23,8 @@ The checklist also shows [agent skills](agent-skills.md), [status hooks](agent-s
 
 ### Ask an agent to set Nirux up
 
+**Set Up Nirux** hands the rest to your agent. It is checked beside a project’s first tasks when you open Nirux for the first time, and you’ll find it later in the checklist or with **⌘P**. The agent reads what the space on screen has set up, does what it’s allowed to, and tells you which steps are left and where to click. It works in the space’s folder, without a branch, and any of the four agents can do it.
+
 Later, ask the agent in a Nirux terminal what isn't set up yet, or to set it up. It reads the state of its space (GitHub, the Lead, the merge queue, what agents may do alone, the iPhone, the space's rules), does what is safe and gives you the step for the rest.
 
 | It does this itself | This stays your click |

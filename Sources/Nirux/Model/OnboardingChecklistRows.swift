@@ -5,6 +5,7 @@ enum OnboardingChecklistAction: Equatable, Sendable {
     case installSkills
     /// Runs the installer in a terminal.
     case install(OnboardingInstaller)
+    case setUpNirux
     case checkAgain
     case close
 }
@@ -89,7 +90,17 @@ extension OnboardingChecklist {
     static let homebrewURL = URL(string: "https://brew.sh")!
     static let hooksDocumentationURL = URL(string: "https://github.com/xikimay/nirux#agent-status-hooks")!
 
-    var rows: [OnboardingChecklistRow] { [agentRow] + [commandLineToolsRow].compactMap { $0 } + [gitHubRow, skillsRow, hooksRow] }
+    var rows: [OnboardingChecklistRow] { [agentRow] + [commandLineToolsRow, setUpRow].compactMap(\.self) + [gitHubRow, skillsRow, hooksRow] }
+
+    /// Once there is an agent to do it.
+    var setUpRow: OnboardingChecklistRow? {
+        guard agents.anyFound else { return nil }
+        return OnboardingChecklistRow(
+            mark: .off, title: "Set Up Nirux",
+            detail: "Optional. Your agent reads what this space has set up and walks you through the rest: GitHub, the Lead, merges, the iPhone.",
+            controls: [.button("Set Up", .setUpNirux)]
+        )
+    }
 
     var agentRow: OnboardingChecklistRow {
         switch (agents.claudePath, agents.codexPath) {
