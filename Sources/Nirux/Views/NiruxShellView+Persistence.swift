@@ -17,6 +17,7 @@ extension NiruxShellView {
         }
         let persisted = Persistence.load()
         pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []
+        newTaskDrafts = persisted?.newTaskDrafts ?? [:]
         restoreCloudJournals(from: persisted)
         // Not over a state it couldn't read: its tasks would look gone.
         defer { if persisted != nil || !Persistence.hasStoredState { pruneThreads() } }
@@ -96,12 +97,16 @@ extension NiruxShellView {
             activeWSIndex = min(max(state.activeWorkspaceIndex, 0), max(workspaces.count - 1, 0))
         }
         restoreSidebarState(state.settings)
+        for profile in profiles { giveBackStrandedWords(inSpace: profile.id) }
         // Lays out the workspace on screen, which resumes the agents it
         // shows (see NiruxShellView+LazyRestore.swift).
         relayout(animated: false)
         resumeAfterLaunch(
             all: (state.settings?.agentResumeOnLaunch ?? .defaultValue) == .allAtOnce, afterUncleanExit: state.quitByUser != true
         )
+        for lead in workspaces where !lead.wordsToGive.isEmpty {
+            if let column = lead.leadTerminal { resumeResting(column, in: lead) }
+        }
         updateSidebar()
         restoreMergeWaits(now: Date().timeIntervalSince1970)
     }
@@ -200,6 +205,7 @@ extension NiruxShellView {
         }
         workspace.focusedIndex = min(persistedWS.focusedColumnIndex, max(workspace.columns.count - 1, 0))
         workspace.squad = persistedWS.squad
+        workspace.wordsToGive = persistedWS.wordsToGive ?? []
         workspace.isThreadFocused = workspace.squad != nil
         wireWorkspace(workspace)
         sendSquadMailAgain(in: workspace)
@@ -489,6 +495,7 @@ extension NiruxShellView {
             projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil,
             workspaceCwdsAreTaskFolders: true,
             pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups,
+            newTaskDrafts: newTaskDrafts.isEmpty ? nil : newTaskDrafts,
             retiringCloudJournals: cloudJournalCenter.retiring.isEmpty ? nil : LossyArray(cloudJournalCenter.retiring)
         )
     }
@@ -552,7 +559,8 @@ extension NiruxShellView {
             cloudTask: workspace.cloudTask,
             cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal,
             cloudAside: workspace.cloudAside.isEmpty ? nil : workspace.cloudAside,
-            squad: workspace.squad)
+            squad: workspace.squad,
+            wordsToGive: workspace.wordsToGive.isEmpty ? nil : workspace.wordsToGive)
     }
 
     private func persistedColumns(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> [PersistedColumn] {

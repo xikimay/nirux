@@ -432,8 +432,8 @@ final class NiruxShellView: NSView {
     /// ⌘N sheets closed while their task starts, set aside for a new one:
     /// each comes back if its start fails.
     var startingTaskPanels: [NewTaskPanel] = []
-    /// By space, the text of a ⌘N sheet closed without starting it, until Nirux quits.
-    var newTaskDrafts: [String: String] = [:]
+    /// By space, the texts its next ⌘N sheet shows: left by one closed without starting it, or unread by the Lead.
+    var newTaskDrafts: [String: [String]] = [:]
     /// The picture of the ⌘N sheet whose task is opening, until its fold
     /// plays (see NiruxShellView+TaskBirth).
     var pendingTaskSheet: TaskSheetPicture?

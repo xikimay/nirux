@@ -192,15 +192,17 @@ extension WorkspaceInfo {
             let quiet = working.lazy.compactMap(\.quietFor).first.map { "Working · no word for \($0)" }
             let activity = circling?.circling?.statusText ?? quiet
             let wentOn = working.lazy.compactMap(\.wentOn).first.map { "Working · " + $0 }
+            let waiting = wordsWait ? "Working · your message waits" : nil
             let problem = prInfo?.problem
-            let step = problem == nil && activity == nil && wentOn == nil ? currentPlanStep.flatMap { $0.isForUser ? nil : $0.title } : nil
+            let step = problem == nil && activity == nil && waiting == nil && wentOn == nil
+                ? currentPlanStep.flatMap { $0.isForUser ? nil : $0.title } : nil
             // Its place among the plan's steps, else the pull request it works on.
             let place = planSteps.count > 1 ? planSteps.firstIndex { !$0.isDone } : nil
             let rank = place.map { " · \($0 + 1)/\(planSteps.count)" } ?? ""
             let onStep: String? = step.map { $0 + rank }
             let onPullRequest: String? = prInfo.flatMap { $0.state == .open ? "Working" + $0.sentenceEnd : nil }
             let said = columns.contains(where: \.isInSquad) ? statusLine : nil
-            let words = problem.map { "Working · " + $0 } ?? activity ?? wentOn ?? onStep ?? said ?? onPullRequest ?? "Working"
+            let words = problem.map { "Working · " + $0 } ?? activity ?? waiting ?? wentOn ?? onStep ?? said ?? onPullRequest ?? "Working"
             return SidebarRowSummary(
                 mark: .working,
                 status: SidebarStatusLine(text: words, tone: .neutral, detail: circling?.circling?.detail ?? followUp?.roundText),
@@ -229,7 +231,7 @@ extension WorkspaceInfo {
         // first. A kept agent still at rest (it asked the user, its cut turn
         // waits, or it can't start here) shows as it did.
         if let agent = columns.lazy.compactMap(\.deferredAgent).first(where: { $0.choosesMode || (!isResident && pullRequest == nil) }) {
-            return row(.idle, agent.choosesMode ? "Paused · " + agent.modeQuestion : "Paused", .neutral)
+            return row(.idle, agent.choosesMode ? "Paused · " + agent.modeQuestion : wordsWait ? "Paused · your message waits" : "Paused", .neutral)
         }
         if let blocker = blockerText {
             return row(.blocked, "Blocked · \(blocker)", .neutral)

@@ -511,7 +511,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             let handover = try String(contentsOfFile: workspace.cwd + "/.claude-handover.md", encoding: .utf8)
             XCTAssertTrue(handover.contains("created from origin/main as last fetched: Nirux couldn’t fetch it"), handover)
-            XCTAssertEqual(Array(shell.newTaskDrafts.values), ["Next idea"], "the text of the sheet opened meanwhile")
+            XCTAssertEqual(Array(shell.newTaskDrafts.values), [["Next idea"]], "the text of the sheet opened meanwhile")
 
             // A sub-task's sheet unchecked holds a task of its own: kept beside it.
             shell.showNewSubtaskPanel(under: workspace)
@@ -519,7 +519,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             own.subtaskCheckbox.performClick(nil)
             describe("On its own", in: own)
             own.cancelButton.performClick(nil)
-            XCTAssertEqual(Array(shell.newTaskDrafts.values), ["Next idea\n\nOn its own"])
+            XCTAssertEqual(Array(shell.newTaskDrafts.values), [["Next idea", "On its own"]])
         }
     }
 

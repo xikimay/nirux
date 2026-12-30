@@ -28,6 +28,7 @@ final class PersistenceBackupTests: XCTestCase {
 
     func testRecoveryDoesNotRestoreConsentToShare() throws {
         var saved = state("one")
+        saved.workspaces[0].wordsToGive = [LeadWords(id: "w1", text: "Plan the week", onScreen: nil, saidAt: 1)]
         var settings = PersistedSettings()
         settings.liveScreenConsent = .init(server: try XCTUnwrap(URL(string: "https://example.com")), installation: UUID())
         settings.copiesLeftOn = "https://example.com"
@@ -45,6 +46,8 @@ final class PersistenceBackupTests: XCTestCase {
         XCTAssertNil(recovered.settings?.copiesLeftOn)
         XCTAssertNil(recovered.settings?.leadShares)
         XCTAssertEqual(recovered.settings?.copiesAnswers, [:])
+        XCTAssertNil(recovered.workspaces.first?.wordsToGive, "the Lead may have read them since")
+        XCTAssertEqual(recovered.newTaskDrafts, [WorkspaceProfile.defaultID: ["Plan the week"]])
     }
 
     func testUnchangedSaveDoesNotRotateBackups() throws {

@@ -343,6 +343,7 @@ extension NiruxShellView {
                       heldMessages: SidebarHeldMessages(workspace.mergeWaits), waitingTask: workspace.waitingStart?.waitingState)
         info.usage = taskUsage(of: workspace)
         info.isResident = workspace.isResident
+        info.wordsWait = workspace.isLead && !workspace.wordsToGive.isEmpty
         info.character = workspace.character
         info.leadsAgents = workspace.isLead
             && workspaces.contains { $0.isResident && !$0.isInactive && $0.profileID == workspace.profileID }
