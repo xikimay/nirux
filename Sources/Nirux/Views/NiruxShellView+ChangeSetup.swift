@@ -284,7 +284,7 @@ extension NiruxShellView {
         let now = entries.remove(at: index)
         // Beside another repository's, it keeps the place it has now.
         if let before { entries.insert(entries.isEmpty ? before : .init(slot: now.slot, config: before.config), at: index) }
-        if case .failure(let error) = store.save(entries: entries, replacing: loaded) {
+        if case .failure(let error) = store.save(entries: entries, replacing: loaded, restoring: before?.config) {
             showToast(error.message, tone: .error)
             return false
         }

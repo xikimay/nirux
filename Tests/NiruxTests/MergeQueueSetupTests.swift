@@ -51,6 +51,16 @@ final class MergeQueueSetupTests: XCTestCase {
         XCTAssertTrue(new.contains("GitHub requires “e2e”"), new)
     }
 
+    /// A run "(selected)" counts for a check only where its full run isn't there, as the queue reads it.
+    func testASelectedRunNeverHidesTheFullOne() throws {
+        let both = setup(merged: [["test": .skipped, "test (selected)": .success]])
+        XCTAssertEqual(both.alwaysGreen, [])
+        let literal = setup(required: ["test (selected)"], merged: [["test (selected)": .success]])
+        XCTAssertEqual(try literal.fill(nil, checks: [], postMergeWorkflow: .unset).requiredChecks, ["test (selected)"])
+        let selected = setup(merged: [["test (selected)": .success, "lint": .success]])
+        XCTAssertEqual(try selected.fill(nil, checks: ["test (selected)"], postMergeWorkflow: .unset).requiredChecks, ["lint", "test"])
+    }
+
     /// GitHub merges with it skipped; the queue would stop.
     func testARequiredCheckThatIsSometimesSkippedIsSaid() throws {
         let setup = setup(required: ["e2e", "test"], merged: [["test": .success, "e2e": .success], ["test": .success, "e2e": .skipped]])
@@ -84,6 +94,9 @@ final class MergeQueueSetupTests: XCTestCase {
         filled.requiredChecks = ["docs", "lint", "test"]
         XCTAssertEqual(try setup(required: ["lint"]).fill(saved, checks: ["test"], postMergeWorkflow: .unset), filled)
         XCTAssertNotNil(refusal { try setup().fill(saved, checks: [], postMergeWorkflow: .workflow("main.yml")) })
+        var narrowed = saved
+        narrowed.requiredChecks = ["Tests / test"]
+        XCTAssertEqual(try setup(required: ["test"]).fill(narrowed, checks: [], postMergeWorkflow: .unset), narrowed, "one workflow's test")
         XCTAssertTrue(setup().isReady(saved))
         let linear = setup { $0.mergeMethods = [.merge] }
         XCTAssertFalse(linear.isReady(saved), "GitHub refuses the method the user chose")

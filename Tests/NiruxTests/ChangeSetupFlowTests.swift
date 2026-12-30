@@ -134,6 +134,15 @@ final class ChangeSetupFlowTests: XCTestCase {
             try fillSaveAndUndo([.init(slot: place, config: widgets), gadgets], from: task, store, harness)
             XCTAssertEqual(store.load().entries, [gadgets])
 
+            // Saved by hand, without what the queue needs: put back as it was.
+            let bare = #"{"schemaVersion": 1, "repository": "acme/widgets", "requiredChecks": []}"#
+            try Data(bare.utf8).write(to: store.fileURL)
+            let read = store.load().entries
+            XCTAssertFalse(try change(["merge_queue": [String: Any]()], from: task, harness).isError)
+            XCTAssertNotEqual(store.load().entries, read)
+            harness.shell.undoSetupChange(try XCTUnwrap(row(of: task.0, harness.shell)).id, workspaceID: task.0.id)
+            XCTAssertEqual(store.load().entries, read)
+
             XCTAssertNoThrow(try store.save(entries: []).get())
             var release = widgets
             release.baseBranch = "release"

@@ -98,14 +98,19 @@ struct MergeQueueSetup: Equatable, Sendable {
 
     // MARK: - Filling
 
-    /// Every check run seen on those pull requests, by name.
-    var seen: [String] { Self.unique(merged.flatMap(\.runs).map(\.name)).filter(BoardConfig.isValidCheckName) }
+    /// Every check run seen on those pull requests, by its full run's name.
+    var seen: [String] { Self.unique(merged.flatMap(\.runs).map { Self.fullRun($0.name) }).filter(BoardConfig.isValidCheckName) }
+
+    private static func fullRun(_ name: String) -> String {
+        let suffix = " (selected)"
+        return name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
+    }
 
     /// Those green on each of them.
     var alwaysGreen: [String] {
         seen.filter { name in
             merged.allSatisfy { pullRequest in
-                let runs = pullRequest.runs.filter { $0.matches(name) }
+                let runs = pullRequest.runs(of: name)
                 return !runs.isEmpty && runs.allSatisfy { $0.result == .success }
             }
         }
@@ -122,13 +127,13 @@ struct MergeQueueSetup: Equatable, Sendable {
 
     /// GitHub takes a skipped or neutral check for green; the queue doesn't.
     private func isSometimesSkipped(_ name: String) -> Bool {
-        merged.contains { $0.runs.contains { $0.matches(name) && [.skipped, .neutral].contains($0.result) } }
+        merged.contains { $0.runs(of: name).contains { [.skipped, .neutral].contains($0.result) } }
     }
 
     /// The checks the queue starts with when the user chose none.
     var defaultChecks: [String] { requiredRuns.isEmpty ? alwaysGreen : requiredRuns }
 
-    private func hasRun(_ name: String) -> Bool { merged.contains { $0.runs.contains { $0.matches(name) } } }
+    private func hasRun(_ name: String) -> Bool { merged.contains { !$0.runs(of: name).isEmpty } }
 
     /// `saved` with what it lacks: nothing the user chose is replaced or left
     /// out. `checks` only adds, and only those GitHub has.
@@ -143,8 +148,10 @@ struct MergeQueueSetup: Equatable, Sendable {
         var config = saved ?? BoardConfig(requiredChecks: [])
         config.repository = saved?.repository ?? repository
         config.baseBranch = saved?.baseBranch ?? baseBranch
-        let known = config.requiredChecks.isEmpty ? defaultChecks : config.requiredChecks + requiredRuns
-        config.requiredChecks = Self.unique(known + checks)
+        // A saved "Tests / test" already is GitHub's `test`, of that workflow alone.
+        let missing = requiredRuns.filter { name in !config.requiredChecks.contains { $0.hasSuffix(" / " + name) } }
+        let known = config.requiredChecks.isEmpty ? defaultChecks : config.requiredChecks + missing
+        config.requiredChecks = Self.unique(known + checks.map { required.contains($0) ? $0 : Self.fullRun($0) })
         guard !config.requiredChecks.isEmpty else {
             throw refuse("The queue needs a check to wait for before each merge, and no check was green on each of the last \(merged.count) pull requests "
                 + "merged into \(baseBranch). " + (!requiredUnseen.isEmpty ? "GitHub requires \(Self.quoted(requiredUnseen)): pass as checks those that are check runs, not commit statuses."
@@ -223,17 +230,18 @@ struct MergeQueueSetup: Equatable, Sendable {
 }
 
 private extension MergeQueueSetup.Merged {
-    /// Without what ran once it was merged (a clean-up on its closing). A run
-    /// "test (selected)" is one of `test`, as the queue reads it
-    /// (`MergeQueue.selectedStandIns`).
+    /// Those the queue reads `name` by (`MergeQueue.selectedStandIns`).
+    func runs(of name: String) -> [GitHub.Check] {
+        let read = MergeQueue.selectedStandIns([name]) { name in runs.contains { $0.matches(name) } }
+        return runs.filter { run in read.contains { run.matches($0) } }
+    }
+
+    /// Without what ran once it was merged (a clean-up on its closing).
     init(json: [String: Any]) {
         let mergedAt = json["mergedAt"] as? String
         let rollup = (json["statusCheckRollup"] as? [[String: Any]] ?? []).filter { check in
             guard let mergedAt, let startedAt = check["startedAt"] as? String else { return true }
             return startedAt <= mergedAt
-        }.map { check in
-            guard let name = check["name"] as? String, name.hasSuffix(" (selected)") else { return check }
-            return check.merging(["name": String(name.dropLast(" (selected)".count))]) { $1 }
         }
         self.init(
             runs: GitHub.latest(rollup.filter { $0["context"] == nil }.compactMap(GitHub.check(from:))),
