@@ -120,9 +120,9 @@ to do.
 - **Asking:** `ci_status` with `wait`, on a pull request whose checks are
   pending, hands the wait to the app and answers at once. The ask
   (`ChecksAsk`) sits in the pull request's entry, so it outlives a relaunch.
-  Refused (an agent whose prompt takes no Mission message), or with Nirux
-  closed or busy, the call says why at once. Only for an agent outside
-  Nirux's terminals does the call itself wait.
+  Refused (an agent whose prompt takes no Mission message), the call says why
+  at once. While Nirux is closed or busy, the call waits and asks it again at
+  each read; for an agent outside Nirux's terminals, it only waits.
 - **Nothing takes an ask back,** a later push's replaces it: a script or a
   subagent calls with its agent's identity, and one that read the end may not
   pass it on. An agent that read it itself hears it once more, which costs

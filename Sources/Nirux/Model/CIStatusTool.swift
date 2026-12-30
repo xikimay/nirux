@@ -110,7 +110,7 @@ enum CIStatusTool {
                 queued (no runner yet), pending, passed, skipped. If a separate run skipped every reported job, you \
                 also see the check it would hide. For a failed GitHub Actions run of the repository, once the \
                 whole run is over: the failing tests and errors its log names (file:line message), or why a job ran \
-                no step (no runner took it). Your branch's pull request unless you name another of this repository, or \
+                no step (no runner took it). Your branch's pull request unless you name another, or \
                 any GitHub Actions run with run: a nightly, a workflow you started. \
                 Don't wait for CI awake (gh pr checks --watch, gh run watch, a sleep loop, this tool again and again): with \
                 wait, the call answers at once: Nirux takes the wait over, or says why it can't. Taken over, end your turn, and one \
@@ -120,8 +120,8 @@ enum CIStatusTool {
                 "type": "object",
                 "properties": [
                     "pull_request": [
-                        "type": "integer", "minimum": 1,
-                        "description": "A pull request's number in this repository. Default: your branch's."
+                        "type": "string",
+                        "description": "A pull request of a repository of your space: its url, or its number in this repository. Default: your branch's."
                     ],
                     "run": [
                         "type": "string",
@@ -130,8 +130,8 @@ enum CIStatusTool {
                     ],
                     "wait": [
                         "type": "integer", "minimum": 0, "maximum": maxWait,
-                        "description": "Above 0, Nirux tells you when the pending checks or the run end. Outside Nirux's terminals, the call itself waits, "
-                            + "at most this many seconds (\(maxWait) at most). Default 0: read once."
+                        "description": "Above 0, Nirux tells you when the pending checks or the run end. Outside Nirux's terminals, or while Nirux doesn't answer, "
+                            + "the call itself waits, at most this many seconds (\(maxWait) at most). Default 0: read once."
                     ]
                 ],
                 "additionalProperties": false
@@ -149,27 +149,27 @@ enum CIStatusTool {
         guard arguments.keys.allSatisfy(["pull_request", "run", "wait"].contains) else {
             return refused("Only pull_request, run and wait are accepted.")
         }
-        var values: [String: Int] = [:]
-        for (key, value) in arguments where key != "run" && !(value is NSNull) {
-            guard let whole = wholeNumber(value) else { return refused("\(key) must be a whole number.") }
-            values[key] = whole
+        let given = arguments.filter { !($0.value is NSNull) }
+        guard let wait = given["wait"].map(wholeNumber) ?? 0, (0...maxWait).contains(wait) else {
+            return refused("wait must be a whole number of seconds, from 0 to \(maxWait).")
         }
-        let number = values["pull_request"]
-        if let number, number < 1 { return refused("pull_request must be a pull request's number.") }
-        let wait = values["wait"] ?? 0
-        guard (0...maxWait).contains(wait) else { return refused("wait must be from 0 to \(maxWait) seconds.") }
 
         let start = effects.now()
         let effects = effects.ending(by: start + callTime)
         let folder = context.workingDirectory
-        if let named = arguments["run"], !(named is NSNull) {
-            guard number == nil else { return refused("Pass run or pull_request, not both.") }
-            guard let named = NamedRun(named) else { return refused("run must be a GitHub Actions run's url, or its id.") }
+        if let run = given["run"] {
+            guard given["pull_request"] == nil else { return refused("Pass run or pull_request, not both.") }
+            guard let named = Named(run, url: { CIFailure.run(checkURL: $0).map { ($0.repository, $0.id) } }) else {
+                return refused("run must be a GitHub Actions run's url, or its id.")
+            }
             return answer(callRun(named, wait: wait, start: start, context: context, effects: effects))
         }
+        let named = given["pull_request"].flatMap { Named($0, url: CIFailure.pullRequest(url:)) }
+        guard named != nil || given["pull_request"] == nil else { return refused("pull_request must be a pull request's url, or its number.") }
+        if let refusal = named?.repository.flatMap({ elsewhere($0, context: context, effects: effects) }) { return refused(refusal.text) }
         let checkout = effects.checkout(folder)
         let first: Found
-        switch number.map({ view($0, checkout: checkout, in: folder, gh: effects.gh) }) ?? own(checkout, in: folder, gh: effects.gh) {
+        switch named.map({ view($0, checkout: checkout, in: folder, gh: effects.gh) }) ?? own(checkout, in: folder, gh: effects.gh) {
         case .success(let found): first = found
         case .failure(let refusal): return refused(refusal.text)
         }
@@ -184,7 +184,7 @@ enum CIStatusTool {
             let head = if case .pushed(let pushed)? = gap(pullRequest) { pushed } else { pullRequest.headRefOid }
             return tellApp(["url": pullRequest.url, "head": head, "shownHead": pullRequest.headRefOid], context: context)
         } readAgain: { pullRequest in
-            view(pullRequest.number, checkout: checkout, in: folder, gh: effects.gh).map(\.pullRequest)
+            view(Named(number: pullRequest.number, repository: named?.repository), checkout: checkout, in: folder, gh: effects.gh).map(\.pullRequest)
         }
         return answer(.success(report(waited, gap: gap(waited.last), effects: effects)))
     }
@@ -207,7 +207,7 @@ enum CIStatusTool {
     struct Waited<Read> {
         /// The last read GitHub answered.
         var last: Read
-        /// What Nirux says of the wait: that it took it over, or why not.
+        /// What Nirux says of the wait: that it took it over, or why it won't.
         var said: String?
         /// Seconds the call itself waited; nil when it wasn't asked to.
         var seconds: Int?
@@ -217,17 +217,19 @@ enum CIStatusTool {
         var readsEnd: TimeInterval
     }
 
-    /// Hands a wait that `goesOn` over to Nirux; for an agent outside it,
-    /// reads again until it no longer does, for `seconds` at most.
+    /// Hands a wait that `goesOn` over to Nirux; until it answers, reads
+    /// again while the wait goes on, for `seconds` at most.
     private static func wait<Read>(
         _ seconds: Int, for first: Read, since start: TimeInterval, effects: Effects,
         while goesOn: (Read, _ elapsed: TimeInterval) -> Bool, handOver: (Read) -> String?, readAgain: (Read) -> Result<Read, Refusal>
     ) -> Waited<Read> {
         var elapsed: TimeInterval { effects.now() - start }
-        let said = seconds > 0 && goesOn(first, 0) ? handOver(first) : nil
-        var (last, readAt, failure) = (first, TimeInterval(0), String?.none)
-        while said == nil, elapsed < TimeInterval(seconds), goesOn(last, elapsed) {
-            effects.sleep(min(pollInterval, TimeInterval(seconds) - elapsed))
+        var (last, readAt, failure, said) = (first, TimeInterval(0), String?.none, String?.none)
+        while elapsed < TimeInterval(seconds), goesOn(last, elapsed) {
+            said = handOver(last)
+            let left = TimeInterval(seconds) - elapsed
+            guard said == nil, left > 0 else { break }
+            effects.sleep(min(pollInterval, left))
             switch readAgain(last) {
             case .success(let next): (last, readAt, failure) = (next, elapsed, nil)
             case .failure(let refusal): failure = refusal.text
@@ -240,45 +242,54 @@ enum CIStatusTool {
         )
     }
 
-    // MARK: - A run
+    // MARK: - What an agent names
 
-    /// A run as an agent names it: by url, or by its id in its repository.
-    private struct NamedRun {
-        let id: Int
+    /// A pull request or a run as an agent names it: by url, or by its
+    /// number in its repository.
+    private struct Named {
+        let number: Int
         /// `host/owner/name`; nil for the folder's, as gh finds it.
         let repository: String?
 
-        init?(_ value: Any) {
-            if let text = value as? String, let run = CIFailure.run(checkURL: text) {
-                (id, repository) = (run.id, run.repository)
-            } else if let id = (value as? String).map({ Int($0) }) ?? wholeNumber(value), id > 0 {
-                (self.id, repository) = (id, nil)
+        init(number: Int, repository: String?) {
+            (self.number, self.repository) = (number, repository)
+        }
+
+        init?(_ value: Any, url: (String) -> (repository: String, number: Int)?) {
+            if let named = (value as? String).flatMap(url) {
+                self.init(number: named.number, repository: named.repository)
+            } else if let number = (value as? String).map({ Int($0) }) ?? wholeNumber(value), number > 0 {
+                self.init(number: number, repository: nil)
             } else {
                 return nil
             }
         }
     }
 
-    private static func callRun(
-        _ named: NamedRun, wait: Int, start: TimeInterval, context: NiruxMCPServer.Context, effects: Effects
-    ) -> Result<String, Refusal> {
-        /// gh reads with the user's account, outside the agent's sandbox. A
-        /// remote may still have the name its repository had before.
-        func elsewhere(_ repository: String) -> Refusal? {
-            let remotes = effects.remotes(context)
-            if let named = GitHubRepository(remoteURL: "https://" + repository),
-               remotes.contains(named) || Set(remotes).contains(where: { $0.host == named.host && currentName(of: $0, gh: effects.gh) == named }) {
-                return nil
-            }
-            return Refusal(text: "\(repository) is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
-                + "the user's account, so it opens no other repository for an agent.")
+    /// gh reads with the user's account, outside the agent's sandbox. A
+    /// remote may still have the name its repository had before.
+    private static func elsewhere(_ repository: String, context: NiruxMCPServer.Context, effects: Effects) -> Refusal? {
+        let remotes = effects.remotes(context)
+        if let named = GitHubRepository(remoteURL: "https://" + repository),
+           remotes.contains(named) || Set(remotes).contains(where: { $0.host == named.host && currentName(of: $0, gh: effects.gh) == named }) {
+            return nil
         }
+        return Refusal(text: "\(repository) is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
+            + "the user's account, so it opens no other repository for an agent.")
+    }
+
+    // MARK: - A run
+
+    private static func callRun(
+        _ named: Named, wait: Int, start: TimeInterval, context: NiruxMCPServer.Context, effects: Effects
+    ) -> Result<String, Refusal> {
+        func elsewhere(_ repository: String) -> Refusal? { Self.elsewhere(repository, context: context, effects: effects) }
         func read(_ id: Int, in repository: String?) -> Result<RunRead, Refusal> {
             output(RunRead.arguments(id: id, repository: repository), in: context.workingDirectory, gh: effects.gh)
                 .flatMap { RunRead(fromRunView: $0).map(Result.success) ?? .failure(unreadable) }
         }
         if let refusal = named.repository.flatMap(elsewhere) { return .failure(refusal) }
-        return read(named.id, in: named.repository).flatMap { first in
+        return read(named.number, in: named.repository).flatMap { first in
             // An id's repository is known once read.
             if named.repository == nil, let refusal = elsewhere(first.run.repository) { return .failure(refusal) }
             let waited = Self.wait(wait, for: first, since: start, effects: effects) { run, _ in
@@ -300,18 +311,13 @@ enum CIStatusTool {
     }
 
     /// Hands the wait to the running Nirux (`noteChecksAsk`): what it
-    /// answers, or why it didn't take it; nil for an agent outside Nirux.
+    /// answers, taken or refused; nil for an agent outside Nirux, or while
+    /// Nirux is closed or busy.
     private static func tellApp(_ arguments: [String: String?], context: NiruxMCPServer.Context) -> String? {
         guard context.isLead || context.isWorkspaceAgent,
-              let outcome = NiruxMCPServer.send(name, arguments.compactMapValues { $0 }, context: context) else { return nil }
-        let why: String
-        switch outcome {
-        case .answered(let response) where !response.isError: return response.text
-        case .answered(let response): why = response.text
-        case .notTaken: why = "It may be closed or busy: call ci_status with wait again in a moment."
-        case .stillWorking: why = "It was asked but hasn't answered: its line may still come."
-        }
-        return "Nirux hasn't taken the wait over. \(why) Don't wait awake: go on with other work, or end your turn and say what is pending."
+              case .answered(let response)? = NiruxMCPServer.send(name, arguments.compactMapValues { $0 }, context: context) else { return nil }
+        return response.isError ? "Nirux didn't take the wait over, so no line will come: \(response.text) Don't wait awake: go on with other "
+            + "work and read them once later, or end your turn and say what is pending." : response.text
     }
 
     /// A pull request, and whether it is the checkout's branch's.
@@ -339,8 +345,9 @@ enum CIStatusTool {
         }
     }
 
-    private static func view(_ number: Int, checkout: GitContext?, in folder: String, gh: GitHub.CLI.Runner) -> Result<Found, Refusal> {
-        json(["pr", "view", String(number), "--json", fields], in: folder, gh: gh).flatMap { json in
+    private static func view(_ named: Named, checkout: GitContext?, in folder: String, gh: GitHub.CLI.Runner) -> Result<Found, Refusal> {
+        let reference = named.repository.map { "https://\($0)/pull/\(named.number)" } ?? String(named.number)
+        return json(["pr", "view", reference, "--json", fields], in: folder, gh: gh).flatMap { json in
             guard let candidate = json as? [String: Any], let info = pullRequest(from: candidate) else { return .failure(unreadable) }
             return .success((info, isOf(checkout, candidate)))
         }
