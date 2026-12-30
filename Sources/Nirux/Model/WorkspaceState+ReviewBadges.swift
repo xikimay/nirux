@@ -7,13 +7,25 @@ extension WorkspaceState {
     /// (nil on a detached HEAD). A replayed event older than the stored run
     /// doesn't replace it.
     @discardableResult
-    func recordReviewPasses(_ passes: [ReviewPass], head: String, branch: String? = nil, at timestamp: TimeInterval) -> Bool {
+    func recordReviewPasses(
+        _ passes: [ReviewPass], head: String, branch: String? = nil, at timestamp: TimeInterval, fork: String? = nil, finishedAt: TimeInterval? = nil
+    ) -> Bool {
         var changed = false
         for pass in passes where reviewRuns[pass].map({ timestamp >= $0.at }) ?? true {
-            reviewRuns[pass] = ReviewRun(head: head, at: timestamp, branch: branch)
+            let last = reviewRuns[pass].flatMap { $0.head == head ? $0 : nil }
+            reviewRuns[pass] = ReviewRun(head: head, at: timestamp, branch: branch, fork: fork ?? last?.fork, finishedAt: finishedAt ?? last?.finishedAt)
             changed = true
         }
         return changed
+    }
+
+    /// The subagent that ran a review stopped by itself: one killed says
+    /// nothing. True when a run is finished.
+    func finishReviews(of event: AgentHookEvent) -> Bool {
+        guard event.name == .subagentStop, let agent = event.agentID else { return false }
+        let finished = reviewRuns.filter { $0.value.fork == agent }.keys
+        for pass in finished { reviewRuns[pass]?.finishedAt = event.timestamp }
+        return !finished.isEmpty
     }
 
     /// What a hook event in `column` says of the passes running, in the

@@ -64,6 +64,24 @@ final class MergeQueueTaskAskTests: XCTestCase {
         XCTAssertFalse(saved([.done], status: .finished).needsAPerson)
     }
 
+    func testOnlyAFinishedCodeReviewOfTheHeadCounts() {
+        let head = MQ.sha("b")
+        let run = { (head: String, at: TimeInterval, finishedAt: TimeInterval?, branch: String?) in
+            ReviewRun(head: head, at: at, branch: branch, finishedAt: finishedAt)
+        }
+        let gap = { (runs: [ReviewRun]) in
+            MergeQueue.reviewGap(branch: "feat/x", head: head, tasks: runs.map { .init(branch: nil, runs: [.codeReview: $0]) }) ?? "none"
+        }
+        let earlier = run(MQ.sha("a"), 1, 2, "feat/x"), done = run(head, 3, 4, "feat/x"), cut = run(head, 5, nil, "feat/x")
+        XCTAssertEqual(gap([earlier, done, cut]), "none", "whichever task ran it")
+        XCTAssertEqual(gap([run(head, 3, 4, nil)]), "none", "the commit alone says it")
+        XCTAssertTrue(gap([]).hasPrefix("no code review ran on its branch: run /code-review on its head bbbbbbb."), gap([]))
+        XCTAssertTrue(gap([run(MQ.sha("a"), 3, 4, "feat/y")]).hasPrefix("no code review ran on its branch"))
+        let stale = gap([run(MQ.sha("c"), 0, 1, "feat/x"), earlier])
+        XCTAssertTrue(stale.hasPrefix("its code review ran on aaaaaaa, and its head is now bbbbbbb: run /code-review again."), stale)
+        XCTAssertTrue(gap([earlier, cut]).hasPrefix("Nirux saw no end of the code review of its head bbbbbbb"), gap([earlier, cut]))
+    }
+
     /// Its agent acts on every line but a stop: it must not queue again what a person stopped.
     func testWhatItsAgentReads() {
         let line = { (outcome: MergeQueue.TaskAsk.Outcome, isDryRun: Bool) in

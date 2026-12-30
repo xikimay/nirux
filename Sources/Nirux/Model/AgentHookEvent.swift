@@ -94,12 +94,15 @@ struct AgentHookEvent: Codable, Equatable {
     let transcriptPath: String?
     /// Review passes the event starts (`ReviewPass` raw values): from the
     /// prompt on UserPromptSubmit, from the skill on a `Skill` call's
-    /// PostToolUse. Only the passes are kept, never the prompt. Strings, so
-    /// an app older than its receiver skips a pass it doesn't know, not
-    /// the whole event.
+    /// PostToolUse and on its fork's SubagentStart. Only the passes are kept,
+    /// never the prompt. Strings, so an app older than its receiver skips a
+    /// pass it doesn't know, not the whole event.
     let reviewPasses: [String]?
     /// `reviewPasses`, as the passes Nirux knows.
     var passes: [ReviewPass] { reviewPasses?.compactMap(ReviewPass.init(rawValue:)) ?? [] }
+    /// The background subagent that runs them, for a skill Claude runs as a
+    /// fork: said by its SubagentStart and by the call's PostToolUse.
+    var reviewFork: String?
     /// On UserPromptSubmit, the header line of a Branch Review message the
     /// prompt holds ("Review comments on … from Nirux:"): the comments
     /// pasted went to Claude (docs/design/branch-review.md, section 6.2). Only
@@ -289,8 +292,15 @@ struct AgentHookEvent: Codable, Equatable {
             case .postToolUse where toolName == "Skill" && hookName == "PostToolUse":
                 ((payload["tool_input"] as? [String: Any])?["skill"] as? String)
                     .flatMap(ReviewPass.passes(inSkill:))?.map(\.rawValue)
+            case .subagentStart:
+                (workingAgent?.name).flatMap { $0.hasPrefix("/") ? ReviewPass.passes(inSkill: String($0.dropFirst())) : nil }?.map(\.rawValue)
             default:
                 nil
+            }
+            if reviewPasses != nil {
+                let answer = payload["tool_response"] as? [String: Any]
+                // One in the foreground is over by its call's end.
+                reviewFork = name == .subagentStart ? agentID : answer?["background"] as? Bool == true ? answer?["agentId"] as? String : nil
             }
             switch name {
             case .notification:

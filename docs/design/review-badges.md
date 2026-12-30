@@ -82,6 +82,17 @@ Codex has no prompt hook: its reviews aren't seen.
 - An event replayed at launch (more than a minute old) is skipped: the HEAD
   it ran on can't be known any more. An event older than the stored run
   doesn't replace it.
+- The HEAD is the one the pass started on: what the review itself commits isn't
+  reviewed. Its end is kept too (`finishedAt`), for the pull requests tasks
+  queue ([Project Board](project-board.md), section 3.12). Claude Code runs
+  `/code-review` as a background subagent (351 of 353 calls in two weeks; the
+  other two in the foreground), named by its SubagentStart and by the call's
+  PostToolUse, in either order. The run keeps its id (`fork`), and only that
+  subagent's SubagentStop finishes it: one killed sends none, and a turn's Stop
+  can't tell a review's end from an Esc before it, or from a command still
+  queued. A review in the foreground, one its own turn runs (a project's own
+  `code-review` command), or `ultra`, in the cloud, never reads as finished. Once finished, a head stays
+  so whatever becomes of another run on it.
 - The pass names travel as strings in `hook-events.jsonl`, so an app older
   than its hook receiver skips a pass it doesn't know, not the whole event.
 - **Fresh** when the stored HEAD is the workspace's current HEAD, **stale**

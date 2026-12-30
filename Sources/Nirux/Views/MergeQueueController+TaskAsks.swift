@@ -5,12 +5,13 @@ import Foundation
 extension MergeQueueController {
     var taskAsks: [MergeQueue.TaskAsk] { asks?.value ?? [] }
 
-    /// Asked again while it waits, it keeps its place; by another agent of the
-    /// task, its queue keeps who gave it.
+    /// Asked again at the same head while it waits, it keeps its place; by
+    /// another agent of the task, its queue keeps who gave it.
     func ask(_ asked: MergeQueue.TaskAsk) {
         let last = taskAsks.first { $0.number == asked.number }
-        guard last?.agentUUID != asked.agentUUID || last?.stage != asked.stage else { return }
         var ask = asked
+        ask.head = asked.head ?? last?.head
+        guard last?.agentUUID != ask.agentUUID || last?.stage != ask.stage || last?.head != ask.head else { return }
         if ask.stage == .queued { ask.queuedBy = last?.queuedBy ?? asked.queuedBy }
         asks?.update { $0 = $0.filter { $0.number != ask.number } + [ask] }
     }
@@ -44,8 +45,8 @@ extension MergeQueueController {
     }
 
     /// It can't ride: it leaves the list too, unless that is the user's.
-    func refuseTaskAsk(_ number: Int, isOpen: Bool) {
-        endTaskAsks([number], isOpen ? .refused : .closed)
+    func refuseTaskAsk(_ number: Int, isOpen: Bool, why: String? = nil) {
+        endTaskAsks([number], isOpen ? .refused(why) : .closed)
         if nextList.isLeads { pruneSelection(closed: [number]) }
     }
 

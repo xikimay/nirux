@@ -1470,6 +1470,27 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(recorded.branch, branch)
             XCTAssertEqual(missingReviews(), [])
             XCTAssertNil(leadRefusal())
+
+            // For a pull request its own task queues, only the commit it names was reviewed.
+            var said = ""
+            @MainActor func gap(afterReviewOf commit: String?) throws -> String? {
+                let arguments: [String: Any] = ["task": "Codex fix", "findings": [] as [Any]]
+                let answer = try call(LeadTools.recordReview, arguments.merging(commit.map { ["commit": $0] } ?? [:]) { $1 }, lead: lead, in: harness)
+                XCTAssertFalse(answer.isError, answer.text)
+                said = answer.text
+                return MergeQueue.reviewGap(branch: branch, head: head, tasks: NiruxShellView.reviewTasks(of: [task]))
+            }
+            let earlier = String(repeating: "0", count: 40)
+            task.reviewRuns = [:]
+            XCTAssertEqual(try gap(afterReviewOf: earlier)?.hasPrefix("its code review ran on 0000000"), true)
+            XCTAssertEqual(missingReviews(), [])
+            XCTAssertEqual(try gap(afterReviewOf: nil)?.hasPrefix("Nirux saw no end of the code review of its head"), true)
+            XCTAssertNil(try gap(afterReviewOf: head))
+            XCTAssertNil(try gap(afterReviewOf: earlier), "it doesn't take the place of its HEAD's")
+            XCTAssertTrue(said.contains("stays the one of the commit its folder is on"), said)
+            let short: [String: Any] = ["task": "Codex fix", "findings": [] as [Any], "commit": String(head.prefix(9))]
+            let unreadable = try call(LeadTools.recordReview, short, lead: lead, in: harness)
+            XCTAssertTrue(unreadable.isError, unreadable.text)
         }
     }
 

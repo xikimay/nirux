@@ -20,6 +20,10 @@ extension NiruxShellView {
         case .success(let read): findings = read
         case .failure(let refusal): return answer(refusal.reason, true)
         }
+        let commit = LeadTools.string(arguments, "commit")?.lowercased()
+        guard commit?.wholeMatch(of: /[0-9a-f]{40}/) != nil || commit == nil else {
+            return answer("Nothing was recorded. commit is a full SHA, 40 characters.", true)
+        }
         let review = ReviewFindings.Review(
             findings: findings, workspace: task.id, branch: task.gitContext?.branchName,
             missionBranch: (leadMission(of: task, lead: leadID) ?? ownMission(of: task))?.branch,
@@ -31,12 +35,20 @@ extension NiruxShellView {
             case .recorded(let entry, let kinds):
                 let reply = ReviewFindings.answer(for: entry, title: title, kinds: kinds)
                 guard findings.isEmpty, let self, let task else { return answer(reply, false) }
-                // Clean review: record a local code review pass on the task's
-                // current HEAD and branch, matching hook-based review detection.
+                // As a review the hooks saw, on the branch the task is on. Without
+                // its commit, the task's HEAD stands for it, and may have moved since.
                 GitDetect.contextAsync(at: task.cwd, startFolder: nil) { [weak self, weak task] result in
-                    if case .observed(let context) = result, let head = context.identity.head,
-                       let self, let task,
-                       task.recordReviewPasses([.codeReview], head: head, branch: context.branchName, at: entry.time) {
+                    guard case .observed(let context) = result, let head = context.identity.head, let self, let task else {
+                        return answer(reply, false)
+                    }
+                    // One of an earlier commit doesn't take the place of the HEAD's.
+                    if let commit, commit != head, task.reviewRuns[.codeReview]?.head == head {
+                        return answer(reply + " The code review pass stays the one of the commit its folder is on, \(MergeQueue.Engine.short(head)): "
+                            + "if yours is the pull request’s head, have the task pull it, then record again.", false)
+                    }
+                    if task.recordReviewPasses(
+                        [.codeReview], head: commit ?? head, branch: context.branchName, at: entry.time, finishedAt: commit.map { _ in entry.time }
+                    ) {
                         self.updateSidebar()
                         self.saveState()
                     }

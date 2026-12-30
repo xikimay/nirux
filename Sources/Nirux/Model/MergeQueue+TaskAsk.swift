@@ -21,8 +21,8 @@ extension MergeQueue {
             case left(StopReason.Kind)
             /// Its queue stopped, for no reason of its own: it stays in the list.
             case stopped(StopReason.Kind)
-            /// Read again before its train, it couldn't join.
-            case refused
+            /// Read again before its train, it couldn't join; why, for its code review.
+            case refused(String?)
             /// Merged or closed outside the queue.
             case closed
             /// Taken out of the list by the user.
@@ -34,6 +34,8 @@ extension MergeQueue {
         var agentUUID: String
         let askedAt: TimeInterval
         var stage: Stage
+        /// What its agent said yes to; nil: GitHub didn't say.
+        var head: String?
         /// Who gave it to the queue that has it: the user, the Lead, or
         /// Nirux for the task.
         var queuedBy: MergeQueue.NextList.Author?
@@ -60,6 +62,26 @@ extension MergeQueue {
                 NiruxDebugLog.log("MergeQueue: could not save \(url.path): \(error)")
             }
         }
+    }
+}
+
+extension MergeQueue {
+    /// Why no code review counts yet for a pull request Nirux queues for its
+    /// task: one must have run to its end on the head that merges. The user's
+    /// and the Lead's starts ask for one on the branch only (`missingReviews`).
+    static func reviewGap(branch: String, head: String, tasks: [ReviewTask]) -> String? {
+        let fresh = tasks.filter { ReviewBadges(runs: $0.runs, head: head).isFresh(.codeReview) }
+        guard !fresh.contains(where: { $0.runs[.codeReview]?.finishedAt != nil }) else { return nil }
+        let last = tasks.compactMap { $0.runs[.codeReview] }.filter { $0.counts(onBranch: branch) }.max { $0.at < $1.at }
+        let short = Engine.short(head)
+        let why = if !fresh.isEmpty {
+            "Nirux saw no end of the code review of its head \(short): if it was cut short, run /code-review again."
+        } else if let last {
+            "its code review ran on \(Engine.short(last.head)), and its head is now \(short): run /code-review again."
+        } else {
+            "no code review ran on its branch: run /code-review on its head \(short)."
+        }
+        return why + " One Nirux can’t see, Codex’s say, counts once the Lead records it with its commit (record_review)."
     }
 }
 
@@ -141,8 +163,9 @@ extension MergeQueue.TaskAsk {
         case .stopped(let kind):
             return "The merge queue of \(repository) stopped (\(kind.rawValue)) before #\(number) merged. It is no fault of your branch: change "
                 + "and queue nothing. #\(number) stays in the list, and a line comes when it is merged."
-        case .refused:
-            return "\(pullRequest) couldn’t join the train as it is: call queue_pull_request again, its answer says why."
+        case .refused(let why):
+            return why.map { "\(pullRequest) couldn’t join the train: \($0) Once nothing is left to fix, " + again }
+                ?? "\(pullRequest) couldn’t join the train as it is: call queue_pull_request again, its answer says why."
         case .closed:
             return "\(pullRequest) was merged or closed outside the merge queue: nothing more to queue."
         case .removed:

@@ -646,6 +646,7 @@ extension NiruxShellView {
             }
             // In the drain's order: a pass, then its turn's end, ends it.
             appliedEvent.resolution.workspace.noteReviewPasses(of: event, in: appliedEvent.resolution.column.id, now: now)
+            if appliedEvent.resolution.workspace.finishReviews(of: event) { changed = true }
             recordReviewPasses(of: event, in: appliedEvent.resolution.workspace, now: now)
         }
         settleHookClaims(after: events.map(\.event))
@@ -693,7 +694,7 @@ extension NiruxShellView {
         GitDetect.contextAsync(at: cwd, startFolder: nil) { [weak self, weak workspace] result in
             guard case .observed(let context) = result, let head = context.identity.head,
                   let self, let workspace,
-                  workspace.recordReviewPasses(passes, head: head, branch: context.branchName, at: event.timestamp)
+                  workspace.recordReviewPasses(passes, head: head, branch: context.branchName, at: event.timestamp, fork: event.reviewFork)
             else { return }
             self.updateSidebar()
             self.saveState()

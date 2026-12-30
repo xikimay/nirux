@@ -95,7 +95,7 @@ enum ReviewChecklist {
         _ event: AgentHookEvent, payload: [String: Any], environment: [String: String],
         stateDirectory: URL = Persistence.stateDirectory, now: TimeInterval
     ) {
-        guard event.passes.contains(.codeReview) else { return }
+        guard event.name != .subagentStart, event.passes.contains(.codeReview) else { return }
         let arguments = ((payload["tool_input"] as? [String: Any])?["args"] as? String ?? payload["prompt"] as? String ?? "")
             .split(whereSeparator: \.isWhitespace)
         let response = payload["tool_response"] as? [String: Any]

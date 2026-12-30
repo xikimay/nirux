@@ -1208,9 +1208,23 @@ refusals, sheet, trains.
   Start of the user's or the Lead's, whose sheet then preselects Train. Taken
   back, the permission holds the asks that wait, one being read included, until
   it is given again; what a queue already has rides on, as for the Lead's.
-- **The code review is the branch's**, as on the Board: one that ran before the
-  last push counts. The sheet warns of a missing one only while a task is on
-  the branch; an ask needs it even once its folder left.
+- **The code review is the head's** (`MergeQueue.reviewGap`), decided on
+  2026-12-30: nobody looks at what a task merges by itself, so a code review
+  must have run to its end on the commit that merges, on whatever branch. A push
+  after it asks for another, the review's own fixes included. The call refuses
+  without one. Before the train, a pull request pushed to since leaves alone, as
+  any that can't ride: its agent hears which commit was reviewed and which is
+  the head, and calls again once it has read the new review, even when that
+  review already ran (`TaskAsk.head`). Waiting in the list for that review was
+  rejected: it would merge whatever the review finds. The
+  review is asked for last, once nothing else holds the pull request: another
+  fix would take another review. The user's and the Lead's starts keep the
+  branch's rule of 2026-11-14 (section 4), and so does a proposal, which only
+  they start. Only a review run as a subagent has an end Nirux can tell
+  ([review badges](review-badges.md)). It doesn't see Codex's own: for a Codex
+  task, the clean review the Lead records counts, on the commit it names. What a
+  review was given to read isn't checked, as on the Board: one of a range
+  (`HEAD~1..HEAD`), which often follows a full one, counts like it.
 - **Whose list** (section 3.8). Asks show in the next Start's list while it is
   the Lead's or tasks', never in the user's. There they wait, and join the
   train the user starts.
@@ -1223,9 +1237,9 @@ refusals, sheet, trains.
   repository. A hold that lasts 5 minutes is told to the Lead once, the user's
   list included: it may be what a finished queue left there.
 - **What can't ride leaves alone.** A refusal of one pull request (a red check,
-  a conflict, no review) takes it out, tells its agent, and the train leaves
-  without it. One GitHub is still computing or didn't answer for waits, one
-  whose reads a push or a merge fell between, or with a folder git couldn't
+  a conflict, no review of its head) takes it out, tells its agent, and the
+  train leaves without it. One GitHub is still computing or didn't answer for
+  waits, one whose reads a push or a merge fell between, or with a folder git couldn't
   read, too, and so do all when the refusal is the queue's (a red nightly): the pass reads again
   5 minutes later. `merge_queue_status` says what is held and why.
 - **One line to the agent** when it merges, leaves, or the queue stops by

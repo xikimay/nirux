@@ -117,22 +117,30 @@ extension NiruxShellView {
         // Whatever changed meanwhile, the pass that queues it reads it all again.
         let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: [ask.number],
                                         cadence: .train) { [self] reading, _ in
+            let isUnsettled = reading.candidates.first?.isUnsettled(settings: settings) != false
+            var ask = ask
+            // After a push between two reads, the last one has it.
+            ask.head = reading.candidates.first.flatMap { $0.details?.head ?? $0.pullRequest?.headOid }
             guard isTaskQueueing(ask.workspaceID) else { return answer("This task was closed: nothing was queued.", true) }
             if controller.isRunning, controller.engine?.keeps(ask.number, at: reading.candidates.first?.pullRequest?.headOid) == true {
                 keep(ask, .queued, in: controller)
                 return answer("\(pullRequest) is already in the running merge queue. " + taskQueueEnding(ask, in: controller), false)
             }
-            let refusal = refusal(of: reading, in: controller)
+            let proposal = whyOnlyProposed(controller, settings: settings)
+            let refusal = refusal(of: reading, in: controller, byItself: proposal == nil)
             guard !reading.candidates.isEmpty else {
                 return answer("\(refusal?.reason ?? "GitHub didn’t answer.") Nothing was queued: try again in a few minutes.", true)
             }
-            let proposal = whyOnlyProposed(controller, settings: settings)
             // What a sheet only warns of is the user's to judge there.
             let blocking = proposal == nil ? refusal.flatMap { $0.number == nil ? nil : $0.reason }
                 : MergeQueue.confirmation(reading).excluded.first.map { "#\($0.number): \($0.reason)" }
-            if let blocking, reading.candidates.first?.isUnsettled(settings: settings) != true {
+            if let blocking, !isUnsettled {
                 return answer("\(blocking) Nothing was queued: fix it, push, then call again. If only the user can settle it, tell them: "
                     + "they can still queue \(pullRequest) on the Board.", true)
+            }
+            if proposal == nil, !isUnsettled, let gap = reviewGap(of: reading.candidates.first, in: controller) {
+                return answer("\(pullRequest): \(gap) Nothing was queued: once nothing is left to fix, call again with nothing pushed since that "
+                    + "review. If only the user can settle it, tell them: they can still queue \(pullRequest) on the Board.", true)
             }
             if let proposal {
                 proposeTaskAsk(ask, refusal, why: proposal, in: controller, answer: answer)
@@ -235,7 +243,7 @@ extension NiruxShellView {
         else { return }
         let running = ([ask.agentUUID] + (task.squad?.present.map(\.agentUUID) ?? [])).first { isRunning($0, in: task) }
         tellProposer(NewTask.MissionParent(workspaceID: task.id, agentUUID: running ?? ask.agentUUID), line)
-        guard outcome == .refused, running == nil, let lead = leadMissionParent(inSpace: controller.projectID) else { return }
+        guard case .refused = outcome, running == nil, let lead = leadMissionParent(inSpace: controller.projectID) else { return }
         tellProposer(lead, "The agent of “\(MissionPromptText.quoted(task.title))” isn’t running to read this: " + line)
     }
 
@@ -258,9 +266,9 @@ extension NiruxShellView {
     }
 
     /// As the Lead's queue_merge, code review always asked for: also once the
-    /// task's folder has left the branch.
+    /// task's folder has left the branch. `byItself`: `reviewGap` asks for it.
     private func refusal(
-        of given: MergeQueue.ConfirmationReading, in controller: MergeQueueController
+        of given: MergeQueue.ConfirmationReading, in controller: MergeQueueController, byItself: Bool
     ) -> MergeQueue.ConfirmationReading.Refusal? {
         var reading = given
         let tasks = controller.local.reviewTasks()
@@ -271,13 +279,25 @@ extension NiruxShellView {
             )
         }
         let confirmation = MergeQueue.confirmation(reading)
-        if let refusal = reading.unattendedRefusal(confirmation: confirmation, numbers: reading.candidates.map(\.number), cadence: .train) {
+        if let refusal = reading.unattendedRefusal(confirmation: confirmation, numbers: reading.candidates.map(\.number), cadence: .train,
+                                                   allowWithoutLocalReview: byItself) {
             return refusal
         }
         guard controller.takesAdditions, let engine = controller.engine else { return nil }
         return confirmation.entries.lazy.compactMap { entry in
             engine.problem(adding: [entry]).map { MergeQueue.ConfirmationReading.Refusal(number: entry.number, reason: $0) }
         }.first
+    }
+
+    private func reviewGap(of candidate: MergeQueue.ConfirmationReading.Candidate?, in controller: MergeQueueController) -> String? {
+        (candidate?.pullRequest).flatMap { MergeQueue.reviewGap(branch: $0.headRefName, head: $0.headOid, tasks: controller.local.reviewTasks()) }
+    }
+
+    /// Its agent said yes to another commit, maybe before it read what the review of this one found.
+    private func pushSince(_ candidate: MergeQueue.ConfirmationReading.Candidate, in controller: MergeQueueController) -> String? {
+        guard let head = candidate.pullRequest?.headOid,
+              let asked = controller.taskAsks.first(where: { $0.number == candidate.number })?.head, asked != head else { return nil }
+        return "it was pushed to since you asked, and its head is now \(MergeQueue.Engine.short(head))."
     }
 
     // MARK: The next train
@@ -369,12 +389,22 @@ extension NiruxShellView {
     /// One train for all that can ride: returns why some, or all, still wait.
     private func queueTaskAsks(as given: MergeQueue.ConfirmationReading, in controller: MergeQueueController) -> String? {
         // GitHub answered nothing.
-        guard !given.candidates.isEmpty else { return refusal(of: given, in: controller)?.reason }
+        guard !given.candidates.isEmpty else { return refusal(of: given, in: controller, byItself: true)?.reason }
         let due = Set(controller.taskAsks.filter { $0.stage == .due }.map(\.number))
         var reading = given
         reading.candidates.removeAll { !due.contains($0.number) }
         var hold: String?
-        while !reading.candidates.isEmpty, let refusal = refusal(of: reading, in: controller) {
+        while !reading.candidates.isEmpty {
+            guard let refusal = refusal(of: reading, in: controller, byItself: true) else {
+                // Last: what else it needs may take a push, and that another review.
+                let gaps = reading.candidates.compactMap { candidate in
+                    (reviewGap(of: candidate, in: controller) ?? pushSince(candidate, in: controller)).map { (candidate.number, $0) }
+                }
+                guard let (number, why) = gaps.first else { break }
+                reading.candidates.removeAll { $0.number == number }
+                controller.refuseTaskAsk(number, isOpen: true, why: why)
+                continue
+            }
             guard let index = reading.candidates.firstIndex(where: { $0.number == refusal.number }) else { return refusal.reason }
             let candidate = reading.candidates.remove(at: index)
             if candidate.isUnsettled(settings: reading.settings) {
@@ -386,8 +416,8 @@ extension NiruxShellView {
         let numbers = reading.candidates.map(\.number)
         guard !numbers.isEmpty else { return hold }
         let isAddition = controller.takesAdditions
-        if let refusal = isAddition ? controller.addUnattended(reading, numbers: numbers, by: .task)
-            : controller.startUnattended(reading, numbers: numbers, cadence: .train, by: .task) {
+        if let refusal = isAddition ? controller.addUnattended(reading, numbers: numbers, by: .task, allowWithoutLocalReview: true)
+            : controller.startUnattended(reading, numbers: numbers, cadence: .train, by: .task, allowWithoutLocalReview: true) {
             return refusal.message
         }
         dismissedMergeQueueNotices.remove(controller.key)

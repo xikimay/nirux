@@ -502,7 +502,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
                 let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
                 let head = try BoardConfigSuggestionsTests.git(["rev-parse", "HEAD"], at: task.cwd).trimmingCharacters(in: .whitespacesAndNewlines)
                 Self.addReady([number: head], branches: [number: "feat/\(title)"], to: &ready)
-                Self.review(task, on: "feat/\(title)")
+                Self.review(task, on: "feat/\(title)", at: head)
             }
             ready.unscriptedComposition = .notFetched("offline")
             client.update { $0 = ready }
@@ -516,8 +516,18 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     }
 
     @MainActor
-    private static func review(_ task: WorkspaceState, on branch: String) {
-        for pass in BoardStages.Rules().requiredReviews { task.reviewRuns[pass] = ReviewRun(head: a, at: 1, branch: branch) }
+    private static func review(_ task: WorkspaceState, on branch: String, at head: String) {
+        for pass in BoardStages.Rules().requiredReviews { task.reviewRuns[pass] = ReviewRun(head: head, at: 1, branch: branch, finishedAt: 2) }
+    }
+
+    /// One more commit on the task's branch, pushed: its head.
+    @MainActor
+    private func push(_ title: String, number: Int, in shell: NiruxShellView, to client: FakeQueueClient) throws -> String {
+        let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
+        try BoardConfigSuggestionsTests.git(["commit", "-q", "--allow-empty", "-m", "more"], at: task.cwd)
+        let head = try BoardConfigSuggestionsTests.git(["rev-parse", "HEAD"], at: task.cwd).trimmingCharacters(in: .whitespacesAndNewlines)
+        client.update { Self.addReady([number: head], branches: [number: "feat/\(title)"], to: &$0) }
+        return head
     }
 
     @MainActor
@@ -611,7 +621,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     func testATasksPullRequestWaitsForTheTrainAfterTheOneRunning() throws {
         try withRunningTrain { shell, board, queue, client in
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
-            Self.review(try XCTUnwrap(shell.workspaces.first { $0.title == "login" }), on: "feat/12")
+            Self.review(try XCTUnwrap(shell.workspaces.first { $0.title == "login" }), on: "feat/12", at: Self.a)
             let asked = try queueOwn("login", shell: shell)
             XCTAssertTrue(asked.text.hasPrefix("#12 rides the train after the one running."), asked.text)
             passTaskQueues(shell, in: 0)
@@ -625,6 +635,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             // Pushed since: it would leave its train at the head it was confirmed at.
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
             client.update { Self.addReady([12: MQ.sha("e")], to: &$0) }
+            Self.review(try XCTUnwrap(shell.workspaces.first { $0.title == "login" }), on: "feat/12", at: MQ.sha("e"))
             let pushed = try queueOwn("login", shell: shell)
             XCTAssertTrue(pushed.text.hasPrefix("#12 rides the train after the one running."), pushed.text)
             passTaskQueues(shell, in: 0)
@@ -780,6 +791,16 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             _ = try queueOwn("login", shell: shell)
             let tip = MQ.World().mainTip
             client.update { $0.mainTip = MQ.sha("f") }
+            let login = try XCTUnwrap(shell.workspaces.first { $0.title == "login" }), runs = login.reviewRuns
+            login.reviewRuns = [:]
+            let asked = queue.taskAsks, head = try XCTUnwrap(runs[.codeReview]).head
+            let torn = try queueOwn("login", shell: shell)
+            XCTAssertFalse(torn.isError, "its review is judged on a head read whole: \(torn.text)")
+            XCTAssertEqual(queue.taskAsks, asked, "the same ask, in its place")
+            queue.dropTaskAsks { _ in true }
+            _ = try queueOwn("login", shell: shell)
+            XCTAssertEqual(queue.taskAsks.map(\.head), [head], "a push since would need another call")
+            login.reviewRuns = runs
             passTaskQueues(shell, in: 11)
             XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
             client.update { $0.mainTip = tip }
@@ -884,8 +905,65 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertEqual(notices(to: "api", in: shell).filter { $0.contains("couldn’t join") }.count, 1)
             let again = try queueOwn("api", shell: shell)
             XCTAssertTrue(again.isError, again.text)
-            XCTAssertTrue(again.text.contains("No code review yet"), again.text)
+            XCTAssertTrue(again.text.contains("no code review ran on its branch"), again.text)
             XCTAssertEqual(queue.taskAsks, [])
+        }
+    }
+
+    /// Nobody reviewed what was pushed since: the train leaves without it, and its agent asks again after a review there.
+    @MainActor
+    func testATasksPullRequestNeedsACodeReviewOfItsHead() throws {
+        try withTasks { shell, _, queue, client in
+            let login = try XCTUnwrap(shell.workspaces.first { $0.title == "login" })
+            let reviewed = try XCTUnwrap(login.reviewRuns[.codeReview]).head
+            for title in ["login", "api"] { _ = try queueOwn(title, shell: shell) }
+            let head = try push("login", number: 12, in: shell, to: client)
+            let short = { MergeQueue.Engine.short($0) }
+            let stale = "its code review ran on \(short(reviewed)), and its head is now \(short(head)): run /code-review again."
+            let told = { self.notices(to: "login", in: shell).filter { $0.contains("#12 of acme/widgets couldn’t join the train: " + stale) }.count }
+
+            // A red nightly holds both: a review now may not be the last one it needs.
+            client.update { $0.baseRuns = [MQ.run(2, head: Self.a, conclusion: "failure")] }
+            passTaskQueues(shell, in: 11)
+            XCTAssertEqual(queue.taskAsks.map(\.number), [12, 14])
+            XCTAssertEqual(told(), 0)
+            client.update { $0.baseRuns = [MQ.run(3, head: Self.a)] }
+            passTaskQueues(shell, in: 17)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [14])
+            XCTAssertEqual(queue.taskAsks.map(\.number), [14])
+            XCTAssertEqual(told(), 1)
+
+            let refused = try queueOwn("login", shell: shell)
+            XCTAssertTrue(refused.isError)
+            XCTAssertTrue(refused.text.hasPrefix("#12: " + stale), refused.text)
+            Self.review(login, on: "feat/login", at: head)
+            let asked = try queueOwn("login", shell: shell)
+            XCTAssertFalse(asked.isError, asked.text)
+
+            // Reviewed again since, but its agent may not have read that review.
+            let last = try push("login", number: 12, in: shell, to: client)
+            Self.review(login, on: "feat/login", at: last)
+            passTaskQueues(shell, in: 23)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [14])
+            XCTAssertEqual(notices(to: "login", in: shell).filter { $0.contains("pushed to since you asked, and its head is now \(short(last)).") }.count, 1)
+            _ = try queueOwn("login", shell: shell)
+            passTaskQueues(shell, in: 29)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
+            XCTAssertEqual(queue.engine?.entries.last?.confirmedHead, last)
+        }
+    }
+
+    /// The user's rule for the Board and the Lead: a review on the branch.
+    @MainActor
+    func testAnEarlierReviewStillCountsForAProposalAndTheLead() throws {
+        try withTasks(allowed: false) { shell, _, queue, client in
+            _ = try push("login", number: 12, in: shell, to: client)
+            let proposed = try queueOwn("login", shell: shell)
+            XCTAssertTrue(proposed.text.hasPrefix("Proposed: #12"), proposed.text)
+            XCTAssertFalse(proposed.text.contains("code review"), proposed.text)
+            let started = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
+            XCTAssertFalse(started.isError, started.text)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
         }
     }
 

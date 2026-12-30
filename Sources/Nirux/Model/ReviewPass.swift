@@ -81,6 +81,11 @@ struct ReviewRun: Codable, Hashable {
     /// The branch it was recorded on, read in the agent's own directory;
     /// nil on a detached HEAD, and for a run recorded before Nirux kept it.
     var branch: String?
+    /// The subagent that runs it (`AgentHookEvent.reviewFork`).
+    var fork: String?
+    /// When a review of this head ran to its end, this one or one before it.
+    /// Nil when Nirux saw none: only its fork's end tells.
+    var finishedAt: TimeInterval?
 
     /// It counts for a pull request whose head branch is `branch`:
     /// recorded on that branch, in whatever workspace it ran (the Lead's
