@@ -5,6 +5,12 @@ import Foundation
 /// `hook-events.jsonl` in the state directory by `Nirux --hook`, then
 /// drained and routed by `AgentHookCenter`.
 struct AgentHookEvent: Codable, Equatable {
+    struct ReviewedCommit: Codable, Equatable {
+        let head: String
+        /// Nil on a detached HEAD.
+        let branch: String?
+    }
+
     /// Normalized event names. The Claude hooks map 1:1 (PostToolUse and
     /// PostToolUseFailure both mean "the tool call is over"); Codex only
     /// has a single "agent turn complete" notification.
@@ -94,12 +100,15 @@ struct AgentHookEvent: Codable, Equatable {
     let transcriptPath: String?
     /// Review passes the event starts (`ReviewPass` raw values): from the
     /// prompt on UserPromptSubmit, from the skill on a `Skill` call's
-    /// PostToolUse. Only the passes are kept, never the prompt. Strings, so
-    /// an app older than its receiver skips a pass it doesn't know, not
-    /// the whole event.
+    /// PostToolUse and on its fork's SubagentStart. Only the passes are kept,
+    /// never the prompt. Strings, so an app older than its receiver skips a
+    /// pass it doesn't know, not the whole event.
     let reviewPasses: [String]?
     /// `reviewPasses`, as the passes Nirux knows.
     var passes: [ReviewPass] { reviewPasses?.compactMap(ReviewPass.init(rawValue:)) ?? [] }
+    /// The commit they start on, which the receiver reads as they do: by the
+    /// time the app reads the event, another may have come.
+    var reviewedCommit: ReviewedCommit?
     /// On UserPromptSubmit, the header line of a Branch Review message the
     /// prompt holds ("Review comments on … from Nirux:"): the comments
     /// pasted went to Claude (docs/design/branch-review.md, section 6.2). Only
@@ -144,8 +153,9 @@ struct AgentHookEvent: Codable, Equatable {
     /// empty once none is; on Antigravity's, empty once nothing works. Nil
     /// from older receivers and on other events.
     var listedAgents: [SessionAgent]?
-    /// The ids of Claude's `listedAgents` (the subagents' `agent_id`): a
-    /// review run in the background outlives the turn that started it.
+    /// The ids of the subagents Claude lists at work (their `agent_id`), on a
+    /// SubagentStop too, the one that stops included: a review run in the
+    /// background outlives the turn that started it.
     var backgroundAgents: [String]?
     /// On a Stop, whether its `background_tasks` lists any work still going
     /// on: a command run in the background too. Nil as for `backgroundAgents`.
@@ -188,6 +198,17 @@ struct AgentHookEvent: Codable, Equatable {
     /// Receiver-side timestamp (epoch seconds) — the emitter's clock and
     /// timezone are irrelevant.
     let timestamp: TimeInterval
+
+    /// In the agent's own directory: the workspace's git context follows its
+    /// focused column. Nothing out of a repository. No `git status`: the agent
+    /// waits, and Claude Code drops a typed prompt's hook after 30 seconds.
+    mutating func readReviewedCommit() {
+        guard reviewPasses != nil, let cwd,
+              let names = GitCommand.output(["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], cwd: cwd, timeout: 20)?.split(separator: "\n"),
+              names.count == 2 else { return }
+        let heads = "refs/heads/"
+        reviewedCommit = ReviewedCommit(head: String(names[0]), branch: names[1].hasPrefix(heads) ? String(names[1].dropFirst(heads.count)) : nil)
+    }
 
     /// Parse the JSON payload a hook receives (Claude: stdin, Codex: last
     /// argv) into an event. Returns nil for payloads we don't care about —
@@ -276,7 +297,7 @@ struct AgentHookEvent: Codable, Equatable {
             stopHookActive = name == .stop ? payload["stop_hook_active"] as? Bool : nil
             workingAgent = SessionAgent.working(claude: payload, at: name, now: now)
             listedAgents = name == .stop ? SessionAgent.listed(claude: payload, at: now) : nil
-            backgroundAgents = listedAgents?.map(\.id)
+            backgroundAgents = [.stop, .subagentStop].contains(name) ? SessionAgent.listed(claude: payload, at: now)?.map(\.id) : nil
             hasBackgroundWork = name == .stop ? (payload["background_tasks"] as? [[String: Any]]).map { !$0.isEmpty } : nil
             let errorTexts = name == .stopFailure ? ["error_details", "last_assistant_message"].compactMap { payload[$0] as? String } : nil
             reachedUsageLimit = errorTexts?.contains(where: BranchReview.isUsageLimit)
@@ -289,6 +310,8 @@ struct AgentHookEvent: Codable, Equatable {
             case .postToolUse where toolName == "Skill" && hookName == "PostToolUse":
                 ((payload["tool_input"] as? [String: Any])?["skill"] as? String)
                     .flatMap(ReviewPass.passes(inSkill:))?.map(\.rawValue)
+            case .subagentStart:
+                (workingAgent?.name).flatMap { $0.hasPrefix("/") ? ReviewPass.passes(inSkill: String($0.dropFirst())) : nil }?.map(\.rawValue)
             default:
                 nil
             }
@@ -641,6 +664,7 @@ enum AgentHookCLI {
             return 0
         }
         event.applyAccount(environment: env)
+        event.readReviewedCommit()
 
         let channel = PermissionApprovalChannel.standard
         // The watch comes before the request shows in the queue: from then

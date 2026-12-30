@@ -130,6 +130,13 @@ final class SessionAgentsTests: XCTestCase {
         ]))
         agents.endTurn()
         XCTAssertEqual(names(agents), ["/tidy"], "it runs in the background")
+
+        try Data(#"{"skillName":"code-review"}"#.utf8).write(to: subagents.appending(path: "agent-a2.forked-skill.json"))
+        let review = try claude("SubagentStart", [
+            "agent_id": "a2", "agent_type": "general-purpose", "transcript_path": folder.appending(path: "s.jsonl").path,
+        ])
+        XCTAssertEqual(review.passes, [.codeReview])
+        XCTAssertEqual(review.agentID, "a2")
     }
 
     /// As agy 1.6.4 sends them.

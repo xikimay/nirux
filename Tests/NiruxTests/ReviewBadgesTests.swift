@@ -226,15 +226,61 @@ final class ReviewBadgesTests: XCTestCase {
         XCTAssertEqual(running(), [])
     }
 
+    /// Only its subagent tells that a review ran to its end. Its two starts are written in either order, microseconds apart; one
+    /// that waits for subagents of its own stops, then starts again under the same id. As Claude Code 2.1.358 sends them.
+    func testARunIsFinishedByTheEndOfItsSubagent() throws {
+        let event = { (name: String, agent: String, more: [String: Any]) in
+            try XCTUnwrap(AgentHookEvent(kind: .claude, payload: ["hook_event_name": name, "agent_id": agent, "agent_type": "general-purpose"]
+                .merging(more) { $1 }, env: self.env, now: 20))
+        }
+        let ends = { (agent: String, working: [String]?) in
+            try event("SubagentStop", agent, working.map { ["background_tasks": $0.map { ["id": $0, "type": "subagent", "status": "running"] }] } ?? [:])
+        }
+        typealias Start = (head: String, at: TimeInterval, fork: String?)
+        let cases: [(starts: [Start], end: String, working: [String]?, finished: Set<String>?, what: String)] = [
+            ([("aaa", 10, nil), ("aaa", 11, "a1"), ("aaa", 11.1, nil)], "a1", ["a1"], ["aaa"], "typed or called"),
+            ([("aaa", 11.1, nil), ("aaa", 11, "a1")], "a1", [], ["aaa"], "the other order"),
+            ([("aaa", 11, "a1")], "a1", ["a1", "helper"], nil, "it waits for its own"),
+            ([("aaa", 11, "a1")], "a1", nil, nil, "nothing says its own is done"),
+            ([("aaa", 11, "a1"), ("aaa", 12, "a2")], "a2", ["a1", "a2", "helper", "other"], ["aaa"], "others work, not its own"),
+            ([("aaa", 11, "a2")], "a2", nil, ["aaa"], "it started none"),
+            ([("aaa", 11, "a1"), ("bbb", 12, nil)], "a1", ["a1"], ["aaa"], "another commit reviewed since"),
+            ([("aaa", 11, "a1"), ("bbb", 13, "a1")], "a1", ["a1"], ["aaa"], "it waited, and started again after a commit"),
+            ([("aaa", 11, "a1")], "a2", ["a2"], nil, "another subagent’s end"),
+            ([("aaa", 11, nil)], "a1", ["a1"], nil, "run by its own turn")
+        ]
+        for (starts, end, working, finished, what) in cases {
+            let workspace = WorkspaceState(title: "reviews", cwd: "/tmp")
+            for start in starts { workspace.recordReviewPasses([.codeReview], head: start.head, branch: "feat/x", at: start.at, fork: start.fork) }
+            for (agent, started) in [("a1", "helper"), ("a3", "other")] {
+                _ = workspace.followReviewers(try event("PostToolUse", agent, [
+                    "tool_name": "Agent", "tool_input": ["description": "look"], "tool_response": ["status": "async_launched", "agentId": started]
+                ]))
+            }
+            XCTAssertEqual(workspace.followReviewers(try ends(end, working)), finished != nil, what)
+            XCTAssertEqual(workspace.reviewRuns[.codeReview]?.finishedHeads, finished, what)
+        }
+
+        let workspace = WorkspaceState(title: "reviews", cwd: "/tmp")
+        workspace.recordReviewPasses([.codeReview], head: "aaa", branch: "feat/x", at: 10, isFinished: true)
+        workspace.recordReviewPasses([.codeReview], head: "bbb", branch: "feat/x", at: 30, fork: "a2")
+        XCTAssertEqual(workspace.reviewRuns[.codeReview]?.finishedHeads, ["aaa"], "whatever becomes of the next one")
+        XCTAssertFalse(workspace.recordReviewPasses([.codeReview], head: "ccc", branch: "feat/x", at: 40, fork: "a2"))
+        XCTAssertEqual(workspace.reviewRuns[.codeReview]?.head, "bbb", "started again, it still reviews its first commit")
+        XCTAssertTrue(workspace.recordReviewPasses([.codeReview], head: "ddd", at: 0, isFinished: true))
+        XCTAssertEqual(workspace.reviewRuns[.codeReview]?.head, "bbb", "an older one counts for its commit only")
+        XCTAssertEqual(workspace.reviewRuns[.codeReview]?.finishedHeads, ["aaa", "ddd"])
+    }
+
     func testRunsDecodeAsReadAndLegacyWorkspacesHaveNone() throws {
         let json = #"""
         {"title":"w","cwd":"/tmp","columns":[],"focusedColumnIndex":0,"isInactive":false,
          "lastSummaryIsManual":false,
-         "reviewRuns":{"codeReview":{"head":"aaa","at":10},"futurePass":{"head":"bbb","at":11,"branch":"feat/x"}}}
+         "reviewRuns":{"codeReview":{"head":"aaa","at":10},"futurePass":{"head":"bbb","at":11,"branch":"feat/x","finishedHeads":["bbb"]}}}
         """#
         let persisted = try JSONDecoder().decode(PersistedWorkspace.self, from: Data(json.utf8))
         XCTAssertEqual(persisted.reviewRuns?["codeReview"], ReviewRun(head: "aaa", at: 10), "one from before the branch: none")
-        XCTAssertEqual(persisted.reviewRuns?["futurePass"], ReviewRun(head: "bbb", at: 11, branch: "feat/x"))
+        XCTAssertEqual(persisted.reviewRuns?["futurePass"], ReviewRun(head: "bbb", at: 11, branch: "feat/x", finishedHeads: ["bbb"]))
         XCTAssertEqual(persisted.reviewRuns?.count, 2, "kept as read")
 
         let legacy = try JSONDecoder().decode(PersistedWorkspace.self, from: Data(#"""

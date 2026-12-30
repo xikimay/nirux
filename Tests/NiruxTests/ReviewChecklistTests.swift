@@ -150,6 +150,8 @@ final class ReviewChecklistTests: XCTestCase {
         note(typed, ["prompt": "/code-review"], now + 6)
         // A result that doesn't say how it ran counts: a new shape shows as a miss.
         note(skill("codeReview"), ["tool_input": ["skill": "code-review"], "tool_response": ["success": true]], now + 7)
+        // The same review again, by its subagent.
+        note(AgentHookEvent(kind: .claude, name: .subagentStart, sessionID: "session-1", agentID: "a2", reviewPasses: ["codeReview"]), [:], now + 8)
         XCTAssertEqual(reaches().map(\.time), [now + 5, now + 6, now + 7])
     }
 

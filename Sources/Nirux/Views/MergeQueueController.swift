@@ -421,7 +421,7 @@ final class MergeQueueController {
         case .user:
             // The list its sheet confirmed, in its order: what it left out leaves it.
             nextList.set(numbers, by: .user)
-            endTaskAsks(leftOut, .refused)
+            endTaskAsks(leftOut, .refused(nil))
         case .lead:
             nextList.set(numbers, by: .lead)
             journal("Started by Lead")
