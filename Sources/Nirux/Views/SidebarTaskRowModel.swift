@@ -168,7 +168,7 @@ extension WorkspaceInfo {
         }
         if case .broken(let broken, let sentence)? = step {
             let end: String? = if case .stoppedOnError(_, _, _, let resume)? = broken.stuck {
-                (broken.cutTurn ?? resume.status).map { " · " + $0 }
+                (resume.status ?? broken.cutTurnHold).map { " · " + $0 }
             } else { nil }
             var summary = row(.error, SidebarStatusLine(text: sentence + (end ?? ""), tone: .error, greyEnd: end))
             summary.focusColumn = broken.index
@@ -191,7 +191,7 @@ extension WorkspaceInfo {
             let circling = circlingColumn
             let quiet = working.lazy.compactMap(\.quietFor).first.map { "Working · no word for \($0)" }
             let activity = circling?.circling?.statusText ?? quiet
-            let wentOn = working.lazy.compactMap(\.cutTurn).first.map { "Working · " + $0 }
+            let wentOn = working.lazy.compactMap(\.wentOn).first.map { "Working · " + $0 }
             let problem = prInfo?.problem
             let step = problem == nil && activity == nil && wentOn == nil ? currentPlanStep.flatMap { $0.isForUser ? nil : $0.title } : nil
             // Its place among the plan's steps, else the pull request it works on.

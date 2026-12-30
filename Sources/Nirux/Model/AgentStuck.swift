@@ -31,7 +31,9 @@ struct AgentTurnFailure: Equatable, Sendable {
     var cutBySleep = false
     /// See `AgentHookEvent.lostConnection`.
     var lostConnection = false
-    /// Nirux found no network since.
+    /// Nirux had sent the turn on, and Claude called no tool since.
+    var sentOnInVain = false
+    /// Nirux found no network since, or one that didn't resolve Claude's API.
     var sawNetworkDown = false
     /// When Nirux heard that the user signed Claude in again since:
     /// `continue` gets past it.
@@ -65,6 +67,9 @@ struct AgentTurnFailure: Equatable, Sendable {
 
     /// Nirux may send it on once.
     var waitsToGoOn: Bool { cut != nil && !leftToUser && resumeSentAt == nil }
+
+    /// Sent on, it lost its connection again for no new reason.
+    var isCutAgain: Bool { lostConnection && sentOnInVain && !sawNetworkDown }
 
     /// What holds it, for its row.
     var holdText: String? { resumeSentAt == nil ? hold?.rowText : nil }
@@ -219,8 +224,10 @@ enum CutTurnHold: Equatable, Sendable {
     case screenOff
     /// Its task is being resumed, or moves to or from Nirux Cloud.
     case taskMoves
-    /// Its task is archived or on Nirux Cloud, or its space resumes nothing.
+    /// Its task is archived or on Nirux Cloud.
     case taskStays
+    /// Its space's "Resume work on relaunch" is off.
+    case spaceStays
     /// Its task is over the week's, or the week's usage isn't read yet.
     case budget
     /// A kept agent's, as for its wakes.
@@ -235,14 +242,16 @@ enum CutTurnHold: Equatable, Sendable {
     case interrupted
     /// Nirux sent the agent on once since the Mac last slept.
     case sentOnAlready
-    /// Sent on after a lost connection, it lost it again with the network
-    /// there and Claude at a standstill.
+    /// See `AgentTurnFailure.isCutAgain`.
     case cutAgain
     case refused(AgentResumeRefusal)
     case dialog
     case offer
     case askingNetwork
     case noNetwork
+    /// Connected, but Claude's API doesn't resolve: no Internet, or a proxy
+    /// that resolves names itself.
+    case unresolved
     case hooksUnread
 
     /// Nil: over within seconds, or said by the row's Resume (`refused`).
@@ -253,7 +262,9 @@ enum CutTurnHold: Equatable, Sendable {
         case .dailyCap: "Past its day’s wakes"
         case .mergeTrain: "Waits for the merge train"
         case .cloudSilent: "Waits for Nirux Cloud’s word"
-        case .taskStays: "Its space resumes nothing by itself"
+        case .unresolved: "Goes on once api.anthropic.com resolves"
+        case .taskStays: "Was archived or on Nirux Cloud"
+        case .spaceStays: "“Resume work on relaunch” was off"
         case .agentMessage: "Another agent’s message started it"
         case .interrupted: "Esc was pressed in it"
         case .sentOnAlready, .cutAgain: "Went on once, then stopped again"

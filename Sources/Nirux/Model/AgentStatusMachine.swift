@@ -805,6 +805,7 @@ struct AgentStatusMachine {
             if let failed = event.promptID, failed != turnPromptID, recentPromptIDs.contains(failed) { return }
         }
         closeDialogs { $0.agentID == nil && $0.sessionID == event.sessionID }
+        let sentOnInVain = wentOnAfter != nil && lastMainToolAt <= goingOnKey ?? 0
         endTurn()
         if event.stopHookActive == true {
             // The last Stop wasn't the end: a Stop hook kept the turn going,
@@ -829,7 +830,7 @@ struct AgentStatusMachine {
             ? AgentTurnFailure(
                 kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess,
                 reachedUsageLimit: event.reachedUsageLimit == true, cutBySleep: event.cutBySleep == true,
-                lostConnection: event.lostConnection == true
+                lostConnection: event.lostConnection == true, sentOnInVain: sentOnInVain
             )
             : nil
         let reason = turnFailure?.reason ?? .turnFinished
@@ -1802,9 +1803,12 @@ struct AgentStatusMachine {
         // keeps Nirux from typing a prompt into it.
         if let agent, agent != .claude, agent.statusSource == .hooks { pendingDialogs.removeAll() }
         // Another agent works here now: the calls of a `claude` that died
-        // mid-turn (no Stop) aren't its own. A shell in front may be a
-        // suspended claude's (^Z, Ctrl-G's editor), whose turn goes on.
-        if let agent, agent != .claude { circling.reset() }
+        // mid-turn (no Stop) aren't its own, nor its turn. A shell in front may
+        // be a suspended claude's (^Z, Ctrl-G's editor), whose turn goes on.
+        if let agent, agent != .claude {
+            circling.reset()
+            wentOnAfter = nil
+        }
         // No hook ever drives an output-driven agent (a Claude or Codex hook
         // under it is a nested run's); a claude's leftover kind would mute
         // its OSC 9 notifications.
@@ -2065,7 +2069,7 @@ struct AgentStatusMachine {
     mutating func noteCutTurn(heldBy hold: CutTurnHold) -> Bool {
         guard turnFailure != nil, turnFailure?.hold != hold else { return false }
         turnFailure?.hold = hold
-        if hold == .noNetwork { turnFailure?.sawNetworkDown = true }
+        if [.noNetwork, .unresolved].contains(hold) { turnFailure?.sawNetworkDown = true }
         return true
     }
 
@@ -2087,14 +2091,6 @@ struct AgentStatusMachine {
         guard turnInterruptedAt <= lastPromptAt ?? 0 else { return .interrupted }
         guard turnFailure?.lostConnection != true else { return nil }
         return goingOnKey.map { sleptAt > $0 } ?? true ? nil : .sentOnAlready
-    }
-
-    /// Whether the turn Nirux sent on lost its connection again for no new
-    /// reason: Claude called no tool since, no other prompt went in, and
-    /// Nirux never found the network down.
-    var isCutAgain: Bool {
-        guard let goingOnKey, let turnFailure, turnFailure.lostConnection, !turnFailure.sawNetworkDown else { return false }
-        return max(lastMainToolAt, lastPromptByUserAt ?? 0, lastPromptByNiruxAt ?? 0) <= goingOnKey
     }
 
     mutating func noteResumeTyped(byItself: Bool = false) {

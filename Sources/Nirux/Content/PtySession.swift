@@ -683,12 +683,8 @@ final class PtySession: @unchecked Sendable {
 
     func leaveCutTurnToUser() { state.machine.leaveCutTurnToUser() }
 
-    /// See `AgentStatusMachine.isCutAgain`.
-    var isCutAgain: Bool { state.machine.isCutAgain }
-
-    /// What its row adds of a turn the sleep, the network or a sign-out cut:
-    /// what holds it, or that it went on.
-    var cutTurnText: String? { agentTurnFailure.map(\.holdText) ?? state.machine.wentOnAfter?.wentOnText }
+    /// See `AgentStatusMachine.wentOnAfter`.
+    var wentOnAfter: TurnCut? { state.machine.wentOnAfter }
 
     /// See `AgentStatusMachine.promptFacts`.
     func promptFacts(now: TimeInterval) -> String { state.machine.promptFacts(now: now) }

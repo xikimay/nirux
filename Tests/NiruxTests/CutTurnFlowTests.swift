@@ -145,24 +145,23 @@ final class CutTurnFlowTests: XCTestCase {
             let mac = Mac(harness.shell)
             let cut = try cut("Taxes", by: .lostConnection, in: harness), slept = try self.cut("Moving", in: harness)
             let start = Date().timeIntervalSince1970
-            // At night: its screen is off, the Mac awake all along.
-            (mac.sleptAt, mac.isScreenOn) = (start - 3600, false)
+            mac.sleptAt = start - 3600
             mac.network = .offline
             check(1, since: start, harness)
-            XCTAssertEqual(slept.hold, .screenOff)
             XCTAssertEqual(try row(cut, harness), "Stopped · API error · Goes on once the network is back")
-
-            mac.isScreenOn = true
             mac.network = .connected
             for nth in 2...5 { check(Double(nth), since: start, harness) }
-            XCTAssertFalse(cut.wentOn, "a router cut off from the Internet")
+            XCTAssertEqual(try row(cut, harness), "Stopped · API error · Goes on once api.anthropic.com resolves", "a router cut off from the Internet")
             XCTAssertTrue(slept.wentOn, "which holds no other")
 
+            // At night, the Mac still awake.
+            slept.failTurn()
             mac.isScreenOn = false
             mac.network = .answers
             check(6, since: start, harness)
             XCTAssertTrue(cut.wentOn)
             check(100, since: start, harness)
+            XCTAssertEqual(slept.hold, .screenOff)
             harness.waitUntil("continue typed") { cut.continues == 1 }
             cut.startTurn()
             XCTAssertEqual(try row(cut, harness), "Working · went on after a lost connection")
@@ -171,6 +170,9 @@ final class CutTurnFlowTests: XCTestCase {
             XCTAssertEqual(cut.continues, 1, "it finished")
             cut.startTurn()
             XCTAssertEqual(try row(cut, harness), "Working", "a turn Claude started by itself")
+            cut.fail(by: .lostConnection)
+            check(102, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "a turn Claude started by itself")
         }
     }
 
@@ -178,11 +180,15 @@ final class CutTurnFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let mac = Mac(harness.shell)
             let cut = try cut("Taxes", by: .lostConnection, in: harness), start = Date().timeIntervalSince1970
-            mac.isScreenOn = false
+            (mac.sleptAt, mac.network) = (start - 3600, .offline)
             check(1, since: start, harness)
+            // Its turn fails in a dark wake.
+            (mac.sleptAt, mac.isScreenOn, mac.network) = (start + 1.5 * Self.step, false, .answers)
+            cut.failTurn(by: .lostConnection)
+            check(2, since: start, harness)
             XCTAssertEqual(cut.hold, .screenOff)
             mac.isScreenOn = true
-            check(2, since: start, harness)
+            check(3, since: start, harness)
             XCTAssertTrue(cut.wentOn)
         }
     }
@@ -195,27 +201,33 @@ final class CutTurnFlowTests: XCTestCase {
             check(1, since: start, harness)
             XCTAssertTrue(cut.wentOn)
 
+            mac.network = .offline
             cut.failTurn(by: .lostConnection)
+            let queue = open(AgentHookCenter.eventsURL.path, O_RDWR | O_CREAT, 0o600)
+            XCTAssertEqual(flock(queue, LOCK_EX), 0)
             check(2, since: start, harness)
+            close(queue)
+            mac.network = .answers
+            check(3, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "another outage, seen while a hook was being written")
+
+            cut.failTurn(by: .lostConnection)
+            check(4, since: start, harness)
             XCTAssertEqual(cut.hold, .cutAgain)
             XCTAssertEqual(try row(cut, harness), "Stopped · API error · Went on once, then stopped again")
             mac.network = .offline
-            check(3, since: start, harness)
-            mac.network = .answers
-            check(4, since: start, harness)
-            XCTAssertFalse(cut.wentOn, "the user's for good")
-
-            mac.network = .offline
-            cut.failTurn(by: .lostConnection)
             check(5, since: start, harness)
             mac.network = .answers
             check(6, since: start, harness)
-            XCTAssertTrue(cut.wentOn, "another outage")
+            XCTAssertFalse(cut.wentOn, "the user's for good")
 
+            cut.failTurn(by: .lostConnection)
+            check(7, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "a turn Nirux hadn't sent on")
             cut.startTurn()
             cut.callTool()
             cut.fail(by: .lostConnection)
-            check(7, since: start, harness)
+            check(8, since: start, harness)
             XCTAssertTrue(cut.wentOn, "Claude had worked since")
 
             cut.startTurn()
@@ -224,7 +236,7 @@ final class CutTurnFlowTests: XCTestCase {
             cut.startTurn()
             XCTAssertEqual(try row(cut, harness), "Working", "the user's own turn")
             cut.fail(by: .lostConnection)
-            check(8, since: start, harness)
+            check(9, since: start, harness)
             XCTAssertTrue(cut.wentOn, "the user's own turn")
         }
     }
@@ -243,8 +255,9 @@ final class CutTurnFlowTests: XCTestCase {
             XCTAssertEqual(mac.lookups, 0)
             XCTAssertEqual([stopped, typing, asking, done].map(\.hold), [.interrupted, .refused(.userTyped), nil, nil])
             XCTAssertFalse([asking, done].contains(where: \.pty.waitsToGoOn))
-            XCTAssertEqual(try row(stopped, harness), "Stopped · API error · Esc was pressed in it")
-            XCTAssertEqual(try row(typing, harness), "Stopped · API error · Typed in its prompt: go on from the terminal")
+            for cut in [stopped, typing] {
+                XCTAssertEqual(try row(cut, harness), "Stopped · API error · Typed in its prompt: go on from the terminal")
+            }
         }
     }
 
@@ -282,7 +295,7 @@ final class CutTurnFlowTests: XCTestCase {
             check(3, since: start, harness)
             XCTAssertEqual(mac.lookups, 3)
             XCTAssertFalse(cut.wentOn, "its space's switch")
-            XCTAssertEqual(cut.hold, .taskStays)
+            XCTAssertEqual(cut.hold, .spaceStays)
         }
     }
 
@@ -292,6 +305,7 @@ final class CutTurnFlowTests: XCTestCase {
             let mac = Mac(harness.shell)
             let cut = try cut("Taxes", in: harness)
             let start = Date().timeIntervalSince1970
+            mac.sleptAt = start - 60
             mac.network = .connected
             check(1, since: start, harness)
             check(2, since: start, harness)
@@ -305,11 +319,11 @@ final class CutTurnFlowTests: XCTestCase {
             mac.isScreenOn = true
             check(7, since: start, harness)
             check(8, since: start, harness)
-            // It slept in between.
-            check(1000, since: start, harness)
-            check(1001, since: start, harness)
+            mac.sleptAt = Date().timeIntervalSince1970
+            check(9, since: start, harness)
+            check(10, since: start, harness)
             XCTAssertFalse(cut.wentOn, "never three in a row")
-            check(1002, since: start, harness)
+            check(11, since: start, harness)
             XCTAssertTrue(cut.wentOn)
         }
     }
@@ -408,7 +422,7 @@ final class CutTurnFlowTests: XCTestCase {
             shell.changeSpaceDefaults(spaceID: cut.task.profileID) { $0.resumeWorkOnRelaunch = nil }
             check(2, since: start, harness)
             XCTAssertFalse(cut.wentOn, "its space's switch was off")
-            XCTAssertNotNil(cut.pty.agentTurnFailure, "Resume is still offered")
+            XCTAssertEqual(try row(cut, harness), "Stopped · API error · “Resume work on relaunch” was off")
 
             cut.failTurn()
             cut.task.isInactive = true
@@ -416,6 +430,7 @@ final class CutTurnFlowTests: XCTestCase {
             cut.task.isInactive = false
             check(4, since: start, harness)
             XCTAssertFalse(cut.wentOn, "it was archived")
+            XCTAssertEqual(try row(cut, harness), "Stopped · API error · Was archived or on Nirux Cloud")
 
             cut.failTurn()
             check(5, since: start, harness)

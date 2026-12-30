@@ -547,6 +547,18 @@ final class StuckAgentTests: XCTestCase {
         XCTAssertEqual(machine.turnFailure?.cutBySleep, true)
     }
 
+    func testTheNextAgentInTheTerminalIsNotTheOneSentOn() {
+        startTurn()
+        var event = event(.stopFailure, errorKind: "server_error")
+        event.lostConnection = true
+        _ = apply(event)
+        machine.noteResumeTyped(byItself: true)
+        for (agent, cut) in [("zsh", TurnCut.lostConnection), ("codex", nil)] {
+            _ = machine.tick(fgName: agent, isUserFocused: false, now: Date())
+            XCTAssertEqual(machine.wentOnAfter, cut, agent)
+        }
+    }
+
     /// Claude Code 2.1.358's payloads against a server that drops the
     /// reply, a host that doesn't resolve and a closed port.
     func testOnlyALostConnectionReadsAsOne() {

@@ -7,16 +7,28 @@ import os
 /// The pace of `resumeCutTurns`.
 struct CutTurnPace {
     var askedAt: TimeInterval = 0
+    var answeredAt: TimeInterval = 0
     var isAsking = false
-    /// Checks in a row on a network that didn't resolve Claude's API: behind
-    /// a proxy that resolves names itself, it never does.
+    /// Checks in a row, with no sleep in between, on a network that didn't
+    /// resolve Claude's API: behind a proxy that resolves names itself, it
+    /// never does.
     var unresolved = 0
+    /// When a screen was last seen on.
+    var screenOnAt: TimeInterval = 0
 }
 
 enum NetworkAnswer {
     case offline, connected
     /// Connected, and Claude's API resolves.
     case answers
+
+    var hold: CutTurnHold? {
+        switch self {
+        case .offline: .noNetwork
+        case .connected: .unresolved
+        case .answers: nil
+        }
+    }
 }
 
 extension NiruxShellView {
@@ -24,7 +36,6 @@ extension NiruxShellView {
     /// at the same second.
     static let cutTurnSpacing: TimeInterval = 5
     static let unresolvedChecksBeforeGoing = 3
-    private static let unresolvedChecksLast: TimeInterval = 120
     /// The server is asked every few seconds.
     private static let heardHereLasts: TimeInterval = 30
 
@@ -33,13 +44,11 @@ extension NiruxShellView {
     /// in the spaces whose "Resume work after a relaunch" is on: once a screen
     /// is on and the network answers.
     func resumeCutTurns(snapshot: ProcessSnapshot, now: TimeInterval = Date().timeIntervalSince1970) {
-        let sinceAsked = now - cutTurnPace.askedAt
-        guard !cutTurnPace.isAsking, !(0..<Self.cutTurnSpacing).contains(sinceAsked) else { return }
+        if sideEffects.isScreenOn() { cutTurnPace.screenOnAt = now }
+        guard !cutTurnPace.isAsking, !(0..<Self.cutTurnSpacing).contains(now - cutTurnPace.askedAt) else { return }
         guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now) else { return cutTurnPace.unresolved = 0 }
-        // The Mac slept again: the checks before it say nothing of this network.
-        if !(0..<Self.unresolvedChecksLast).contains(sinceAsked) { cutTurnPace.unresolved = 0 }
         (cutTurnPace.askedAt, cutTurnPace.isAsking) = (now, true)
-        if ![.noNetwork, .hooksUnread].contains(column.pty?.agentTurnFailure?.hold) { note(.askingNetwork, of: column, in: task) }
+        if ![.noNetwork, .unresolved, .hooksUnread].contains(column.pty?.agentTurnFailure?.hold) { note(.askingNetwork, of: column, in: task) }
         let began = Date()
         Task { [weak self, weak task, weak column] in
             let answer = await self?.sideEffects.askNetwork()
@@ -47,10 +56,12 @@ extension NiruxShellView {
             // The spacing runs from the answer: a lookup may be slow after a wake.
             cutTurnPace.askedAt += Date().timeIntervalSince(began)
             cutTurnPace.isAsking = false
-            cutTurnPace.unresolved = answer == .connected ? cutTurnPace.unresolved + 1 : 0
+            let sleptSince = sideEffects.sleptAt() > cutTurnPace.answeredAt
+            cutTurnPace.unresolved = answer == .connected ? (sleptSince ? 0 : cutTurnPace.unresolved) + 1 : 0
+            cutTurnPace.answeredAt = Date().timeIntervalSince1970
             // The hooks, the user or the lid may have moved meanwhile.
             if AgentHookCenter.shared.drain() { return resumeFirstCutTurn(network: answer) }
-            if let task, let column { note(.hooksUnread, of: column, in: task) }
+            if let task, let column { note(answer.hold ?? .hooksUnread, of: column, in: task) }
         }
     }
 
@@ -78,7 +89,7 @@ extension NiruxShellView {
                 guard let hold = cutTurnHold(of: column, in: task, snapshot: snapshot, now: now)
                     ?? network.flatMap({ networkHold(of: column, $0) }) else { return (task, column) }
                 note(hold, of: column, in: task)
-                if [.taskStays, .cutAgain].contains(hold) { column.pty?.leaveCutTurnToUser() }
+                if [.taskStays, .spaceStays, .cutAgain].contains(hold) { column.pty?.leaveCutTurnToUser() }
             }
         }
         return nil
@@ -87,18 +98,18 @@ extension NiruxShellView {
     /// A lost connection waits for a lookup that resolves: a router cut off
     /// from the Internet reads as the proxy that never resolves.
     private func networkHold(of column: ColumnState, _ network: NetworkAnswer) -> CutTurnHold? {
-        let lostConnection = column.pty?.agentTurnFailure?.cut == .lostConnection
+        let failure = column.pty?.agentTurnFailure
         return switch network {
-        case .answers: column.pty?.isCutAgain == true ? .cutAgain : nil
-        case .connected where !lostConnection && cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing: nil
-        case .connected, .offline: .noNetwork
+        case .answers: failure?.isCutAgain == true ? .cutAgain : nil
+        case .connected where failure?.cut != .lostConnection && cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing: nil
+        case .connected, .offline: network.hold
         }
     }
 
     private func cutTurnHold(of column: ColumnState, in task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> CutTurnHold? {
-        guard sideEffects.isScreenOn() || lostConnectionAwake(column) else { return .screenOff }
+        guard sideEffects.isScreenOn() || lostConnectionMayGoInTheDark(column) else { return .screenOff }
         guard !resumingTasks.contains(task.id), cloudMoves[task.id] == nil else { return .taskMoves }
-        guard mayGoOnByItself(task) else { return .taskStays }
+        guard mayGoOnByItself(task) else { return spaceResumesWork(task) ? .taskStays : .spaceStays }
         if let hold = budgetHold(of: task, now: now) { return hold }
         guard isKnownHere(task, now: now) else { return .cloudSilent }
         if let hold = column.pty?.cutTurnHold(sleptAt: sideEffects.sleptAt(), snapshot: snapshot, now: now) { return hold }
@@ -117,17 +128,20 @@ extension NiruxShellView {
         )
     }
 
-    /// The Mac hasn't slept since: no dark wake, whatever its screen.
-    private func lostConnectionAwake(_ column: ColumnState) -> Bool {
-        guard let failure = column.pty?.agentTurnFailure, failure.cut == .lostConnection else { return false }
-        return sideEffects.sleptAt() < failure.failedAt
+    /// A screen was on since the Mac last slept: no dark wake.
+    private func lostConnectionMayGoInTheDark(_ column: ColumnState) -> Bool {
+        column.pty?.agentTurnFailure?.cut == .lostConnection && sideEffects.sleptAt() < cutTurnPace.screenOnAt
     }
 
     /// Otherwise its cut turns are the user's for good: turning the switch on
     /// days later, or opening an archived task, starts nothing.
     func mayGoOnByItself(_ task: WorkspaceState) -> Bool {
-        !task.isInactive && task.cloudTask == nil && SpaceDefaultsStore.defaults(forSpace: task.profileID).resumesWorkOnRelaunch
+        !task.isInactive && task.cloudTask == nil && spaceResumesWork(task)
             && task.cloudJournal.map { cloudJournalCenter.copies.departed.contains($0.line.key) } != true
+    }
+
+    private func spaceResumesWork(_ task: WorkspaceState) -> Bool {
+        SpaceDefaultsStore.defaults(forSpace: task.profileID).resumesWorkOnRelaunch
     }
 
     /// Whether `task`'s session is this Mac's still: from the copy it left on

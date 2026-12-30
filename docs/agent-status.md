@@ -97,9 +97,9 @@ Codex and Antigravity don’t say that sleep cut a turn, so Nirux leaves theirs 
 
 Claude Code tries again by itself for a few minutes when it loses its connection, then stops: `Connection lost mid-response`, `Can't reach the API server`. Nirux types `continue` once the network is back, under the rules of [After the Mac sleeps](#after-the-mac-sleeps), with these differences:
 
-- The network is back once the address of `api.anthropic.com` resolves, however many checks that takes. On a network that never resolves it (behind some proxies), the reply waits for you.
-- The screen may be off, unless the Mac slept since the cut.
-- Each cut is answered once. A turn that loses its connection again before Claude called a tool goes on only if Nirux saw the network down in between. Otherwise it waits for you: something else than the network may be wrong (a VPN, a gateway).
+- The network is back once the address of `api.anthropic.com` resolves, however many checks that takes. On a network that never resolves it (behind some proxies), the reply waits for you, and its row says so.
+- The screen may be off, unless the Mac slept since it was last on.
+- Each cut is answered once. A turn that loses its connection again after it went on, before Claude called a tool, goes on only if Nirux saw the network down in between. Otherwise it waits for you: something else than the network may be wrong (a VPN, a gateway).
 - A connection refused, by a firewall or a proxy, isn’t a lost one.
 
 Nirux doesn’t [keep the Mac awake](#keep-the-mac-awake) for a reply that waits for the network: if the Mac sleeps meanwhile, the reply goes on once a screen is on.
