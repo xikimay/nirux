@@ -148,12 +148,14 @@ struct SetupReport: Sendable {
 
     private var rights: Feature {
         func may(_ allowed: Bool, _ what: String) -> String { (allowed ? "may " : "may not ") + what }
+        let trainProblems = queues.filter { $0.problem == nil }.map(\.trainProblem)
         let lead = defaults.hasTeam && !isGeneral ? [
             "the Lead " + may(defaults.leadStartsTasksWithoutAsking, "start tasks without asking"),
             "the Lead " + may(defaults.leadCanStartMergeQueue, "start the merge queue")
                 + (defaults.leadCanStartMergeQueue && defaults.leadCanStartMergeQueueWithoutLocalReview ? ", without a local code review" : ""),
             "tasks " + may(defaults.tasksCanQueuePullRequests, "queue their own pull request")
-                + (defaults.tasksCanQueuePullRequests ? queues.compactMap(\.trainProblem).first.map { " (to no effect: \($0))" } ?? "" : ""),
+                + (defaults.tasksCanQueuePullRequests && !trainProblems.isEmpty && !trainProblems.contains(nil)
+                    ? " (to no effect: \(trainProblems.compactMap(\.self)[0]))" : ""),
         ] : []
         let tasks = defaults.hasTeam ? ["tasks " + may(defaults.tasksCanManageSpaces(inSpace: spaceID), "manage spaces")] : []
         let modes = [

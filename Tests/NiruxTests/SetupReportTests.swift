@@ -47,8 +47,11 @@ final class SetupReportTests: XCTestCase {
         let queue = try feature("Merge queue", in: stuck)
         XCTAssertEqual(queue.state, "Update Nirux.")
         XCTAssertTrue(try XCTUnwrap(queue.step).hasPrefix("the file first"), queue.step ?? "")
-        let squash = report(queues: [.init(repository: "widgets", problem: nil, trainProblem: "No train.")]) { $0.tasksQueuePullRequests = true }
-        XCTAssertTrue(try feature("What agents may do alone", in: squash).state.contains("queue their own pull request (to no effect: No train.)"))
+        let squash = SetupReport.Queue(repository: "widgets", problem: nil, trainProblem: "No train.")
+        let refused = report(queues: [squash]) { $0.tasksQueuePullRequests = true }
+        XCTAssertTrue(try feature("What agents may do alone", in: refused).state.contains("queue their own pull request (to no effect: No train.)"))
+        let served = report(queues: [squash, .init(repository: "app", problem: nil)]) { $0.tasksQueuePullRequests = true }
+        XCTAssertFalse(try feature("What agents may do alone", in: served).state.contains("to no effect"))
     }
 
     /// General takes what no other space claims: no Lead, no merge queue, no step that leads to a switch it doesn't have.
