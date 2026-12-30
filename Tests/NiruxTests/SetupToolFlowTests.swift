@@ -31,7 +31,7 @@ final class SetupToolFlowTests: XCTestCase {
             XCTAssertTrue(try read().contains("- The space's rules: none."), "its template says nothing")
             try "Ship small.".write(to: brief, atomically: true, encoding: .utf8)
             let after = try read()
-            XCTAssertTrue(after.contains("- Merge queue: ready for repo."), after)
+            XCTAssertTrue(after.contains("- Merge queue: its settings are ready for repo."), after)
             XCTAssertTrue(after.contains("- The space's rules: written"), after)
 
             // An agent asks why there is no Lead: the team's switch doesn't hold the answer back.

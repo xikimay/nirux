@@ -36,7 +36,7 @@ struct SetupReport: Sendable {
     }
 
     let space: String
-    let isGeneral: Bool
+    let spaceID: String
     let repositories: [String]
     let checklist: OnboardingChecklist
     let settings: PersistedSettings
@@ -45,6 +45,8 @@ struct SetupReport: Sendable {
     let keptAgents: [String]
     let queues: [Queue]
     let hasRules: Bool
+
+    private var isGeneral: Bool { spaceID == WorkspaceProfile.defaultID }
 
     /// The most useful first.
     var features: [Feature] {
@@ -88,54 +90,72 @@ struct SetupReport: Sendable {
 
     private var gitHub: Feature {
         switch checklist.tools.gitHub {
-        case .signedIn: Feature(name: "GitHub", state: "gh is signed in.")
-        case .signedOut: Feature(name: "GitHub", state: "gh isn't signed in.", step: "the user runs gh auth login in a terminal.")
-        case .missing: Feature(
-            name: "GitHub", state: "no gh from Homebrew, where Nirux looks for it: no pull request, check or merge queue.",
-            step: "brew install gh, which you may run if they agree, then the user runs gh auth login."
-        )
+        case .signedIn:
+            Feature(name: "GitHub", state: "gh has an account. If GitHub refuses it, gh auth status says so.")
+        case .signedOut:
+            Feature(name: "GitHub", state: "gh isn't signed in.", step: "⌘P › Show Getting Started › Sign In.")
+        case .missing:
+            Feature(
+                name: "GitHub", state: "no gh from Homebrew, where Nirux looks for it: no pull request, check or merge queue.",
+                step: checklist.tools.homebrew ? "⌘P › Show Getting Started › Connect."
+                    : "the user installs Homebrew for their account (brew.sh), then ⌘P › Show Getting Started › Connect."
+            )
         }
     }
 
     private var lead: Feature {
-        guard defaults.hasTeam else {
-            return Feature(name: "Lead and team", state: "off.", step: "Space Settings › Lead › Lead and team. A Lead spends their plan as any agent does.")
+        let name = "Lead and team"
+        guard !isGeneral else {
+            return Feature(name: name, state: "General has no Lead and no merge queue.", step: "a space for the repository, then its Space Settings › Lead.")
         }
-        return hasLead ? Feature(name: "Lead and team", state: "on.")
-            : Feature(name: "Lead and team", state: "on, without a Lead.", step: "Space Settings › Lead turns the Lead on.")
+        guard defaults.hasTeam else {
+            return Feature(name: name, state: "off.", step: "Space Settings › Lead › Lead and team. A Lead spends their plan as any agent does.")
+        }
+        return hasLead ? Feature(name: name, state: "on.")
+            : Feature(name: name, state: "on, without a Lead.", step: "Space Settings › Lead turns the Lead on.")
     }
 
-    private var mergeQueue: Feature {
+    private var mergeQueue: Feature? {
+        guard !isGeneral else { return nil }
         let name = "Merge queue"
         guard defaults.hasTeam else {
             return Feature(name: name, state: "off with the team.", step: "the Lead and team first, then Space Settings › Board.")
         }
+        let isSignedIn = checklist.tools.gitHub == .signedIn
+        let ready = queues.filter { $0.problem == nil }.compactMap(\.repository)
         let problems = queues.compactMap { queue in queue.problem.map { (queue.repository.map { $0 + ": " } ?? "") + $0 } }
-        guard !problems.isEmpty else {
-            return Feature(name: name, state: "ready for \(queues.compactMap(\.repository).joined(separator: ", ")).")
-        }
-        let mayStart = defaults.leadCanStartMergeQueue && !queues.contains { $0.problem == nil }
+        let state = [ready.isEmpty ? nil : "its settings are ready for \(ready.joined(separator: ", "))."] + problems + [
+            isSignedIn ? nil : "It merges through gh, which has no account here.",
+            defaults.leadCanStartMergeQueue && (ready.isEmpty || !isSignedIn) ? "The Lead may start it already, to no effect until then." : nil,
+        ]
+        let steps = [
+            isSignedIn ? nil : "GitHub first",
+            problems.isEmpty ? nil : "Space Settings › Board: the repository, its base branch, the checks it requires, the workflow to wait for after a "
+                + "merge. Read the last three in the repository and on GitHub, and tell the user what to type",
+        ].compactMap(\.self)
         return Feature(
-            name: name, state: problems.joined(separator: " ") + (mayStart ? " The Lead may start it already, to no effect until then." : ""),
-            step: "Space Settings › Board: the repository, its base branch, the checks it requires, the workflow to wait for after a merge. "
-                + "Read the last three in the repository and on GitHub, and tell the user what to type."
+            name: name, state: state.compactMap(\.self).joined(separator: " "),
+            step: steps.isEmpty ? nil : steps.joined(separator: ", then ") + "."
         )
     }
 
     private var rights: Feature {
         func may(_ allowed: Bool, _ what: String) -> String { (allowed ? "may " : "may not ") + what }
-        let team = defaults.hasTeam ? [
+        let lead = defaults.hasTeam && !isGeneral ? [
             "the Lead " + may(defaults.leadStartsTasksWithoutAsking, "start tasks without asking"),
-            "the Lead " + may(defaults.leadCanStartMergeQueue, "start the merge queue"),
+            "the Lead " + may(defaults.leadCanStartMergeQueue, "start the merge queue")
+                + (defaults.leadCanStartMergeQueue && defaults.leadCanStartMergeQueueWithoutLocalReview ? ", without a local code review" : ""),
             "tasks " + may(defaults.tasksCanQueuePullRequests, "queue their own pull request"),
         ] : []
+        let tasks = defaults.hasTeam ? ["tasks " + may(defaults.tasksCanManageSpaces(inSpace: spaceID), "manage spaces")] : []
         let modes = [
             "Claude Code starts in " + defaults.claudeMode(settings: settings.claudeLaunchMode ?? .default).displayName,
             "Codex in " + defaults.codexMode(settings: settings.codexLaunchMode ?? .default).displayName,
+            "Antigravity in " + defaults.agyMode(settings: settings.agyLaunchMode ?? .auto).displayName,
         ]
         return Feature(
             name: "What agents may do alone",
-            state: (team + modes).joined(separator: "; ") + ". The user changes these in Space Settings › Lead and Space Settings › Defaults."
+            state: (lead + tasks + modes).joined(separator: "; ") + ". The user changes these in Space Settings › Lead and Space Settings › Defaults."
         )
     }
 
@@ -154,8 +174,8 @@ struct SetupReport: Sendable {
             )
         }
         return Feature(
-            name: name, state: "a server is set and shows this space's tasks. Settings › Nirux Cloud › Devices lists the paired iPhones, which Nirux "
-                + "didn't check."
+            name: name, state: "a server is set for this space's tasks. Nirux checked neither its token (Settings › Nirux Cloud › Test Connection does) "
+                + "nor the paired iPhones (Devices lists them)."
         )
     }
 

@@ -16,7 +16,7 @@ extension NiruxShellView {
         Self.offMain({
             let board = BoardConfigStore(spaceID: space.id).map { BoardSections.read($0, anchors: space.anchors) }
             return SetupReport(
-                space: space.name, isGeneral: space.id == WorkspaceProfile.defaultID,
+                space: space.name, spaceID: space.id,
                 repositories: BoardSections.repositoryAnchors(space.anchors).map(\.name), checklist: checklist,
                 settings: Persistence.load()?.settings ?? PersistedSettings(), defaults: SpaceDefaultsStore.defaults(forSpace: space.id),
                 hasLead: hasLead, keptAgents: keptAgents,

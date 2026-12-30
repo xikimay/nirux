@@ -3,18 +3,18 @@ import XCTest
 
 final class SetupReportTests: XCTestCase {
     private func report(
-        agents: AgentCLIAvailability = .init(claudePath: "/bin/claude"), tools: InstallTools = InstallTools(),
-        settings: PersistedSettings = PersistedSettings(), queue problem: String? = nil, _ change: (inout SpaceDefaults) -> Void = { _ in }
+        in spaceID: String = "acme", agents: AgentCLIAvailability = .init(claudePath: "/bin/claude"), tools: InstallTools = InstallTools(),
+        settings: PersistedSettings = PersistedSettings(), queues: [SetupReport.Queue] = [.init(repository: "widgets", problem: nil)],
+        _ change: (inout SpaceDefaults) -> Void = { _ in }
     ) -> SetupReport {
         var defaults = SpaceDefaults()
         change(&defaults)
         return SetupReport(
-            space: "Acme", isGeneral: false, repositories: ["widgets"],
+            space: "Acme", spaceID: spaceID, repositories: ["widgets"],
             checklist: OnboardingChecklist(
                 agents: agents, skills: .installed, hooks: AgentHooksStatus(claude: true, codex: true, installsHooks: true), tools: tools
             ),
-            settings: settings, defaults: defaults, hasLead: true, keptAgents: [], queues: [.init(repository: "widgets", problem: problem)],
-            hasRules: false
+            settings: settings, defaults: defaults, hasLead: true, keptAgents: [], queues: queues, hasRules: false
         )
     }
 
@@ -24,13 +24,29 @@ final class SetupReportTests: XCTestCase {
 
     /// The Lead's right to start a queue that has no settings does nothing: the answer says so.
     func testARightThatCantServeYetIsSaid() throws {
-        let given = try feature("Merge queue", in: report(queue: "Set the base branch.") { $0.leadStartsMergeQueue = true })
+        let unset = [SetupReport.Queue(repository: "widgets", problem: "Set the base branch.")]
+        let given = try feature("Merge queue", in: report(queues: unset) { $0.leadStartsMergeQueue = true })
         XCTAssertTrue(given.state.hasPrefix("widgets: Set the base branch."), given.state)
         XCTAssertTrue(given.state.contains("to no effect"), given.state)
         XCTAssertNotNil(given.step)
-        XCTAssertFalse(try feature("Merge queue", in: report(queue: "Set the base branch.")).state.contains("to no effect"))
+        XCTAssertFalse(try feature("Merge queue", in: report(queues: unset)).state.contains("to no effect"))
         XCTAssertNil(try feature("Merge queue", in: report { $0.leadStartsMergeQueue = true }).step)
+        let signedOut = try feature("Merge queue", in: report(tools: InstallTools(gitHub: .signedOut)) { $0.leadStartsMergeQueue = true })
+        XCTAssertEqual(signedOut.step, "GitHub first.")
+        XCTAssertTrue(signedOut.state.contains("to no effect"), signedOut.state)
+        let mixed = try feature("Merge queue", in: report(queues: unset + [.init(repository: "app", problem: nil)]) { $0.leadStartsMergeQueue = true })
+        XCTAssertTrue(mixed.state.hasPrefix("its settings are ready for app. widgets: Set"), mixed.state)
+        XCTAssertFalse(mixed.state.contains("to no effect"), mixed.state)
         XCTAssertTrue(try XCTUnwrap(feature("Merge queue", in: report { $0.team = false }).step).hasPrefix("the Lead and team first"))
+    }
+
+    /// General takes what no other space claims: no Lead, no merge queue, no step that leads to a switch it doesn't have.
+    func testGeneralSendsToASpaceOfItsOwn() throws {
+        let general = report(in: WorkspaceProfile.defaultID)
+        XCTAssertFalse(general.features.contains { $0.name == "Merge queue" })
+        XCTAssertTrue(try XCTUnwrap(feature("Lead and team", in: general).step).hasPrefix("a space for the repository"))
+        let rights = try feature("What agents may do alone", in: general).state
+        XCTAssertTrue(rights.hasPrefix("tasks may manage spaces; Claude Code starts in"), rights)
     }
 
     func testThePlanLimitSwitchNamesWhatItStillNeeds() throws {

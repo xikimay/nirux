@@ -155,7 +155,7 @@ final class OnboardingChecklistViewTests: XCTestCase {
         shell.handleOnboardingAction(.install(.claude))
         let install = try XCTUnwrap(shell.activeWorkspace)
         let column = try XCTUnwrap(typed.last?.0)
-        XCTAssertEqual(typed.last?.1, OnboardingInstaller.claude.command)
+        XCTAssertEqual(typed.last?.1, OnboardingInstaller.claude.command(environment: [:]))
         XCTAssertEqual(hooksWritten, 1, "the hooks are there before its agent first runs")
         XCTAssertEqual(install.title, "Claude Code")
         XCTAssertEqual(install.cwd, shell.sideEffects.homeDirectory(), "not in the task on screen")

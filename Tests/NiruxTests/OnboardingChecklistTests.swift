@@ -173,7 +173,7 @@ final class OnboardingChecklistTests: XCTestCase {
     }
 
     func testMissingCommandLineToolsAddAStep() {
-        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "GitHub connected", "Skills installed", "Status hooks installed"])
+        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "GitHub account found", "Skills installed", "Status hooks installed"])
         let missing = checklist(tools: InstallTools(commandLineTools: false))
         XCTAssertEqual(missing.rows[1].title, "Install Apple's command line tools")
         XCTAssertEqual(missing.rows[1].controls.first, .button("Install Tools", .install(.commandLineTools)))
@@ -192,6 +192,9 @@ final class OnboardingChecklistTests: XCTestCase {
         XCTAssertEqual(signedOut.gitHubRow.controls, [.button("Sign In", .install(.gitHub))], "another account's Homebrew may have installed it")
         XCTAssertEqual([missing, signedOut].map(\.gitHubRow.mark), [.off, .off])
         XCTAssertEqual([missing, signedOut].map(\.isComplete), [true, true])
+        XCTAssertTrue(OnboardingInstaller.gitHub.command(environment: ["GH_CONFIG_DIR": "/gh"]).hasSuffix(
+            "&& env -u GH_TOKEN -u GITHUB_TOKEN -u XDG_CONFIG_HOME gh auth login --hostname github.com"
+        ), "it signs in where Nirux looks")
     }
 
     func testInstallToolsAreReadFromTheFileSystem() throws {

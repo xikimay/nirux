@@ -21,7 +21,8 @@ enum OnboardingInstaller: String, CaseIterable, Sendable {
     /// installed first when it isn't there.
     case gitHub
 
-    var command: String {
+    /// `environment`: Nirux's own.
+    func command(environment: [String: String]) -> String {
         switch self {
         // Where the native installer puts it, before PATH has it; nothing
         // after a failed download.
@@ -29,8 +30,12 @@ enum OnboardingInstaller: String, CaseIterable, Sendable {
             "curl -fsSL https://claude.ai/install.sh | bash && [ -x ~/.local/bin/claude ] && ~/.local/bin/claude"
         case .codex: "brew install --cask codex && codex"
         case .commandLineTools: "xcode-select --install"
+        // A variable the shell's startup files alone set would sign in where
+        // Nirux doesn't look, or refuse to.
         case .gitHub:
-            "[ -x /opt/homebrew/bin/gh ] || [ -x /usr/local/bin/gh ] || brew install gh && gh auth login --hostname github.com"
+            "[ -x /opt/homebrew/bin/gh ] || [ -x /usr/local/bin/gh ] || brew install gh && env "
+                + ["GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "XDG_CONFIG_HOME"].filter { environment[$0] == nil }.map { "-u \($0) " }.joined()
+                + "gh auth login --hostname github.com"
         }
     }
 
@@ -146,7 +151,7 @@ extension OnboardingChecklist {
         let purpose = "Nirux shows your pull requests and their checks."
         switch tools.gitHub {
         case .signedIn:
-            return OnboardingChecklistRow(mark: .done, title: "GitHub connected", detail: purpose, controls: [])
+            return OnboardingChecklistRow(mark: .done, title: "GitHub account found", detail: purpose, controls: [])
         case .signedOut:
             return OnboardingChecklistRow(
                 mark: .off, title: "Sign in to GitHub", detail: "Optional. \(purpose) Sign In runs gh auth login in a terminal.",
