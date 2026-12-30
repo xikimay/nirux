@@ -1,8 +1,8 @@
+import AVFoundation
 import ImageIO
 import NiruxCore
 import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 extension LocalNotes {
     func draftText(_ task: String, visit: UUID?, wait: String?) -> Binding<String> {
@@ -27,6 +27,7 @@ extension LocalNotes {
 
 extension ReplyPhotos {
     enum Source: Equatable {
+        case taken(UIImage)
         case photo(PhotosPickerItem)
         case file(URL)
     }
@@ -36,6 +37,8 @@ extension ReplyPhotos {
         var accessed: URL?
         defer { accessed?.stopAccessingSecurityScopedResource() }
         switch item {
+        case .taken(let photo):
+            source = photo.jpegData(compressionQuality: 1).flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
         case .photo(let photo):
             guard let data = try await photo.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
             source = CGImageSourceCreateWithData(data as CFData, nil)
@@ -44,44 +47,28 @@ extension ReplyPhotos {
             source = CGImageSourceCreateWithURL(url as CFURL, nil)
         }
         guard let source else { throw CocoaError(.fileReadCorruptFile) }
-        let id = UUID()
-        for side in [NiruxCloud.Picture.maxSide, 1400, 960] {
-            try Task.checkCancellation()
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: side
-            ]
-            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { break }
-            let bytes = NSMutableData()
-            guard let output = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else { break }
-            CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
-            if CGImageDestinationFinalize(output), let picture = NiruxCloud.Picture(id: id, format: .jpeg, bytes: bytes as Data) {
-                return picture
-            }
-        }
-        throw CocoaError(.fileReadCorruptFile)
+        return try .shrunk(source)
     }
 }
 
 struct ReplyPhotoPicker: View {
-    enum Support {
-        case localDraft
-        case check(PhoneLink)
-    }
-
     @Binding var photos: ReplyPhotos
-    let support: Support
-    let notes: LocalNotes
+    let list: TaskList
     let activation: UUID?
     let shown: Bool
     var started: () -> Void = {}
     @State private var choosing: UUID?
+    @State private var showingCamera = false
     @State private var showingPhotos = false
     @State private var showingFiles = false
     @State private var selection: [PhotosPickerItem] = []
     @State private var pending: [ReplyPhotos.Source] = []
-    @State private var supported: Bool?
+
+    private var notes: LocalNotes { list.notes }
+
+    private var isTakingPhoto: Bool {
+        showingCamera || pending.contains { if case .taken = $0 { true } else { false } }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -89,20 +76,36 @@ struct ReplyPhotoPicker: View {
                 EmptyView()
             } else if photos.preparation.loading {
                 ProgressView().accessibilityLabel("Preparing photos")
-            } else if supported != false, photos.pictures.count < NiruxCloud.Picture.perMessage {
+            } else if photos.pictures.count < NiruxCloud.Picture.perMessage {
                 Menu {
-                    Button("Photo Library", systemImage: "photo.on.rectangle") { choose { showingPhotos = true } }
-                    Button("Choose from Files", systemImage: "folder") { choose { showingFiles = true } }
+                    if list.serverTakesImages {
+                        if PhotoCamera.works {
+                            Button("Take Photo", systemImage: "camera") { choose { Task { await openCamera() } } }
+                        }
+                        Button("Photo Library", systemImage: "photo.on.rectangle") { choose { showingPhotos = true } }
+                        Button("Choose from Files", systemImage: "folder") { choose { showingFiles = true } }
+                    } else {
+                        Text("Update Nirux Cloud on your server to attach images.")
+                    }
                 } label: {
                     Label("Attach images", systemImage: "photo.on.rectangle").labelStyle(.iconOnly)
                 }
-                .disabled(supported != true || !photos.missing.isEmpty)
+                .disabled(!photos.missing.isEmpty)
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
             }
         }
-        .preference(key: ThreadCovered.self, value: showingPhotos || showingFiles)
+        .preference(key: ThreadCovered.self, value: showingCamera || showingPhotos || showingFiles)
+        .onChange(of: isTakingPhoto) { list.setTakingPhoto(isTakingPhoto) }
+        .onDisappear { list.setTakingPhoto(false) }
+        .fullScreenCover(isPresented: $showingCamera) {
+            PhotoCamera { photo in
+                showingCamera = false
+                if let photo, notes.isActive(choosing) { pending = [.taken(photo)] }
+            }
+            .ignoresSafeArea()
+        }
         .photosPicker(
             isPresented: $showingPhotos, selection: $selection,
             maxSelectionCount: max(1, NiruxCloud.Picture.perMessage - photos.pictures.count),
@@ -120,16 +123,6 @@ struct ReplyPhotoPicker: View {
             } catch {
                 photos.preparation.failure = String(localized: "Couldn’t open the selected images.")
             }
-        }
-        .task {
-            guard notes.isActive(activation) else { return }
-            guard case .check(let link) = support else {
-                supported = true
-                return
-            }
-            let version = try? await link.call { try await $0.protocolVersion() }
-            guard !Task.isCancelled, notes.isActive(activation) else { return }
-            supported = (version ?? 0) >= NiruxCloud.Picture.firstProtocol
         }
         .task(id: pending) {
             guard let token = choosing, notes.isActive(token), !pending.isEmpty else { return }
@@ -163,6 +156,13 @@ struct ReplyPhotoPicker: View {
         choosing = activation
         started()
         present()
+    }
+
+    private func openCamera() async {
+        guard await AVCaptureDevice.requestAccess(for: .video) else {
+            return photos.preparation.failure = String(localized: "Allow camera access in Settings › Apps › Nirux.")
+        }
+        showingCamera = true
     }
 }
 

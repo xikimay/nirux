@@ -46,13 +46,8 @@ public struct NiruxCloudClient: Sendable {
         return tasks
     }
 
-    /// The protocol the server speaks: 2 with waits and tasks the Mac
-    /// runs, 1 for a server from before it said (it answers 404).
-    public func protocolVersion() async throws -> Int {
-        try await capabilities().version
-    }
-
     public struct Capabilities: Decodable, Sendable {
+        /// 2 with waits and tasks the Mac runs, 1 for a server from before it said (it answers 404).
         public let version: Int
         public let agentPresence: Int?
         public let phones: Bool?

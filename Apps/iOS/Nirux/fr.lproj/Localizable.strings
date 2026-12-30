@@ -232,9 +232,11 @@
 "Set an iPhone passcode to approve pushes and merges." = "Définis un code sur l’iPhone pour autoriser les push et les fusions.";
 "This iPhone can’t confirm it’s you." = "Cet iPhone ne peut pas confirmer ton identité.";
 
+"Take Photo" = "Prendre une photo";
 "Photo Library" = "Photothèque";
 "Choose from Files" = "Choisir dans Fichiers";
 "Attach images" = "Joindre des images";
+"Update Nirux Cloud on your server to attach images." = "Mets à jour Nirux Cloud sur ton serveur pour joindre des images.";
 "Preparing photos" = "Préparation des photos";
 "Remove photo" = "Retirer la photo";
 "View photo" = "Voir la photo";
