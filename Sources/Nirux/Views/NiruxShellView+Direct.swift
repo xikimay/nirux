@@ -834,7 +834,7 @@ extension NiruxShellView {
                     if enteredAt == nil { limit = now + pty.promptPatience }
                 }
             }
-            try? await Task.sleep(for: hasHooks && !isStuck ? .milliseconds(20) : DirectObstacle.hooks.nextLook)
+            try? await Task.sleep(for: isStuck ? .seconds(1) : hasHooks ? .milliseconds(20) : DirectObstacle.hooks.nextLook)
         }
     }
 

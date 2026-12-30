@@ -1137,11 +1137,11 @@ final class PtySession: @unchecked Sendable {
     /// How many times in a row that queue may not answer: each stalls the interface.
     static let readWrittenTries = 3
 
-    /// Its `claude` read the prompt sent with the Enter of `time`, as its
-    /// transcript tells.
+    /// Its `claude` read the prompt sent with the Enter of `time`, or a later
+    /// one, as its transcript tells.
     func readPrompt(enteredAt time: TimeInterval) -> Bool {
         readTranscriptPrompts()
-        return state.machine.readEnters.contains(time)
+        return state.machine.readEnters.contains { $0 >= time }
     }
 
     /// Whether `front` took `text`, sent with the Enter of `time`: it started a

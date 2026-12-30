@@ -3968,24 +3968,38 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
 
     /// An answer already in the box when the offer draws stays there: no
     /// Enter, which would accept the offer, and the phone hears it wasn't given.
+    /// Drawn after its Enter, the offer says nothing of the answer.
     func testAnAnswerInTheBoxWhenClaudesOfferDrawsStaysUnsent() throws {
+        for isEntered in [false, true] {
+            try checkOffer(drawnAfterTheEnter: isEntered)
+        }
+    }
+
+    private func checkOffer(drawnAfterTheEnter isEntered: Bool) throws {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            pty.promptPatience = 1
             let offer = try RecordedClaudeScreen.named("offer narrow 28")
             let wait = try question(in: task, harness, cloud)
             let writer = shell.sideEffects.pasteCloudAnswer
             shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
                 writer(pty, bytes, owner) { result, typedAt in
-                    offer.show(on: pty)
+                    if !isEntered { offer.show(on: pty) }
                     done(result, typedAt)
                 }
             }
             cloud.answer("Renew it", to: wait)
+            if isEntered {
+                sync(harness, until: "its Enter") { worker.input.hasSuffix("\u{1B}[201~\n") }
+                offer.show(on: pty)
+            }
             sync(harness, until: "pasted by itself, the offer drawn") {
                 worker.input.contains("\u{1B}[201~") && shell.cloudJournalCenter.pasting.isEmpty
             }
-            XCTAssertTrue(worker.input.hasSuffix("\u{1B}[201~"), "no Enter")
-            XCTAssertTrue(shell.toast?.message.contains("unsent: answer Claude’s offer there, then press Enter") == true, shell.toast?.message ?? "no toast")
+            XCTAssertEqual(worker.input.hasSuffix("\n"), isEntered)
+            let notice = isEntered ? "may be unsent: check the prompt" : "unsent: answer Claude’s offer there, then press Enter"
+            XCTAssertTrue(shell.toast?.message.contains(notice) == true, shell.toast?.message ?? "no toast")
             XCTAssertNil(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
             sync(harness, until: "closed unanswered") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
@@ -6089,16 +6103,18 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
-    /// The user presses Enter at the prompt the message just left.
+    /// The user presses Enter too: Claude took Nirux's, or dropped it and took theirs.
     func testAnEnterOnTheMacAfterwardsHidesNothing() throws {
-        try withClaudeAtWork { turn in
-            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
-            turn.cloud.directText = Self.text
-            enters(turn)
-            let sentAt = turn.pty.lastInputAt
-            turn.pty.sendRaw("\r")
-            try submitTyped(in: turn.column, turn.shell, at: sentAt + 0.001)
-            poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
+        for tookNiruxs in [true, false] {
+            try withClaudeAtWork { turn in
+                try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
+                turn.cloud.directText = Self.text
+                enters(turn)
+                let sentAt = turn.pty.lastInputAt
+                turn.pty.sendRaw("\r")
+                try submitTyped(in: turn.column, turn.shell, at: (tookNiruxs ? sentAt : turn.pty.lastInputAt) + 0.001)
+                poll(turn, until: "taken and read") { turn.cloud.outcomes == ["delivered", "active"] }
+            }
         }
     }
 

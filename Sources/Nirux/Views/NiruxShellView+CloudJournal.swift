@@ -1095,7 +1095,7 @@ extension NiruxShellView {
                 } else if isWhole || result.written == 0 { journal.pendingPaste = held.pendingPaste }
                 if isWhole && pastedOnOffer {
                     showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
-                } else if isWhole && !isSent && pty.showsClaudeOffer(of: foreground) {
+                } else if isWhole && end == .left && pty.showsClaudeOffer(of: foreground) {
                     showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: answer Claude’s offer there, then press Enter")
                 } else if isWhole, clicked == nil, !isSent, !workspace.isClosing, readsProcesses().contains(foreground.instance) {
                     if pty.keepsPaste(words, since: typedAt, of: foreground) {
