@@ -48,7 +48,7 @@ extension NiruxShellView {
         guard !cutTurnPace.isAsking, !(0..<Self.cutTurnSpacing).contains(now - cutTurnPace.askedAt) else { return }
         guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now) else { return cutTurnPace.unresolved = 0 }
         (cutTurnPace.askedAt, cutTurnPace.isAsking) = (now, true)
-        if ![.noNetwork, .unresolved, .hooksUnread].contains(column.pty?.agentTurnFailure?.hold) { note(.askingNetwork, of: column, in: task) }
+        if ![.noNetwork, .unresolved, .cloudSilent, .hooksUnread].contains(column.pty?.agentTurnFailure?.hold) { note(.askingNetwork, of: column, in: task) }
         let began = Date()
         Task { [weak self, weak task, weak column] in
             let answer = await self?.sideEffects.askNetwork()
@@ -87,7 +87,7 @@ extension NiruxShellView {
         for task in workspaces where !task.isClosing {
             for column in task.columns where column.pty?.waitsToGoOn == true {
                 guard let hold = cutTurnHold(of: column, in: task, snapshot: snapshot, now: now)
-                    ?? network.flatMap({ networkHold(of: column, $0) }) else { return (task, column) }
+                    ?? network.flatMap({ networkHold(of: column, in: task, $0, now: now) }) else { return (task, column) }
                 note(hold, of: column, in: task)
                 if [.taskStays, .spaceStays, .cutAgain].contains(hold) { column.pty?.leaveCutTurnToUser() }
             }
@@ -97,13 +97,13 @@ extension NiruxShellView {
 
     /// A lost connection waits for a lookup that resolves: a router cut off
     /// from the Internet reads as the proxy that never resolves.
-    private func networkHold(of column: ColumnState, _ network: NetworkAnswer) -> CutTurnHold? {
+    private func networkHold(of column: ColumnState, in task: WorkspaceState, _ network: NetworkAnswer, now: TimeInterval) -> CutTurnHold? {
         let failure = column.pty?.agentTurnFailure
-        return switch network {
-        case .answers: failure?.isCutAgain == true ? .cutAgain : nil
-        case .connected where failure?.cut != .lostConnection && cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing: nil
-        case .connected, .offline: network.hold
-        }
+        if network == .answers, failure?.isCutAgain(sleptAt: sideEffects.sleptAt()) == true { return .cutAgain }
+        let goesUnresolved = network == .connected && failure?.cut != .lostConnection
+            && cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing
+        if let hold = network.hold, !goesUnresolved { return hold }
+        return isKnownHere(task, now: now) ? nil : .cloudSilent
     }
 
     private func cutTurnHold(of column: ColumnState, in task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> CutTurnHold? {
@@ -111,7 +111,8 @@ extension NiruxShellView {
         guard !resumingTasks.contains(task.id), cloudMoves[task.id] == nil else { return .taskMoves }
         guard mayGoOnByItself(task) else { return spaceResumesWork(task) ? .taskStays : .spaceStays }
         if let hold = budgetHold(of: task, now: now) { return hold }
-        guard isKnownHere(task, now: now) else { return .cloudSilent }
+        // Offline, Nirux Cloud's silence says nothing of a lost connection: `networkHold` asks last.
+        guard column.pty?.agentTurnFailure?.cut == .lostConnection || isKnownHere(task, now: now) else { return .cloudSilent }
         if let hold = column.pty?.cutTurnHold(sleptAt: sideEffects.sleptAt(), snapshot: snapshot, now: now) { return hold }
         // The user's once its end is heard (`agentTurnEnded`).
         return column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } == true ? .agentMessage : nil
@@ -120,9 +121,12 @@ extension NiruxShellView {
     /// `log show --predicate 'subsystem == "com.xikimay.nirux" AND category == "cutTurns"'`.
     private static let cutTurnLog = Logger(subsystem: "com.xikimay.nirux", category: "cutTurns")
 
-    /// Logs what holds a cut turn, once for as long as it does.
+    /// Logs what holds a cut turn, once for as long as it does, and shows it
+    /// (nothing else redraws the row while Nirux is in the background).
     func note(_ hold: CutTurnHold, of column: ColumnState, in task: WorkspaceState) {
+        let shown = column.pty?.agentTurnFailure?.holdText
         guard let pty = column.pty, pty.waitsToGoOn, pty.noteCutTurn(heldBy: hold) else { return }
+        defer { if pty.agentTurnFailure?.holdText != shown { updateSidebar() } }
         Self.cutTurnLog.notice(
             "held task=\(task.id.prefix(8), privacy: .public) by=\(String(describing: hold), privacy: .public) \(pty.promptFacts(now: Date().timeIntervalSince1970), privacy: .public)"
         )

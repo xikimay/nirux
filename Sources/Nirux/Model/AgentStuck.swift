@@ -31,8 +31,8 @@ struct AgentTurnFailure: Equatable, Sendable {
     var cutBySleep = false
     /// See `AgentHookEvent.lostConnection`.
     var lostConnection = false
-    /// Nirux had sent the turn on, and Claude called no tool since.
-    var sentOnInVain = false
+    /// When Nirux had sent the turn on after a lost connection.
+    var sentOnAt: TimeInterval?
     /// Nirux found no network since, or one that didn't resolve Claude's API.
     var sawNetworkDown = false
     /// When Nirux heard that the user signed Claude in again since:
@@ -68,8 +68,11 @@ struct AgentTurnFailure: Equatable, Sendable {
     /// Nirux may send it on once.
     var waitsToGoOn: Bool { cut != nil && !leftToUser && resumeSentAt == nil }
 
-    /// Sent on, it lost its connection again for no new reason.
-    var isCutAgain: Bool { lostConnection && sentOnInVain && !sawNetworkDown }
+    /// Sent on, it lost its connection again with no outage Nirux saw nor
+    /// sleep (`sleptAt`) in between: a VPN or a gateway may cut each reply.
+    func isCutAgain(sleptAt: TimeInterval) -> Bool {
+        lostConnection && !sawNetworkDown && sentOnAt.map { sleptAt < $0 } ?? false
+    }
 
     /// What holds it, for its row.
     var holdText: String? { resumeSentAt == nil ? hold?.rowText : nil }

@@ -137,7 +137,11 @@ final class CutTurnFlowTests: XCTestCase {
 
     private func row(_ cut: Cut, _ harness: UIFlowHarness) throws -> String {
         harness.shell.updateSidebar(snapshot: harness.shownReading())
-        return try XCTUnwrap(harness.shell.sidebar.lastInfos.first { $0.id == cut.task.id }).rowSummary.status.text
+        return try shownRow(cut, harness)
+    }
+
+    private func shownRow(_ cut: Cut, _ harness: UIFlowHarness) throws -> String {
+        try XCTUnwrap(harness.shell.sidebar.lastInfos.first { $0.id == cut.task.id }).rowSummary.status.text
     }
 
     func testALostConnectionsTurnGoesOnOnceWhenTheNetworkIsBackAndItsRowSaysSo() throws {
@@ -148,7 +152,7 @@ final class CutTurnFlowTests: XCTestCase {
             mac.sleptAt = start - 3600
             mac.network = .offline
             check(1, since: start, harness)
-            XCTAssertEqual(try row(cut, harness), "Stopped · API error · Goes on once the network is back")
+            XCTAssertEqual(try shownRow(cut, harness), "Stopped · API error · Goes on once the network is back")
             mac.network = .connected
             for nth in 2...5 { check(Double(nth), since: start, harness) }
             XCTAssertEqual(try row(cut, harness), "Stopped · API error · Goes on once api.anthropic.com resolves", "a router cut off from the Internet")
@@ -196,10 +200,13 @@ final class CutTurnFlowTests: XCTestCase {
     func testATurnThatLosesItsConnectionAgainGoesOnOnlyForANewReason() throws {
         try UIFlowHarness.run { harness in
             let mac = Mac(harness.shell)
-            let cut = try cut("Taxes", by: .lostConnection, in: harness), start = Date().timeIntervalSince1970
+            let cut = try cut("Taxes", in: harness), start = Date().timeIntervalSince1970
             mac.sleptAt = start - 3600
+            check(0, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "after a sleep")
+            cut.failTurn(by: .lostConnection)
             check(1, since: start, harness)
-            XCTAssertTrue(cut.wentOn)
+            XCTAssertTrue(cut.wentOn, "the first connection it loses")
 
             mac.network = .offline
             cut.failTurn(by: .lostConnection)
@@ -211,10 +218,12 @@ final class CutTurnFlowTests: XCTestCase {
             check(3, since: start, harness)
             XCTAssertTrue(cut.wentOn, "another outage, seen while a hook was being written")
 
-            cut.failTurn(by: .lostConnection)
+            cut.startTurn()
+            cut.callTool()
+            cut.fail(by: .lostConnection)
             check(4, since: start, harness)
             XCTAssertEqual(cut.hold, .cutAgain)
-            XCTAssertEqual(try row(cut, harness), "Stopped · API error · Went on once, then stopped again")
+            XCTAssertEqual(try shownRow(cut, harness), "Stopped · API error · Went on once, then stopped again")
             mac.network = .offline
             check(5, since: start, harness)
             mac.network = .answers
@@ -224,11 +233,10 @@ final class CutTurnFlowTests: XCTestCase {
             cut.failTurn(by: .lostConnection)
             check(7, since: start, harness)
             XCTAssertTrue(cut.wentOn, "a turn Nirux hadn't sent on")
-            cut.startTurn()
-            cut.callTool()
-            cut.fail(by: .lostConnection)
+            mac.sleptAt = Date().timeIntervalSince1970
+            cut.failTurn(by: .lostConnection)
             check(8, since: start, harness)
-            XCTAssertTrue(cut.wentOn, "Claude had worked since")
+            XCTAssertTrue(cut.wentOn, "the Mac slept since")
 
             cut.startTurn()
             cut.pty.sendRaw("\u{1B}")
@@ -553,8 +561,11 @@ final class CutTurnFlowTests: XCTestCase {
                 XCTAssertFalse(cut.wentOn, "heard before the Mac slept")
                 XCTAssertEqual(cut.hold, .cloudSilent)
                 XCTAssertTrue(other.wentOn, "it holds no other")
+                mac.network = .offline
                 check(2, since: start, harness)
-                XCTAssertEqual(mac.lookups, 1, "nothing to ask the network for")
+                XCTAssertEqual(mac.lookups, cause == .sleep ? 1 : 2, "nothing to ask the network for after a sleep")
+                XCTAssertEqual(cut.hold, cause == .sleep ? .cloudSilent : .noNetwork)
+                mac.network = .answers
                 copies.heardHere[key] = start
                 check(3, since: start, harness)
                 XCTAssertTrue(cut.wentOn, "still here")

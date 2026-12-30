@@ -805,7 +805,7 @@ struct AgentStatusMachine {
             if let failed = event.promptID, failed != turnPromptID, recentPromptIDs.contains(failed) { return }
         }
         closeDialogs { $0.agentID == nil && $0.sessionID == event.sessionID }
-        let sentOnInVain = wentOnAfter != nil && lastMainToolAt <= goingOnKey ?? 0
+        let sentOnAt = wentOnAfter == .lostConnection ? goingOnKey : nil
         endTurn()
         if event.stopHookActive == true {
             // The last Stop wasn't the end: a Stop hook kept the turn going,
@@ -830,7 +830,7 @@ struct AgentStatusMachine {
             ? AgentTurnFailure(
                 kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess,
                 reachedUsageLimit: event.reachedUsageLimit == true, cutBySleep: event.cutBySleep == true,
-                lostConnection: event.lostConnection == true, sentOnInVain: sentOnInVain
+                lostConnection: event.lostConnection == true, sentOnAt: sentOnAt
             )
             : nil
         let reason = turnFailure?.reason ?? .turnFinished

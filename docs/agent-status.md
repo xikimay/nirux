@@ -99,7 +99,7 @@ Claude Code tries again by itself for a few minutes when it loses its connection
 
 - The network is back once the address of `api.anthropic.com` resolves, however many checks that takes. On a network that never resolves it (behind some proxies), the reply waits for you, and its row says so.
 - The screen may be off, unless the Mac slept since it was last on.
-- Each cut is answered once. A turn that loses its connection again after it went on, before Claude called a tool, goes on only if Nirux saw the network down in between. Otherwise it waits for you: something else than the network may be wrong (a VPN, a gateway).
+- A turn that went on and loses its connection again goes on once more only if Nirux saw the network down, or the Mac slept, in between. Otherwise it waits for you: a VPN or a gateway may be cutting every long reply.
 - A connection refused, by a firewall or a proxy, isn’t a lost one.
 
 Nirux doesn’t [keep the Mac awake](#keep-the-mac-awake) for a reply that waits for the network: if the Mac sleeps meanwhile, the reply goes on once a screen is on.
