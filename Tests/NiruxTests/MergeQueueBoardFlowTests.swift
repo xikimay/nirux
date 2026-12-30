@@ -521,12 +521,12 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     }
 
     @MainActor
-    private func queueOwn(_ title: String, shell: NiruxShellView) throws -> (text: String, isError: Bool) {
+    private func queueOwn(_ title: String, by agentUUID: String? = nil, shell: NiruxShellView) throws -> (text: String, isError: Bool) {
         let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
         // As `git push -u` leaves it.
         try BoardConfigSuggestionsTests.git(["config", "branch.feat/\(title).remote", "origin"], at: task.cwd)
         let request = LeadChannel.Request(id: UUID().uuidString, tool: TaskTools.queuePullRequest, arguments: "{}", workspaceID: task.id,
-                                          agentUUID: try XCTUnwrap(task.columns.compactMap(\.agentUUID).first),
+                                          agentUUID: try XCTUnwrap(agentUUID ?? task.columns.compactMap(\.agentUUID).first),
                                           createdAt: Date().timeIntervalSince1970)
         var result: (String, Bool)?
         shell.handleLeadRequest(request) { result = ($0, $1) }
@@ -708,6 +708,60 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
             passTaskQueues(shell, in: 67)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [12], "allowed again")
+        }
+    }
+
+    /// A squad is one task: any of its agents asks for all, whatever its column, and one hears what became of it.
+    @MainActor
+    func testOneAgentOfASquadQueuesItsPullRequest() throws {
+        try withTasks { shell, _, queue, client in
+            let squad = try XCTUnwrap(shell.workspaces.first { $0.title == "login" })
+            squad.addColumn(cwd: squad.cwd)
+            let columns = squad.columns, uuids = try columns.map { try XCTUnwrap($0.agentUUID) }
+            squad.squad = Squad(shares: "Login", seats: zip(["Maker", "Critic"], uuids).map { (name: $0, role: "works", agentUUID: $1) })
+            _ = try queueOwn("login", by: uuids[0], shell: shell)
+            XCTAssertEqual(queue.taskAsks.map(\.agentUUID), [uuids[0]])
+
+            let agents = [AgentStandIn(), AgentStandIn()]
+            defer { agents.forEach { $0.remove() } }
+            let take = { (column: ColumnState, names: [AgentHookEvent.Name]) in
+                let pty = try XCTUnwrap(column.pty), snapshot = ProcessSnapshot()
+                let process = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
+                for name in names {
+                    let event = AgentHookEvent(kind: .claude, name: name, agentUUID: column.agentUUID, sessionID: column.agentUUID,
+                                               emitterProcess: process.instance, source: name == .sessionStart ? "startup" : nil,
+                                               timestamp: Date().timeIntervalSince1970)
+                    if name == .sessionStart { _ = column.admitClaudeHook(event, foregroundProcess: process, snapshot: snapshot) }
+                    _ = pty.applyAgentHook(event, isUserFocused: false)
+                }
+            }
+            let start = { (index: Int) in
+                columns[index].onAgentAttention = { _ in }
+                agents[index].launch(in: columns[index])
+                let pty = try XCTUnwrap(columns[index].pty)
+                waitUntil("its agent") { pty.runningAgent(snapshot: shell.shownReading()) == .claude }
+                try take(columns[index], [.sessionStart, .userPromptSubmit])
+            }
+            try start(1)
+            let asked = try queueOwn("login", by: uuids[1], shell: shell)
+            XCTAssertTrue(asked.text.contains(" A line comes when it is merged"), asked.text)
+            try take(columns[1], [.stop])
+            try start(0)
+            let second = try queueOwn("login", by: uuids[0], shell: shell)
+            XCTAssertTrue(second.text.contains("Critic asked first, and gets a line when"), second.text)
+            XCTAssertEqual(queue.taskAsks.map(\.agentUUID), [uuids[1]], "Maker no longer ran when Critic asked")
+
+            XCTAssertEqual(shell.mergeQueueBusyAgents(in: [squad.cwd.comparablePath], allWorktrees: []).count, 1, "Maker still works")
+            try take(columns[0], [.stop])
+            XCTAssertEqual(shell.mergeQueueBusyAgents(in: [squad.cwd.comparablePath], allWorktrees: []), [])
+
+            client.update { $0.checks[$0.pullRequests[12]?.headOid ?? ""] = MQ.checks(MQ.checkRun(id: 12, conclusion: "FAILURE")) }
+            passTaskQueues(shell, in: 11)
+            waitUntil("the line in its prompt") {
+                shell.typeMissionMessages()
+                return agents[1].input.contains("#12 of acme/widgets couldn’t join the train")
+            }
+            XCTAssertEqual(agents[0].input, "")
         }
     }
 

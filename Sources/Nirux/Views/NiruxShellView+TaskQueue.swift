@@ -120,7 +120,7 @@ extension NiruxShellView {
             guard isTaskQueueing(ask.workspaceID) else { return answer("This task was closed: nothing was queued.", true) }
             if controller.isRunning, controller.engine?.keeps(ask.number, at: reading.candidates.first?.pullRequest?.headOid) == true {
                 keep(ask, .queued, in: controller)
-                return answer("\(pullRequest) is already in the running merge queue. " + Self.taskQueueEnding, false)
+                return answer("\(pullRequest) is already in the running merge queue. " + taskQueueEnding(ask, in: controller), false)
             }
             let refusal = refusal(of: reading, in: controller)
             guard !reading.candidates.isEmpty else {
@@ -144,14 +144,32 @@ extension NiruxShellView {
         if !isRead { answer(Self.queuePreflightUnderWay, true) }
     }
 
-    private static let taskQueueEnding = "End your turn now: the queue takes it only while you sit at your prompt. A line comes when it is "
-        + "merged, leaves its train or the queue stops: don’t wait for it."
+    private func taskQueueEnding(_ ask: MergeQueue.TaskAsk, in controller: MergeQueueController) -> String {
+        let kept = controller.taskAsks.first { $0.number == ask.number && $0.agentUUID != ask.agentUUID }
+        let line = kept.map { first in
+            (workspace(of: first)?.squad?.member(first.agentUUID)?.name ?? "Another agent of this task") + " asked first, and gets a line"
+        } ?? "A line comes"
+        return "End your turn now: the queue takes it only while every agent in this folder sits at its prompt. \(line) when it is merged, "
+            + "leaves its train or the queue stops: don’t wait for it."
+    }
 
-    private func keep(_ ask: MergeQueue.TaskAsk, _ stage: MergeQueue.TaskAsk.Stage, in controller: MergeQueueController) {
-        var ask = ask
+    /// One agent hears of it, so that two don't put it right at once: the
+    /// first of its task that asked, while it runs.
+    private func keep(_ asked: MergeQueue.TaskAsk, _ stage: MergeQueue.TaskAsk.Stage, in controller: MergeQueueController) {
+        var ask = asked
         ask.stage = stage
+        if let first = controller.taskAsks.first(where: { $0.number == ask.number && $0.workspaceID == ask.workspaceID }), isRunning(first) {
+            ask.agentUUID = first.agentUUID
+        }
         controller.ask(ask)
         if mergeQueueSelectionBusy == nil { listTaskAsks(controller) }
+    }
+
+    private func workspace(of ask: MergeQueue.TaskAsk) -> WorkspaceState? { workspaces.first { $0.id == ask.workspaceID } }
+
+    private func isRunning(_ asker: MergeQueue.TaskAsk) -> Bool {
+        workspace(of: asker)?.columns.first { $0.agentUUID == asker.agentUUID }?.pty?
+            .foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent != nil
     }
 
     /// Beside what the Lead proposed, whose queue it stays once the user starts both.
@@ -173,7 +191,7 @@ extension NiruxShellView {
                 + ", with what other tasks queue by then."
         }
         let hold = refusal.map { " It can’t yet: \($0.reason) Nirux tries again by itself." } ?? ""
-        answer("#\(ask.number) \(when)\(hold) " + Self.taskQueueEnding, false)
+        answer("#\(ask.number) \(when)\(hold) " + taskQueueEnding(ask, in: controller), false)
     }
 
     private func departure(_ controller: MergeQueueController) -> Date {
@@ -196,28 +214,26 @@ extension NiruxShellView {
         let warning = controller.isDryRun ? "" : refusal.map {
             ($0.number == nil ? " The queue can’t start yet: " : " The queue’s sheet will warn: ") + $0.reason
         } ?? ""
-        if isNew, let lead = leadMissionParent(inSpace: controller.projectID),
-           let title = workspaces.first(where: { $0.id == ask.workspaceID })?.title {
+        let task = workspace(of: ask)
+        if isNew, let lead = leadMissionParent(inSpace: controller.projectID), let title = task?.title {
             tellProposer(lead, "“\(MissionPromptText.quoted(title))” proposes its pull request #\(ask.number) for \(repository)’s merge queue. It "
                 + (isListed ? "is in the Board’s list" : isUsers ? "isn’t in the Board’s list, which is the user’s now"
                     : "joins the Board’s list once the queue or the sheet open now is done")
                 + (warning.isEmpty ? "" : ", not ready as it is, and its agent knows why")
                 + ": queue it with queue_merge, cadence train, together with what else is ready, or leave it to the user.")
         }
-        answer("Proposed: #\(ask.number) \(place), and nothing merges until the user or the Lead starts the queue (\(why)).\(warning) Say so in "
-            + "your result. " + Self.taskQueueEnding, false)
+        answer("Proposed: #\(ask.number) \(place), and nothing merges until the user or the Lead starts the queue (\(why)).\(warning) Say so "
+            + (task?.squad == nil ? "in your result. " : "to everyone in your squad. ") + taskQueueEnding(ask, in: controller), false)
     }
 
     /// The line its agent gets. An agent that isn't running gets none past an
     /// hour, so the Lead hears of a pull request nobody would put right.
     func tellTaskOutcome(_ outcome: MergeQueue.TaskAsk.Outcome, of ask: MergeQueue.TaskAsk, in controller: MergeQueueController) {
-        guard let task = workspaces.first(where: { $0.id == ask.workspaceID }), isTaskQueueing(task.id),
+        guard let task = workspace(of: ask), isTaskQueueing(task.id),
               let line = ask.line(on: outcome, repository: controller.queueRepository.ownerAndName, isDryRun: controller.isDryRun)
         else { return }
         tellProposer(NewTask.MissionParent(workspaceID: task.id, agentUUID: ask.agentUUID), line)
-        let pty = task.columns.first { $0.agentUUID == ask.agentUUID }?.pty
-        guard outcome == .refused, pty?.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent == nil,
-              let lead = leadMissionParent(inSpace: controller.projectID) else { return }
+        guard outcome == .refused, !isRunning(ask), let lead = leadMissionParent(inSpace: controller.projectID) else { return }
         tellProposer(lead, "The agent of “\(MissionPromptText.quoted(task.title))” isn’t running to read this: " + line)
     }
 

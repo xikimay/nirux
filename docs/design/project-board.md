@@ -1243,6 +1243,11 @@ refusals, sheet, trains.
   off. A subagent shares its agent's connection, so nothing tells them apart:
   the tool's description alone says not to call it from one. A task closed
   before its train takes its asks with it, and the Lead hears of them.
+- **A squad** ([Squads](squads.md)) is one task: any of its agents asks for all,
+  once the user said yes, as for anything a squad sends out. The line goes to the
+  agent that asked, whatever its column; to the first one when two did, while it
+  runs, so that two don't put the pull request right at once. An agent still
+  working in any column holds the train, as for every task.
 - **Written down.** The journal says "Started for the tasks that asked", the
   saved queue who started it (`startedBy`; `startedByLead` is still written
   for an older Nirux), and the agreements log that a task queued the merge,
