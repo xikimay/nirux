@@ -59,6 +59,8 @@ enum NewTask {
         var parentWorkspaceID: String?
         /// The title start_task gave; nil: the description's first line.
         var title: String?
+        /// The branch start_task asked for: `place` has an unused one.
+        var suggestedBranch: String?
         /// The goal start_task gave: the workspace's purpose.
         var goal: String?
         /// A task its Lead started by itself (`start_task`): it opens in the
@@ -73,6 +75,8 @@ enum NewTask {
         var startedByTaskAgent = false
         /// See `TaskStart.askedBy`.
         var askedBy: MissionParent?
+        /// The agent's call that starts it; nil: the user's click.
+        var call: Agreement.Call?
         /// A paired iPhone asked for it: it opens behind what the user is
         /// doing, and its journal on `server` takes the request's id, as
         /// its workspace does.

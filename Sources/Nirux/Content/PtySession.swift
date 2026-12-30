@@ -1319,13 +1319,21 @@ final class PtySession: @unchecked Sendable {
             && snapshot.firstDescendantName(of: front.instance.pid) { CodingAgent(rawValue: $0) != nil } != nil
     }
 
-    /// Whether `keys` may answer the dialog of the agent in front: Claude's
-    /// answers are known, another agent's may be any key.
+    /// Whether `keys` may answer the dialog of Codex or Antigravity, which
+    /// don't say which do: any may.
     private func mayAnswerDialog(_ keys: Data) -> Bool {
-        if dialogWaitsForKeys { return AgentStatusMachine.answersApproval(keys) }
-        return keys.count == 1
+        keys.count == 1
             && (state.machine.agyAnswering || state.said.withLock { $0.reports.values.contains { $0.status.state == .blocked } })
     }
+
+    /// Once per dialog, before its first key, and again where a merge or an act could tell two keys apart.
+    private func tellDialogAnswer() {
+        let (dialog, now) = (state.said.withLock { $0.dialogs }, state.now.timeIntervalSince1970)
+        if let toldDialog, toldDialog.dialog == dialog, now - toldDialog.at < Agreement.Log.clockSlack { return }
+        if tellUserMessage(nil) { toldDialog = (dialog, now) }
+    }
+
+    private var toldDialog: (dialog: Int, at: TimeInterval)?
 
     /// A read on the main queue stays short; a long tool output takes a few.
     private static let transcriptPromptBudget = 4 * 1024 * 1024
@@ -1564,8 +1572,10 @@ final class PtySession: @unchecked Sendable {
         if !typedByNirux {
             if data == AgentStatusMachine.enterKey {
                 isTold = tellUserMessage(typedInput.typedLine)
+            } else if dialogWaitsForKeys {
+                if AgentStatusMachine.answersApproval(data) { tellUserMessage(nil) }
             } else if mayAnswerDialog(data) {
-                tellUserMessage(nil)
+                tellDialogAnswer()
             }
         }
         state.noteTypedInput(data, byNirux: typedByNirux, isTold: isTold)
@@ -1795,6 +1805,8 @@ private struct Said {
     var reports: [CodingAgent: AgentStatusMachine.ReportedStatus] = [:]
     var changes = 0
     var rests = 0
+    /// How many dialogs they showed.
+    var dialogs = 0
 }
 
 /// Sendable state container for PTY file descriptors
@@ -2167,10 +2179,11 @@ private final class PtyState: @unchecked Sendable {
     private func noteSaid(_ report: AgentStatusMachine.ReportedStatus?) {
         said.withLock {
             guard let report else {
-                if !$0.reports.isEmpty { $0 = Said(changes: $0.changes + 1, rests: $0.rests + 1) }
+                if !$0.reports.isEmpty { $0 = Said(changes: $0.changes + 1, rests: $0.rests + 1, dialogs: $0.dialogs) }
                 return
             }
             let last = $0.reports.updateValue(report, forKey: report.status.agent)
+            if report.status.state == .blocked, last?.status != report.status { $0.dialogs += 1 }
             guard last?.status.state != report.status.state else { return }
             $0.changes += 1
             if ![.working, .blocked].contains(report.status.state) { $0.rests += 1 }

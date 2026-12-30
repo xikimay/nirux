@@ -175,6 +175,12 @@ extension NewTask {
         description.firstLine.map { cut(titleText(of: $0), at: maxTitleLength) }
     }
 
+    /// What an agent may have called the task it then asks for: Nirux may cut
+    /// that title, and take another branch when that one is used.
+    static func askedNames(title: String?, description: String, branch: String?) -> [String] {
+        [title, description.firstLine.map(titleText), branch].compactMap { $0 }
+    }
+
     /// A line's title text (`NameLine.text`), or the line itself, its
     /// whitespace folded, when nothing else is left.
     static func titleText(of line: String) -> String {

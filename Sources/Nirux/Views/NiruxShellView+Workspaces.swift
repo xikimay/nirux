@@ -571,7 +571,7 @@ extension NiruxShellView {
             stopLettingAsk(workspaces[workspaceIndex], answererID: answererID)
             return
         case .startWaitingTask:
-            startWaitingTask(workspaces[workspaceIndex])
+            startWaitingTask(workspaces[workspaceIndex], call: nil)
             return
         case .newSubtask:
             showNewSubtaskPanel(under: workspaces[workspaceIndex])

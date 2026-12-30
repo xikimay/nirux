@@ -120,14 +120,21 @@ extension NiruxShellView {
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
-        panel.keptDraft = parentTask == nil ? newTaskDrafts[spaceID] : nil
+        // In front of the Lead, its own prompt is there.
+        let onScreen = activeWorkspace.flatMap { $0.profileID == spaceID ? $0 : nil }
+        if parentTask == nil, onScreen?.isLead != true, leadTakingWords(inSpace: spaceID) != nil {
+            panel.taskOnScreen = onScreen.map { MissionPromptText.quoted($0.title) }
+            panel.onTellLead = { [weak self] in self?.tellLead($0, onScreen: $1, inSpace: spaceID) ?? false }
+        }
+        giveBackStrandedWords(inSpace: spaceID)
+        panel.keptDrafts = parentTask == nil ? newTaskDrafts[spaceID] ?? [] : []
         panel.onDraft = { [weak self, weak panel] text in
             guard let self, let panel else { return }
-            // Another sheet left its own while this one's task was starting: both stay.
-            let other = newTaskDrafts[spaceID] == panel.keptDraft ? nil : newTaskDrafts[spaceID]
-            let kept = [other, text].compactMap { $0 }.joined(separator: "\n\n")
+            // What came while this sheet was open stays for the next one.
+            let kept = (newTaskDrafts[spaceID] ?? []).filter { !panel.keptDrafts.contains($0) } + [text].compactMap(\.self)
             newTaskDrafts[spaceID] = kept.isEmpty ? nil : kept
-            panel.keptDraft = text
+            panel.keptDrafts = [text].compactMap(\.self)
+            saveState()
         }
         panel.onDismiss = { [weak self, weak panel] in
             guard let self else { return }
@@ -172,7 +179,7 @@ extension NiruxShellView {
         }
         // Kept until the user starts or clears it: a proposal or a plan line
         // may take its place in this sheet.
-        if let draft = panel.keptDraft { panel.fill(draft) }
+        if !panel.keptDrafts.isEmpty { panel.fill(panel.keptText) }
         return panel
     }
 
@@ -509,6 +516,10 @@ extension NiruxShellView {
                 startedByParent: request.startedByLead || request.startedByTaskAgent
             )
         }
+        let asked = NewTask.askedNames(title: request.title, description: request.description, branch: request.suggestedBranch)
+        OwnAct(
+            kind: .start, title: title, names: [label, request.name] + asked, workspaceID: childWorkspaceID, spaceID: decision.spaceID, call: request.call
+        ).note()
         addWorkspace(
             title: title,
             purpose: request.goal,

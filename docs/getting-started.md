@@ -15,11 +15,13 @@ You need Git and one of these command-line agents for a repository task.
 | Antigravity | `agy` |
 | [Grok Build](agent-status.md#supported-agents) | `grok` |
 
-The **Getting Started** checklist in the sidebar can install Git through Apple’s Command Line Tools. It also offers installers for Claude Code and, if you have Homebrew, Codex. Sign in when the agent opens.
+The **Getting Started** checklist in the sidebar can install Git through Apple’s Command Line Tools. It also offers installers for Claude Code and, if you have Homebrew, Codex. Sign in when the agent opens. **Connect** installs the GitHub CLI and signs you in, for [pull requests](pull-requests.md); a project can do without it.
 
 Nirux looks for agents in common installation paths. If yours already runs in a Nirux terminal, you can skip the installation prompt.
 
 The checklist also shows [agent skills](agent-skills.md), [status hooks](agent-status.md#status-hooks) and shortcuts. Close it with **×**. To bring it back, press **⌘P** and choose **Show Getting Started**.
+
+Later, ask Claude Code or Codex in a Nirux terminal what isn't set up yet. The agent reads the state of its space (GitHub, the Lead, the merge queue, what agents may do alone, the iPhone, the space's rules) and gives you the step for each. It can't change these settings.
 
 ## Your first task
 

@@ -821,7 +821,7 @@ enum LeadTools {
             guard string(arguments, "task") != nil else { return "task is missing." }
             if case .failure(let refusal) = ReviewFindings.findings(arguments["findings"]) { return refusal.reason }
             return nil
-        case dailyPass, mergeQueueStatus, stopMergeQueue, TaskTools.queuePullRequest:
+        case dailyPass, mergeQueueStatus, stopMergeQueue, TaskTools.queuePullRequest, SetupTool.name:
             return nil
         case queueMerge:
             guard optionalFlag(arguments, "replace") != nil else { return "replace must be true or false." }

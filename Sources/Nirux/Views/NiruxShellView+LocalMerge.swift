@@ -141,6 +141,10 @@ extension NiruxShellView {
             guard candidate.inUseProblems.isEmpty, Set(candidate.workspaceIDs) == Set(shown.workspaceIDs) else {
                 return refuse(candidate.inUseProblems.isEmpty ? ["Something opened in its folder meanwhile. Nothing was discarded."] : candidate.inUseProblems)
             }
+            let act = OwnAct(
+                kind: .cleanup, title: title, names: [plan.worktree.branch].compactMap { $0 }, workspaceID: workspace.id,
+                spaceID: workspace.profileID, call: nil
+            )
             // As Clean Up: an Explain finishing later would write the review again.
             Self.stoppingExplains(in: path) { [weak self] resumeExplains in
                 guard let self else { return resumeExplains() }
@@ -155,7 +159,9 @@ extension NiruxShellView {
                         )
                     }
                     if let stop { return failed([stop]) }
-                    Self.offMain({ LocalMerge.discard(plan, tools: tools) }) { [weak self] outcome in
+                    Self.offMain({
+                        act.noting({ LocalMerge.discard(plan, tools: tools) }, isDone: { if case .discarded = $0 { true } else { false } })
+                    }) { [weak self] outcome in
                         guard let self else { return resumeExplains() }
                         switch outcome {
                         case .refused(let reason):

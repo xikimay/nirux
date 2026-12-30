@@ -13,6 +13,7 @@ extension NiruxShellView {
     func handleLeadRequest(_ request: LeadChannel.Request, answer: @escaping LeadAnswer) {
         if request.tool == CIStatusTool.name { return noteChecksAsk(request, answer: answer) }
         if request.tool == KeepFactTool.name { return keepFact(request, answer: answer) }
+        if request.tool == SetupTool.name { return readSetup(request, answer: answer) }
         if let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isLead && !$0.isClosing }),
            caller.columns.contains(where: { $0.agentUUID == request.agentUUID }) {
             return handleTaskRequest(request, from: caller, answer: answer)
@@ -34,16 +35,17 @@ extension NiruxShellView {
             return handleSpaceTool(request.tool, arguments, caller: spaceToolCaller(lead), in: space, answer: answer)
         }
         let parent = NewTask.MissionParent(workspaceID: lead.id, agentUUID: request.agentUUID)
+        let start = Agreement.Call.toStart(at: request.createdAt, by: lead.id)
         switch request.tool {
         case LeadTools.startTask:
             let answer = withRecentStarts(for: lead, agentUUID: request.agentUUID, answer)
             selectTaskAgent(arguments, parent: parent, spaceID: space.id, answer: answer) { selection in
-                self.startProductIfRequested(arguments, in: space.id, answer: answer) { start, reply in
-                    self.leadStartTask(arguments, selection: selection, in: space, parent: parent, product: start, answer: reply)
+                self.startProductIfRequested(arguments, in: space.id, answer: answer) { product, reply in
+                    self.leadStartTask(arguments, selection: selection, in: space, parent: parent, call: start, product: product, answer: reply)
                 }
             }
-        case SquadTools.createSquad: createSquad(arguments, in: space, parent: parent, answer: answer)
-        case LeadTools.setTaskAfter: changeWaitingTask(arguments, in: space, answer: answer)
+        case SquadTools.createSquad: createSquad(arguments, in: space, parent: parent, call: start, answer: answer)
+        case LeadTools.setTaskAfter: changeWaitingTask(arguments, in: space, call: start, answer: answer)
         case LeadTools.listTasks: answer(leadTaskList(in: space, lead: lead.id), false)
         case LeadTools.tell: leadTell(arguments, in: space, lead: parent, answer: answer)
         case LeadTools.withdrawTell: leadWithdrawTell(arguments, in: space, leadID: lead.id, answer: answer)
@@ -55,7 +57,7 @@ extension NiruxShellView {
         case LeadTools.setTaskContext: leadSetTaskContext(arguments, in: space, lead: lead.id, answer: answer)
         case LeadTools.proposeRule: leadProposeRule(arguments, in: space, parent: parent, answer: answer)
         case LeadTools.proposeBrick: leadProposeBrick(arguments, in: space, parent: parent, answer: answer)
-        case LeadTools.closeTask: leadCloseTask(arguments, in: space, answer: answer)
+        case LeadTools.closeTask: leadCloseTask(arguments, in: space, calledAt: request.createdAt, answer: answer)
         case LeadTools.moveTask: leadMoveTask(arguments, in: space, answer: answer)
         case LeadTools.renameTask: leadRenameTask(arguments, in: space, answer: answer)
         case LeadTools.setTaskParent: leadSetTaskParent(arguments, in: space, answer: answer)
@@ -106,11 +108,13 @@ extension NiruxShellView {
 
     func leadStartTask(
         _ arguments: [String: Any], selection: TaskAgentSelection, in space: WorkspaceProfile, parent: NewTask.MissionParent,
-        product: ProductRegister.Start? = nil, answer: @escaping LeadAnswer
+        call: Agreement.Call, product: ProductRegister.Start? = nil, answer: @escaping LeadAnswer
     ) {
         let description = LeadTools.string(arguments, "description") ?? ""
         let planLine = LeadTools.string(arguments, "plan_line")
         if let planLine, let problem = plannedSessionProblem(planLine, inSpace: space.id) { return answer(problem, true) }
+        let isPlanned = planLine != nil || product != nil
+        let call = isPlanned ? call.fromAPlan : call
         let repositories = newTaskRepositories(of: space)
         let repository: NewTaskPanel.Repository?
         var asksNoRepository = false
@@ -158,8 +162,9 @@ extension NiruxShellView {
                 if let templateName, template == nil { return answer("No template named “\(templateName)”.", true) }
                 let pending = MergeWait.PendingStart(description: description, repositoryKey: repository.key,
                                                      repository: repository.name, template: template,
-                                                     selection: arguments["agent"] != nil || selection.model != nil ? selection : nil, options: options)
-                return self.queueWaitingTask(pending, after: after, planLine: planLine, in: space, answer: answer)
+                                                     selection: arguments["agent"] != nil || selection.model != nil ? selection : nil, options: options,
+                                                     isPlanned: isPlanned)
+                return self.queueWaitingTask(pending, after: after, planLine: planLine, in: space, call: call, answer: answer)
             }
             let folder = newTaskFolder(named: options.title ?? description, in: repository, info: info)
             // It opens behind what the user is doing.
@@ -170,6 +175,7 @@ extension NiruxShellView {
                     request.startedByLead = isLead
                     request.startedByTaskAgent = !isLead
                     request.askedBy = parent
+                    request.call = call
                     request.planLine = planLine
                     // The user follows a squad in its thread.
                     if options.squad != nil { request.reportsTo = nil }
@@ -235,6 +241,7 @@ extension NiruxShellView {
                 description: description, template: template, agent: selection.agent, model: selection.model, projectID: spaceID,
                 place: .worktree(target, branch: branch), fetchesFirst: true, reportsTo: parent
             )
+            request.suggestedBranch = suggested
             request.productStart = options.productStart
             request.title = options.title
             request.goal = options.goal

@@ -121,6 +121,10 @@ final class WaitingTaskFlowTests: XCTestCase {
             XCTAssertEqual(restored.columns.count, 1)
             XCTAssertNil(restored.columns.first?.waitingTask)
             XCTAssertEqual(restored.taskStart?.askedBy?.workspaceID, lead.workspace.id)
+            let starts = AgreementLog.shared.lines.load(spaceID: lead.space).compactMap { if case .act(let act) = $0 { act } else { nil } }
+            XCTAssertEqual(starts.map(\.title), [task.title])
+            XCTAssertEqual(starts.first?.decidedAt, waiting.createdAt, "judged on the call, not on the merge")
+            XCTAssertNil(starts.first?.since, "the user may have asked for it in the product’s list")
             let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == restored.missionID })
             XCTAssertEqual(mission.parentWorkspaceID, lead.workspace.id)
             XCTAssertEqual(mission.childWorkspaceID, task.id)
@@ -301,7 +305,7 @@ final class WaitingTaskFlowTests: XCTestCase {
             XCTAssertNotNil(try XCTUnwrap(Persistence.load()).workspaces.first { $0.id == task.id }?.mergeWaits?.first?.failure)
             spaces[space].anchors.removeAll { $0.name == "offline" }
             shell.workspaceStore.replaceProfiles(spaces, activeProfileID: lead.space)
-            shell.startWaitingTask(restored)
+            shell.startWaitingTask(restored, call: nil)
             XCTAssertTrue(restored.waitingStart?.failure?.contains("left the space") == true)
             shell.sweepMergeWaits(now: Date().timeIntervalSince1970 + MergeWait.deliveryLifetime)
             XCTAssertTrue(restored.isWaitingTask)

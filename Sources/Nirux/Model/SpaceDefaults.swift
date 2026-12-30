@@ -115,6 +115,8 @@ struct SpaceDefaults: Equatable, Sendable {
     var plansTheDay: Bool { hasTeam && (dayPlan ?? false) }
     var servesKnowledge: Bool { knowledgeBricks ?? true }
     var showsTasksInCloud: Bool { cloudJournal ?? false }
+    static let cloudSharing = "Shares Claude, Codex and Antigravity task titles, repository URLs, branches, status, space, "
+        + "Claude conversation IDs, tools, targets, updates and final messages. Any connected screen can reply."
 
     /// About the 90th percentile of what a Nirux task spent in 7 days
     /// (the 2026-11-23 scan).

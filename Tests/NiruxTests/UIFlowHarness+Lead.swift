@@ -124,3 +124,19 @@ extension UIFlowHarness {
         try callLeadTool(tool, arguments, from: lead.workspace, agentUUID: lead.agentUUID, timeout: timeout, file: file, line: line)
     }
 }
+
+extension ColumnState {
+    /// What the hooks of its `claude`, a stand-in, tell of a turn.
+    func takeTurn(_ names: [AgentHookEvent.Name]) throws {
+        let pty = try XCTUnwrap(pty), agentUUID = try XCTUnwrap(agentUUID)
+        let snapshot = ProcessSnapshot(), process = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
+        for name in names {
+            let event = AgentHookEvent(
+                kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: process.instance,
+                source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
+            )
+            if name == .sessionStart { _ = admitClaudeHook(event, foregroundProcess: process, snapshot: snapshot) }
+            _ = pty.applyAgentHook(event, isUserFocused: false)
+        }
+    }
+}

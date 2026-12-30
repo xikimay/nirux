@@ -381,10 +381,12 @@ final class CommandPalette: NSObject {
     /// query and the row picked stay.
     func refresh(_ actions: [PaletteAction], showing: Int) {
         guard isVisible, showings == showing else { return }
-        let picked = selectedIndex > 0 ? filteredActions[safe: selectedIndex]?.title : nil
+        let picked = selectedIndex > 0 ? filteredActions[safe: selectedIndex] : nil
         self.actions = actions
         filterActions(query: searchField?.stringValue ?? "")
-        guard let row = filteredActions.firstIndex(where: { $0.title == picked }) else { return }
+        // Two rows may share a title, a subtitle may have changed.
+        let rows = filteredActions.indices.filter { filteredActions[$0].title == picked?.title }
+        guard let row = rows.first(where: { filteredActions[$0].subtitle == picked?.subtitle }) ?? rows.first else { return }
         selectedIndex = row
         highlightSelected(animated: false)
     }

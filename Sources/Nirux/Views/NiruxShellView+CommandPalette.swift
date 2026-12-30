@@ -231,8 +231,8 @@ extension NiruxShellView {
             },
             PaletteAction(
                 icon: .symbol("checkmark.bubble"), title: Self.agreementsTitle,
-                subtitle: "Merges in this space, and what you said before each", shortcut: nil,
-                aliases: ["Agreements", "Merges without my yes"]
+                subtitle: "Merges, starts and cleanups in this space, and what you said before each", shortcut: nil,
+                aliases: ["Agreements", "Merges without my yes", "Tasks started without my yes", "Cleanups without my yes"]
             ) { [weak self] in
                 self?.showAgreements()
             },

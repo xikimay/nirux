@@ -255,7 +255,8 @@ extension NiruxShellView {
             guard leadStartsTasksWithoutAsking(spaceID: holder.profileID) else {
                 return failWaitingTask(holder, reason: "Starts tasks without asking is off in this space")
             }
-            return startWaitingTask(holder)
+            let call = Agreement.Call.toStart(at: wait.createdAt, by: leadWorkspace(inSpace: holder.profileID)?.id)
+            return startWaitingTask(holder, call: call)
         }
         guard case .tell(let message) = wait.action else { return }
         mergeWaitTracking.triedIn[waitID] = Int(now / MergeWait.lookUpInterval)

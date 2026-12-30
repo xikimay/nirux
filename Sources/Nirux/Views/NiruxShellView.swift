@@ -221,6 +221,8 @@ final class NiruxShellView: NSView {
     /// The terminals Getting Started's Installs run in, by installer, until
     /// their agent starts.
     let installTerminals = NSMapTable<NSString, ColumnState>.strongToWeakObjects()
+    /// Those whose command was seen running.
+    let startedInstalls = NSHashTable<ColumnState>.weakObjects()
 
     /// How long a dialog may wait on the user before its agent reads as
     /// stuck (Settings); nil turns the check off.
@@ -430,8 +432,8 @@ final class NiruxShellView: NSView {
     /// ⌘N sheets closed while their task starts, set aside for a new one:
     /// each comes back if its start fails.
     var startingTaskPanels: [NewTaskPanel] = []
-    /// By space, the text of a ⌘N sheet closed without starting it, until Nirux quits.
-    var newTaskDrafts: [String: String] = [:]
+    /// By space, the texts its next ⌘N sheet shows: left by one closed without starting it, or unread by the Lead.
+    var newTaskDrafts: [String: [String]] = [:]
     /// The picture of the ⌘N sheet whose task is opening, until its fold
     /// plays (see NiruxShellView+TaskBirth).
     var pendingTaskSheet: TaskSheetPicture?
@@ -822,7 +824,7 @@ final class NiruxShellView: NSView {
     /// and session restore.
     func wireWorkspace(_ workspace: WorkspaceState) {
         workspace.columns.first?.waitingTask?.onStart = { [weak self, weak workspace] in
-            if let workspace { self?.startWaitingTask(workspace) }
+            if let workspace { self?.startWaitingTask(workspace, call: nil) }
         }
         wireMetadataAndGitRefresh(workspace)
         wireThread(of: workspace)

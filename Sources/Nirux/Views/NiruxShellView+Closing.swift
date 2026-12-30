@@ -213,6 +213,7 @@ extension NiruxShellView {
         retireCloudJournal(of: wsToRemove)
         // Closing the Lead turns it off: Space Settings says so at once.
         if wsToRemove.isLead { refreshSpaceSettingsLead() }
+        giveBackWords(of: wsToRemove)
         // Only move the selection when the *active* workspace is going away —
         // closing another workspace from its context menu must not steal focus.
         // Not refocusing: keys typed next reach no terminal, neither the
