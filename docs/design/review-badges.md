@@ -93,10 +93,11 @@ Codex has no prompt hook: its reviews aren't seen.
   queued. A review that waits for subagents of its own stops too, then starts
   again under the same id, on its first head still. So its stop doesn't count
   while one it started (`helpers`) is at work; the others don't matter: 31 of
-  768 reviews ended while an unrelated one worked. Known limits: a review in the foreground, one
-  its own turn runs (a project's own `code-review` command) and `ultra`, in the
-  cloud, never read as finished; one that waited for a command of its own in the
-  background would, too early (none of 764 did).
+  768 reviews ended while an unrelated one worked. Known limits: a review in
+  the foreground, one its own turn runs (a project's own `code-review` command)
+  and `ultra`, in the cloud, never read as finished; one that waited for a
+  background command, or for a subagent its own subagent started, would too
+  early (none of the 768 started either).
 - The pass names travel as strings in `hook-events.jsonl`, so an app older
   than its hook receiver skips a pass it doesn't know, not the whole event.
 - **Fresh** when the stored HEAD is the workspace's current HEAD, **stale**
