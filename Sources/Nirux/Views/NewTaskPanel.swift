@@ -821,6 +821,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     @objc func leadAction(_ sender: Any?) {
         startsDirectly.toggle()
+        awaited = nil
         restoreReturnKey()
         hideError()
         panel?.makeFirstResponder(descriptionView)

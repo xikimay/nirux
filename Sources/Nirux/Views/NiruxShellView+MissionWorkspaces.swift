@@ -829,7 +829,7 @@ extension NiruxShellView {
                 queueForCodex(notice.text, id: notice.waitID, in: column, runningSince: now, snapshot: snapshot,
                               now: now, title: workspace.title, sender: nil, isFromUser: notice.isFromUser) { [weak self] outcome in
                     if case .refused = outcome { return }
-                    self?.pendingLeadNotices.removeAll { $0 == notice }
+                    self?.pendingLeadNotices.removeAll { $0.id == notice.id }
                     if notice.isFromUser, outcome == .unconfirmed { self?.giveBackWords(of: workspace) { $0.id == notice.id } }
                     self?.noteTaken(notice)
                     self?.letterTyped(notice.waitID)

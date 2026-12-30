@@ -126,6 +126,7 @@ extension NiruxShellView {
             panel.taskOnScreen = onScreen.map { MissionPromptText.quoted($0.title) }
             panel.onTellLead = { [weak self] in self?.tellLead($0, onScreen: $1, inSpace: spaceID) ?? false }
         }
+        giveBackStrandedWords(inSpace: spaceID)
         panel.keptDrafts = parentTask == nil ? newTaskDrafts[spaceID] ?? [] : []
         panel.onDraft = { [weak self, weak panel] text in
             guard let self, let panel else { return }

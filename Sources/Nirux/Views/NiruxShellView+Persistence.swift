@@ -97,13 +97,16 @@ extension NiruxShellView {
             activeWSIndex = min(max(state.activeWorkspaceIndex, 0), max(workspaces.count - 1, 0))
         }
         restoreSidebarState(state.settings)
+        for profile in profiles { giveBackStrandedWords(inSpace: profile.id) }
         // Lays out the workspace on screen, which resumes the agents it
         // shows (see NiruxShellView+LazyRestore.swift).
         relayout(animated: false)
         resumeAfterLaunch(
             all: (state.settings?.agentResumeOnLaunch ?? .defaultValue) == .allAtOnce, afterUncleanExit: state.quitByUser != true
         )
-        resumeLeadsWithWords()
+        for lead in workspaces where !lead.wordsToGive.isEmpty {
+            if let column = lead.leadTerminal { resumeResting(column, in: lead) }
+        }
         updateSidebar()
         restoreMergeWaits(now: Date().timeIntervalSince1970)
     }

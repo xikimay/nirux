@@ -139,9 +139,15 @@ final class LeadWordsFlowTests: UIFlowTestCase {
             try column.takeTurn([.userPromptSubmit])
             try send("Half an idea", harness)
             XCTAssertTrue(shell.deleteSpace(profileID: lead.space))
-            shell.typeMissionMessages()
+            let words = try XCTUnwrap(lead.workspace.wordsToGive.first)
+            shell.missionWaits.typing.insert(words.id)
+            var sheet = try XCTUnwrap(shell.showNewPanel())
+            XCTAssertEqual(sheet.descriptionView.string, "", "on its way in")
+            sheet.cancelButton.performClick(nil)
+            shell.missionWaits.typing.remove(words.id)
+            sheet = try XCTUnwrap(shell.showNewPanel())
+            XCTAssertEqual(sheet.descriptionView.string, "Half an idea")
             XCTAssertEqual(lead.workspace.wordsToGive, [])
-            XCTAssertEqual(shell.newTaskDrafts, [WorkspaceProfile.defaultID: ["Half an idea"]])
         }
     }
 
@@ -167,7 +173,7 @@ final class LeadWordsFlowTests: UIFlowTestCase {
 
             try column.takeTurn([.userPromptSubmit, .stop])
             waitFor("Yes, and plan the dark mode", at: claude, harness)
-            XCTAssertTrue(claude.input.contains("(From ⌘N, not an answer to your last message, with “Checkout page” on screen.)"), claude.input)
+            XCTAssertTrue(claude.input.contains("(From ⌘N, sent before your last message, with “Checkout page” on screen.)"), claude.input)
         }
     }
 
@@ -199,14 +205,22 @@ final class LeadWordsFlowTests: UIFlowTestCase {
                 XCTAssertEqual(shell.newTaskDrafts[lead.space] ?? [], left)
             }
 
-            // One started by hand, without a prompt, proves no conversation: nothing could reach it.
-            let bare = AgentStandIn(), agentUUID = UUID().uuidString
+            // Its own terminal runs a shell, or a codex started by hand, whose conversation Nirux can't name.
+            let bare = AgentStandIn(), shellUUID = UUID().uuidString, bareUUID = UUID().uuidString
             addTeardownBlock { bare.remove() }
-            lead.workspace.addColumn(command: bare.command(named: "codex"), agentUUID: agentUUID, cwd: lead.workspace.cwd)
-            lead.workspace.leadAgentUUID = agentUUID
-            let pty = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == agentUUID }?.pty)
+            lead.workspace.addColumn(agentUUID: shellUUID, cwd: lead.workspace.cwd)
+            lead.workspace.addColumn(command: bare.command(named: "codex"), agentUUID: bareUUID, cwd: lead.workspace.cwd)
+            let pty = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == bareUUID }?.pty)
             harness.waitUntil("the bare codex") { pty.runningAgent(snapshot: harness.shownReading()) == .codex }
-            XCTAssertNil(shell.leadTakingWords(inSpace: lead.space))
+            for agentUUID in [shellUUID, bareUUID] {
+                lead.workspace.leadAgentUUID = agentUUID
+                lead.workspace.wordsToGive = [LeadWords(id: agentUUID, text: "Unread", onScreen: nil, saidAt: 1)]
+                let sheet = try XCTUnwrap(shell.showNewPanel())
+                XCTAssertFalse(sheet.tellsLead)
+                XCTAssertEqual(sheet.descriptionView.string, "Unread")
+                describe("", in: sheet)
+                sheet.cancelButton.performClick(nil)
+            }
         }
     }
 
@@ -229,16 +243,11 @@ final class LeadWordsFlowTests: UIFlowTestCase {
                 return agentUUID
             }
             _ = rest(asked: "Shall I merge #12?")
+            XCTAssertNil(shell.leadTakingWords(inSpace: lead.space), "its question first")
+            let agentUUID = rest(asked: nil)
             try send("Good morning", harness)
-            shell.resumeLeadsWithWords()
-            XCTAssertEqual(resumed, [], "its question waits on its row")
-            let relaunched = rest(asked: nil)
-            shell.resumeLeadsWithWords()
-            XCTAssertEqual(resumed, [relaunched])
-            let next = rest(asked: nil)
-            try send("Plan the week", harness)
-            XCTAssertEqual(resumed, [relaunched, next])
-            XCTAssertEqual(lead.workspace.wordsToGive.map(\.text), ["Good morning", "Plan the week"], "typed once it is at its prompt")
+            XCTAssertEqual(resumed, [agentUUID])
+            XCTAssertEqual(lead.workspace.wordsToGive.map(\.text), ["Good morning"], "typed once it is at its prompt")
         }
     }
 
@@ -255,6 +264,10 @@ final class LeadWordsFlowTests: UIFlowTestCase {
             XCTAssertTrue(sheet.onScreenCheckbox.isHidden)
             sheet.leadButton.performClick(nil)
             XCTAssertTrue(sheet.tellsLead)
+            sheet.awaitProject("/tmp/Widget", doing: "cloning acme/Widget", making: .init())
+            XCTAssertFalse(sheet.tellsLead)
+            sheet.leadButton.performClick(nil)
+            XCTAssertNil(sheet.awaitedProject, "the Lead waits for no clone")
             sheet.leadButton.performClick(nil)
             harness.waitUntil("the repository's info") { sheet.info?.target != nil }
             sheet.startButton.performClick(nil)

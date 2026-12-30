@@ -316,6 +316,13 @@ enum Persistence {
                 recovered.settings?.leadShares = nil
                 recovered.settings?.copiesLeftOn = nil
                 recovered.settings?.copiesAnswers = [:]
+                // Read since, maybe: the user says whether they go again.
+                for index in recovered.workspaces.indices {
+                    guard let words = recovered.workspaces[index].wordsToGive else { continue }
+                    let space = recovered.workspaces[index].profileID ?? WorkspaceProfile.defaultID
+                    recovered.newTaskDrafts = (recovered.newTaskDrafts ?? [:]).merging([space: words.map(\.text)], uniquingKeysWith: +)
+                    recovered.workspaces[index].wordsToGive = nil
+                }
                 NSLog("[Nirux Persistence] state.json unreadable — recovered from %@", url.lastPathComponent)
                 return recovered
             }

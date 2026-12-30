@@ -439,6 +439,27 @@ final class LazyRestoreTests: XCTestCase {
         }
     }
 
+    /// Words from ⌘N wait for the Lead: a launch resumes it for them, after the user's Quit too. One that had asked
+    /// the user something, on screen here, would read them as the answer: they come back in the next sheet.
+    func testALaunchResumesALeadForTheUsersWords() throws {
+        for question in [nil, "Shall I merge #12?"] {
+            var agent = Self.claude(Self.sessionA, status: .idle, cwd: root, width: 1)
+            agent.lastAgentQuestion = question
+            var lead = workspace("lead", [agent])
+            (lead.isLead, lead.leadAgentUUID, lead.profileID) = (true, agent.agentUUID, "side")
+            lead.wordsToGive = [LeadWords(id: "w1", text: "Plan the week", onScreen: nil, saidAt: 1)]
+            var state = PersistedState(workspaces: [workspace("shown", [Self.codex(Self.thread, cwd: root)]), lead], activeWorkspaceIndex: question == nil ? 0 : 1)
+            state.workspaceProfiles = [WorkspaceProfile.defaultProfile, WorkspaceProfile(id: "side", name: "side", colorHex: "#E0AF68")]
+            state.activeProfileID = question == nil ? WorkspaceProfile.defaultID : "side"
+            state.quitByUser = true
+            try withRestoredShell(state) { shell, _ in
+                XCTAssertFalse(try column(shell, 1, 0).isAwaitingResume)
+                XCTAssertEqual(shell.workspaces[1].wordsToGive.map(\.text), question == nil ? ["Plan the week"] : [])
+                XCTAssertEqual(shell.newTaskDrafts, question == nil ? [:] : ["side": ["Plan the week"]])
+            }
+        }
+    }
+
     /// After a relaunch (an update at night), the Lead and an agent last
     /// seen working start on their own, wherever they are; an idle one waits
     /// for its column. Those mid-turn are told once to go on, the Lead too.
