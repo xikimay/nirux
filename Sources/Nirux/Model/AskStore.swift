@@ -1,0 +1,337 @@
+import Foundation
+
+/// A question of Nirux's own, which a click on its card answers
+/// (docs/design/agreements.md, "The card"; Specs/Agreements/Asks.tla), as the
+/// space's file keeps it: without its words, so that none written there by
+/// something else ever shows.
+struct Ask: Codable, Equatable, Sendable {
+    /// One ask is open for each at a time.
+    struct Subject: Codable, Hashable, Sendable {
+        /// Names who handles it (`AskSubject`).
+        let kind: String
+        /// What it is about: "acme/widgets".
+        let scope: String
+    }
+
+    struct Asker: Codable, Equatable, Sendable {
+        let workspaceID: String
+        let agentUUID: String
+    }
+
+    enum End: String, Codable, Sendable {
+        /// The user's click.
+        case agreed, refused
+        /// Its object is gone.
+        case dropped
+        /// Another ask, for the new version, took its place.
+        case replaced
+    }
+
+    let id: String
+    let subject: Subject
+    /// What its subject needs to ask it again: a queue's cadence.
+    let option: String?
+    /// Its lines' ids, each a thing and its version.
+    let lines: [String]
+    let asker: Asker
+    /// Epoch seconds, as every time here.
+    let openedAt: TimeInterval
+    fileprivate(set) var end: End?
+    fileprivate(set) var endedAt: TimeInterval?
+    /// The lines the click agreed to, and those it said no to: unticked, or
+    /// all of them.
+    fileprivate(set) var yes: [String]?
+    fileprivate(set) var no: [String]?
+    /// An agreed one was used, or asked again.
+    fileprivate(set) var isOver: Bool?
+    /// Its agent heard of its end.
+    fileprivate(set) var toldAt: TimeInterval?
+
+    /// A yes nothing came of yet.
+    var isUnused: Bool { end == .agreed && isOver != true }
+
+    init(card: AskCard, by asker: Asker, id: String, at time: TimeInterval) {
+        (self.id, subject, option, lines, self.asker, openedAt) = (id, card.subject, card.option, card.lines.map(\.id), asker, time)
+    }
+
+    fileprivate mutating func end(as end: End, at time: TimeInterval, isOver: Bool = true) {
+        (self.end, endedAt, self.isOver) = (end, time, isOver)
+    }
+}
+
+/// What the user reads and ticks: worded by this run of Nirux, never by an
+/// agent, and never read from a file.
+struct AskCard: Equatable, Sendable {
+    struct Line: Equatable, Sendable {
+        /// The thing and its version: another version is another line.
+        let id: String
+        /// The thing alone.
+        let thing: String
+        let title: String
+        let detail: String
+        /// What a yes covers and the user should know first.
+        let warnings: [String]
+        /// Read on hover.
+        let notes: [String]
+        /// Whether it comes ticked: taking that tick off is a no.
+        let startsTicked: Bool
+        var isTicked: Bool
+
+        init(
+            id: String, thing: String, title: String, detail: String = "", warnings: [String] = [], notes: [String] = [],
+            startsTicked: Bool = true
+        ) {
+            (self.id, self.thing, self.title, self.detail, self.warnings, self.notes) = (id, thing, title, detail, warnings, notes)
+            (self.startsTicked, isTicked) = (startsTicked, startsTicked)
+        }
+    }
+
+    let subject: Ask.Subject
+    var option: String?
+    /// After who asks: "wants to merge".
+    let verb: String
+    /// The question in one line, where there is no room for the card.
+    let question: String
+    /// Under the lines: what a yes does with them.
+    let text: String
+    /// What that rests on beside the lines: with other terms, a yes is none.
+    var terms: [String] = []
+    /// What a yes covers, of all the lines.
+    var warnings: [String] = []
+    var lines: [Line]
+    /// The button that agrees.
+    let yes: String
+    /// What the button beside it opens (`AskSubject.review`).
+    var review: String?
+
+    var ticked: AskCard {
+        var card = self
+        card.lines.removeAll { !$0.isTicked }
+        return card
+    }
+
+    /// Their ticks taken off: a no, once the card is answered.
+    var leftOut: [Line] { lines.filter { $0.startsTicked && !$0.isTicked } }
+
+    /// As it was asked, before the user's ticks.
+    var asAsked: AskCard {
+        var card = self
+        for index in card.lines.indices { card.lines[index].isTicked = card.lines[index].startsTicked }
+        return card
+    }
+
+    /// A yes to this card is one to `other`: the same versions, with nothing
+    /// to warn of that this one didn't say.
+    func covers(_ other: AskCard) -> Bool {
+        subject == other.subject && option == other.option && terms == other.terms && Set(other.warnings).isSubset(of: warnings)
+            && other.lines.allSatisfy { line in
+                lines.contains { $0.id == line.id && Set(line.warnings).isSubset(of: $0.warnings) }
+            }
+    }
+}
+
+/// What became of a call to ask.
+enum AskOutcome: Equatable, Sendable {
+    /// `inPlaceOf`: the lines of the card it took the place of, not on it.
+    case asked(inPlaceOf: [String])
+    /// The same card waits already, or its click is being followed.
+    case alreadyAsked(since: TimeInterval)
+    /// The click on another card for its subject, about `lines`, is being
+    /// followed: to ask once that is over.
+    case beingAnswered(lines: [String])
+    /// The user said no to these lines, in these versions.
+    case refused(lines: [String], at: TimeInterval)
+    /// No card can show; why.
+    case noCard(String)
+}
+
+/// The asks of one space in this run of Nirux: read from the file once, then
+/// only written there. What holds a yes is `clicked`, never the file.
+struct AskBook: Equatable, Sendable {
+    /// A refusal holds this long for its version.
+    static let refusalLifetime: TimeInterval = 90 * 24 * 3600
+    /// An end older than this is told to nobody.
+    static let newsLifetime: TimeInterval = 24 * 3600
+    /// Ended ones kept at most.
+    static let maxEnded = 200
+
+    private(set) var asks: [Ask]
+    /// Those worded in this run, by ask: no other shows.
+    private(set) var cards: [String: AskCard] = [:]
+    /// Agreed by a click of this run, not used yet.
+    private(set) var clicked: Set<String> = []
+
+    init(_ asks: [Ask]) { self.asks = asks }
+
+    var open: [Ask] { asks.filter { $0.end == nil } }
+    /// On screen, oldest first.
+    var shown: [(ask: Ask, card: AskCard)] {
+        open.sorted { $0.openedAt < $1.openedAt }.compactMap { ask in cards[ask.id].map { (ask, $0) } }
+    }
+    /// Asked or agreed before the last quit: to be read again.
+    var leftOver: [Ask] { asks.filter { ($0.end == nil && cards[$0.id] == nil) || ($0.isUnused && !clicked.contains($0.id)) } }
+
+    func untold(at now: TimeInterval) -> [Ask] {
+        asks.filter { $0.toldAt == nil && $0.isOver == true && now - ($0.endedAt ?? 0) < Self.newsLifetime }
+    }
+
+    subscript(_ id: String) -> Ask? { asks.first { $0.id == id } }
+
+    /// Opens an ask for `card`, in the place of its subject's open one, whose
+    /// ticks it keeps. The user's last word on one of its lines was a no:
+    /// nothing opens, unless they want to be asked `again`. `following`: the
+    /// ask whose click or whose earlier run this goes on from.
+    mutating func ask(
+        _ card: AskCard, by asker: Ask.Asker, id: String, again: Bool, following: String?, at now: TimeInterval
+    ) -> AskOutcome {
+        let lines = card.lines.map(\.id)
+        if let answered = asks.first(where: { $0.subject == card.subject && clicked.contains($0.id) && $0.id != following }) {
+            return Set(lines).isSubset(of: answered.lines) ? .alreadyAsked(since: answered.openedAt) : .beingAnswered(lines: answered.lines)
+        }
+        if let same = asks.first(where: { $0.subject == card.subject && $0.end == nil && cards[$0.id]?.asAsked == card }) {
+            return .alreadyAsked(since: same.openedAt)
+        }
+        let refused = lines.compactMap { line in refusal(of: line, in: card.subject, at: now).map { (line: line, at: $0) } }
+        if !again, let at = refused.map(\.at).max() { return .refused(lines: refused.map(\.line), at: at) }
+        var card = card
+        let before = asks.first { $0.subject == card.subject && $0.end == nil }
+        for line in before.flatMap({ cards[$0.id] })?.lines ?? [] {
+            guard let index = card.lines.firstIndex(where: { $0.thing == line.thing }) else { continue }
+            // Another version isn't agreed to by the tick of this one: only its absence stays.
+            card.lines[index].isTicked = line.isTicked && (card.lines[index].id == line.id || card.lines[index].isTicked)
+        }
+        // The same as before the last quit: that ask goes on.
+        let kept = asks.first {
+            $0.subject == card.subject && $0.end == nil && cards[$0.id] == nil && $0.lines == lines && $0.option == card.option
+        }
+        for index in asks.indices where asks[index].subject == card.subject && asks[index].id != kept?.id {
+            if asks[index].end == nil {
+                asks[index].end(as: .replaced, at: now)
+                asks[index].toldAt = now
+            } else if asks[index].isUnused {
+                asks[index].isOver = true
+                // From another run: asked again here, or its agent hears of it.
+                let isAskedAgain = asks[index].id == following || Set(asks[index].yes ?? []).isSubset(of: lines)
+                if !clicked.contains(asks[index].id), isAskedAgain { asks[index].toldAt = now }
+            }
+            forget(asks[index].id)
+        }
+        if kept == nil { asks.append(Ask(card: card, by: asker, id: id, at: now)) }
+        cards[kept?.id ?? id] = card
+        return .asked(inPlaceOf: before?.lines.filter { !lines.contains($0) } ?? [])
+    }
+
+    mutating func tick(_ line: String, of id: String) {
+        guard let index = cards[id]?.lines.firstIndex(where: { $0.id == line }) else { return }
+        cards[id]?.lines[index].isTicked.toggle()
+    }
+
+    /// The click on its card: nil when there is none, or nothing ticked to
+    /// agree to. A line that came ticked and isn't any more is a no.
+    mutating func answer(_ id: String, isYes: Bool, at now: TimeInterval) -> (ask: Ask, card: AskCard)? {
+        guard let index = asks.firstIndex(where: { $0.id == id && $0.end == nil }), let card = cards[id] else { return nil }
+        let yes = isYes ? card.lines.filter(\.isTicked) : []
+        guard !isYes || !yes.isEmpty else { return nil }
+        let no = isYes ? card.leftOut : card.lines
+        asks[index].end(as: isYes ? .agreed : .refused, at: now, isOver: !isYes)
+        (asks[index].yes, asks[index].no) = (yes.map(\.id), no.map(\.id))
+        forget(id)
+        if isYes { clicked.insert(id) }
+        return (asks[index], card.ticked)
+    }
+
+    /// Nothing more comes of it: its yes was used or taken back; or, still
+    /// open, its object is gone, or the user answered elsewhere.
+    mutating func settle(_ id: String, yes: [String], no: [String], at now: TimeInterval) {
+        guard let index = asks.firstIndex(where: { $0.id == id && ($0.end == nil || $0.isUnused) }) else { return }
+        if asks[index].end == nil {
+            asks[index].end(as: yes.isEmpty ? .dropped : .agreed, at: now)
+            (asks[index].yes, asks[index].no) = (yes, no)
+        }
+        asks[index].isOver = true
+        forget(id)
+    }
+
+    mutating func noteTold(_ id: String, at now: TimeInterval) {
+        guard let index = asks.firstIndex(where: { $0.id == id }) else { return }
+        asks[index].toldAt = now
+    }
+
+    /// The user agreed to these since, on no card: their no holds no more.
+    mutating func forgetNo(to lines: [String], in subject: Ask.Subject) {
+        for index in asks.indices where asks[index].subject == subject { asks[index].no?.removeAll(where: lines.contains) }
+    }
+
+    /// Without the ended ones no refusal or news needs any more.
+    mutating func prune(at now: TimeInterval) {
+        let ended = asks.filter { $0.end != nil && !$0.isUnused }.sorted { ($0.endedAt ?? 0) > ($1.endedAt ?? 0) }
+        let old = ended.dropFirst(Self.maxEnded) + ended.filter { now - ($0.endedAt ?? 0) >= Self.refusalLifetime }
+        let gone = Set(old.map(\.id))
+        asks.removeAll { gone.contains($0.id) }
+    }
+
+    private mutating func forget(_ id: String) {
+        cards[id] = nil
+        clicked.remove(id)
+    }
+
+    /// When the user said no to `line`, if that is their last word on it.
+    private func refusal(of line: String, in subject: Ask.Subject, at now: TimeInterval) -> TimeInterval? {
+        let last = asks.filter { ask in
+            ask.subject == subject && now - (ask.endedAt ?? 0) < Self.refusalLifetime && ((ask.yes ?? []) + (ask.no ?? [])).contains(line)
+        }.max { ($0.endedAt ?? 0) < ($1.endedAt ?? 0) }
+        return last?.no?.contains(line) == true ? last?.endedAt : nil
+    }
+}
+
+/// `<state dir>/projects/<space id>/asks.json`, beside the rules' proposals
+/// and kept as they are (`RuleProposalStore`): 0600, replaced whole, never
+/// written over when it can't be read or a newer Nirux wrote it.
+struct AskStore: Sendable {
+    static let fileName = "asks.json"
+    static let schemaVersion = 1
+    static let maxFileBytes = 1024 * 1024
+
+    let fileURL: URL
+
+    /// Nil for a space id that isn't a plain name (see `SpaceBrief.directory`).
+    init?(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) {
+        guard let folder = SpaceBrief.directory(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
+        fileURL = folder.appendingPathComponent(Self.fileName)
+    }
+
+    private struct File: Codable {
+        var schemaVersion: Int
+        var asks: [Ask]
+    }
+
+    enum Problem: Error, Equatable {
+        case unreadable, notAFile, newer
+
+        var text: String {
+            switch self {
+            case .unreadable: "\(AskStore.fileName) can’t be read just now"
+            case .notAFile: "\(AskStore.fileName) isn’t a small regular file"
+            case .newer: "a newer Nirux keeps this space’s asks"
+            }
+        }
+    }
+
+    func load() throws(Problem) -> [Ask] {
+        switch RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes) {
+        case .missing: return []
+        case .unreadableBytes: throw .unreadable
+        case .tooLarge, .notARegularFile: throw .notAFile
+        case .data(let data):
+            struct Version: Decodable { let schemaVersion: Int }
+            if let version = try? JSONDecoder().decode(Version.self, from: data), version.schemaVersion > Self.schemaVersion { throw .newer }
+            return (try? JSONDecoder().decode(File.self, from: data))?.asks ?? []
+        }
+    }
+
+    func save(_ asks: [Ask]) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try PrivateFileWrite.write(encoder.encode(File(schemaVersion: Self.schemaVersion, asks: asks)), to: fileURL)
+    }
+}

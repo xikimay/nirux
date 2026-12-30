@@ -12,7 +12,7 @@ import XCTest
 /// hand, since a window that is never shown (CI) drops events sent with
 /// `sendEvent`.
 final class MergeQueueBoardFlowTests: XCTestCase {
-    private var root: String!
+    private(set) var root: String!
 
     override func setUpWithError() throws {
         let base = FileManager.default.temporaryDirectory
@@ -27,13 +27,13 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         super.tearDown()
     }
 
-    private static let a = MQ.sha("a")
-    private static let b = MQ.sha("b")
+    static let a = MQ.sha("a")
+    static let b = MQ.sha("b")
     /// The Board's list once #14 closed and #16 opened.
     private static let withPullRequest16 = boardPullRequests.replacingOccurrences(of: "\"number\": 14", with: "\"number\": 16")
 
     /// What the board reads: #12 on the login worktree, #14 with no worktree.
-    private static let boardPullRequests = """
+    static let boardPullRequests = """
     [
       {"number": 12, "state": "OPEN", "headRefName": "feat/login", "headRefOid": "\(a)",
        "headRepository": {"name": "widgets"}, "headRepositoryOwner": {"login": "acme"}, "baseRefName": "main",
@@ -68,7 +68,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     // MARK: - Flows
 
     @MainActor
-    private func callQueueTool(
+    func callQueueTool(
         _ arguments: String, tool: String = LeadTools.queueMerge, shell: NiruxShellView, duringRead: () throws -> Void = {}
     ) throws -> (text: String, isError: Bool) {
         let lead = try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" })
@@ -84,19 +84,18 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testLeadRequiresConfirmationByDefaultAndAlwaysForDryRuns() throws {
+    func testADryRunKeepsItsSheetWhereTheLeadMayStart() throws {
         let world = MergeQueueFlowTests.GitHubWorld(pullRequests: [14: Self.b])
         try withBoard(world: world) { shell, board in
-            for optIn in [false, true] {
-                shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = optIn ? true : nil }
-                let response = try callQueueTool(#"{"prs":[14],"cadence":"batch_post_merge"}"#, shell: shell)
-                XCTAssertFalse(response.isError, response.text)
-                let sheet = try XCTUnwrap(shell.mergeQueueConfirmation)
-                waitUntil("proposed cadence is visible") { sheet.confirmation != nil }
-                XCTAssertEqual(sheet.confirmation?.cadence, .batchPostMerge)
-                XCTAssertNil(shell.boardQueue(board, section: nil)?.engine)
-                sheet.dismiss()
-            }
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
+            let response = try callQueueTool(#"{"prs":[14],"cadence":"batch_post_merge"}"#, shell: shell)
+            XCTAssertFalse(response.isError, response.text)
+            let sheet = try XCTUnwrap(shell.mergeQueueConfirmation)
+            waitUntil("proposed cadence is visible") { sheet.confirmation != nil }
+            XCTAssertEqual(sheet.confirmation?.cadence, .batchPostMerge)
+            XCTAssertNil(shell.boardQueue(board, section: nil)?.engine)
+            XCTAssertEqual(shell.askRequests, [])
+            sheet.dismiss()
             XCTAssertTrue(world.mergedNumbers.isEmpty)
         }
     }
@@ -137,8 +136,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertTrue(disabled.isError)
             XCTAssertEqual(queue.selection, [12])
             queue.removeFromSelection(12)
-            let manual = try callQueueTool(args, shell: shell)
-            XCTAssertFalse(manual.isError, manual.text)
+            queue.addToSelection(14, repository: MQ.widgets)
+            shell.requestMergeQueueStart(board: board, section: nil)
             let sheet = try XCTUnwrap(shell.mergeQueueConfirmation)
             waitUntil("manual preflight completed") { sheet.confirmation != nil }
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
@@ -211,7 +210,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     /// Pull requests a Lead may queue in a train without a sheet, by number,
     /// at these heads on the base's tip.
-    private static func addReady(_ heads: [Int: String], branches: [Int: String] = [:], to world: inout MQ.World) {
+    static func addReady(_ heads: [Int: String], branches: [Int: String] = [:], to world: inout MQ.World) {
         for (number, head) in heads {
             world.pullRequests[number] = MQ.pullRequest(number, head: head, branch: branches[number], diffBase: world.mainTip, baseTip: world.mainTip)
             world.details[number] = MergeQueue.PullRequestDetails(title: "Change \(number)", files: ["Sources/\(number).swift"],
@@ -224,7 +223,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     /// A train that runs, started by the Lead with #14: git never fetches, so it stays at its composition.
     @MainActor
-    private func withRunningTrain(
+    func withRunningTrain(
         _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, FakeQueueClient) throws -> Void
     ) throws {
         let client = FakeQueueClient()
@@ -357,17 +356,17 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             queue.stop(byLead: true)
             waitUntil("the second queue stopped") { !queue.isRunning }
 
-            // Auto-start off: its sheet opens, for one of them or both in another order.
+            // Auto-start off: the user is asked, for one of them or both in another order.
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = nil }
             for numbers in ["12", "12,16"] {
                 let proposed = try callQueueTool(#"{"prs":[\#(numbers)],"cadence":"train"}"#, shell: shell)
                 XCTAssertFalse(proposed.isError, proposed.text)
-                try XCTUnwrap(shell.mergeQueueConfirmation).dismiss()
+                XCTAssertEqual(shell.askRequests.count, 1, "in the place of the last")
             }
         }
     }
 
-    /// Relaunched, Nirux lets the Lead queue #12 again: on its own once it may start queues, in the user's sheet before.
+    /// Relaunched, Nirux lets the Lead queue #12 again: on its own once it may start queues, on the user's card before.
     @MainActor
     private func assertTheLeadQueuesItsAdditionAgain(in shell: NiruxShellView, _ queue: MergeQueueController) throws {
         XCTAssertEqual(queue.selection, [12])
@@ -375,7 +374,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         shell.changeSpaceDefaults(spaceID: queue.projectID) { $0.leadStartsMergeQueue = nil }
         let proposed = try callQueueTool(ask, shell: shell)
         XCTAssertFalse(proposed.isError, proposed.text)
-        try XCTUnwrap(shell.mergeQueueConfirmation).dismiss()
+        XCTAssertEqual(shell.askRequests.count, 1)
         XCTAssertFalse(queue.isRunning)
 
         shell.changeSpaceDefaults(spaceID: queue.projectID) { $0.leadStartsMergeQueue = true }
@@ -552,7 +551,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     }
 
     @MainActor
-    private func notices(to title: String, in shell: NiruxShellView) -> [String] {
+    func notices(to title: String, in shell: NiruxShellView) -> [String] {
         let id = shell.workspaces.first { $0.title == title }?.id
         return shell.pendingLeadNotices.filter { $0.workspaceID == id }.map(\.text)
     }
@@ -1070,7 +1069,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertNil(shell.mergeQueueConfirmation, "added: the sheet is gone")
             XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
             XCTAssertEqual(queue.additions, [])
-            XCTAssertEqual(sheet.isLeadsAddition, false)
+            XCTAssertEqual(sheet.isAskedByLead, false)
             XCTAssertEqual(queue.engine?.addedByLead, false, "the user's own addition")
         }
     }
@@ -1093,6 +1092,11 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             green.checks[loginHead] = MQ.checks(MQ.checkRun(id: 1))
             green.baseRuns = [MQ.run(1, head: Self.a)]
             client.update { $0 = green }
+
+            _ = try callQueueTool(#"{"prs":[12]}"#, shell: shell)
+            guard case .ask(let id, let card)? = shell.askRequests.first?.kind else { return XCTFail("the user is asked") }
+            XCTAssertTrue(card.lines.first?.warnings.first?.contains("No code review yet") == true, "\(card.lines)")
+            shell.answerAsk(id, .no)
 
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
             let refused = try callQueueTool(#"{"prs":[12]}"#, shell: shell)
@@ -1231,7 +1235,9 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     /// Even in a list of its own, a Lead's other queue would leave open the train that waits to be resumed.
     @MainActor
     func testALeadsOtherQueueDoesNotTakeThePlaceOfItsTrainLeftToResume() throws {
-        try withBoard(queueClient: FakeQueueClient()) { shell, board in
+        let client = FakeQueueClient()
+        client.update { Self.addReady([12: Self.a], to: &$0) }
+        try withBoard(queueClient: client) { shell, board in
             let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
             let settings = try XCTUnwrap(board.sections.first.flatMap { board.loaded(for: $0)?.queueSettings })
             let engine = MergeQueue.Engine(settings: settings, entries: [MQ.entry(14, head: Self.b)], cadence: .train)
@@ -1262,6 +1268,10 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let leadsResume = "first queue #14 again with cadence train, then the others ride the train after."
 
             try leave(paused)
+            _ = try callQueueTool(another, shell: shell)
+            guard case .ask(let id, let card)? = shell.askRequests.first?.kind else { return XCTFail("the user decides") }
+            XCTAssertEqual(card.warnings.first, "This takes the place of train #900, which waits to be resumed: it stays open on GitHub.")
+            shell.answerAsk(id, .no)
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
             try refused(another, leadsResume)
             try refused(#"{"prs":[14]}"#, leadsResume)
@@ -1404,8 +1414,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             queue.addToSelection(99, repository: MQ.widgets)
             let accepted = try callQueueTool(proposal, shell: shell)
             XCTAssertFalse(accepted.isError, accepted.text)
-            XCTAssertEqual(queue.selection, [14])
-            XCTAssertNotNil(shell.mergeQueueConfirmation)
+            XCTAssertEqual(queue.selection, [])
+            XCTAssertEqual(shell.askRequests.count, 1)
         }
     }
 
@@ -1417,7 +1427,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             client.openPullRequests = Self.withPullRequest16
             let queued = try callQueueTool(#"{"prs":[16]}"#, shell: shell)
             XCTAssertFalse(queued.isError, queued.text)
-            XCTAssertTrue(queued.text.contains("merge queue is open with #16."), queued.text)
+            XCTAssertTrue(queued.text.contains("to merge #16 at ccccccc of acme/widgets"), queued.text)
             XCTAssertEqual(openReads(), 1)
         }
     }
@@ -1485,9 +1495,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let proposed = try callQueueTool(#"{"prs":[16]}"#, shell: shell)
             XCTAssertFalse(proposed.isError, proposed.text)
             XCTAssertEqual(openReads(), 1)
-            try XCTUnwrap(shell.mergeQueueConfirmation).dismiss()
             let again = try callQueueTool(#"{"prs":[18]}"#, shell: shell)
-            XCTAssertFalse(again.isError, again.text)
+            XCTAssertTrue(again.text.hasPrefix("The user wasn’t asked. #18: "), again.text)
             XCTAssertEqual(openReads(), 1)
         }
     }
@@ -1967,7 +1976,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     /// acme/widgets, a workspace in its main checkout and one in the login
     /// worktree, the board read.
     @MainActor
-    private func withBoard(
+    func withBoard(
         world: MergeQueueFlowTests.GitHubWorld = .init(pullRequests: [:]),
         queueClient injectedClient: (any MergeQueueGitHub)? = nil,
         boardClient: ProjectBoardFlowTests.FakeGitHub? = nil,
@@ -2100,7 +2109,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     /// AppKit finds it for a real click; then `performClick`, since a
     /// button's own tracking never ends in a window that isn't shown.
     @MainActor
-    private func click(_ button: NSButton) throws {
+    func click(_ button: NSButton) throws {
         let window = try XCTUnwrap(button.window)
         let contentView = try XCTUnwrap(window.contentView)
         let frameView = try XCTUnwrap(contentView.superview)

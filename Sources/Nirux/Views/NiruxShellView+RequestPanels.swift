@@ -5,13 +5,19 @@ import AppKit
 extension NiruxShellView {
     // MARK: Inbox
 
+    /// What the inbox lists: every request; the sidebar unfolded, Nirux's
+    /// own cards, which no row and no terminal answers.
+    private var inboxRequests: [WaitingRequest] {
+        sidebar.isExpanded ? requestsState.requests.filter(\.isAsk) : requestsState.requests
+    }
+
     /// ⌘J or the bar's badge, the sidebar folded: the inbox under the
-    /// command bar, every request, the first chosen.
-    func openInbox() {
+    /// command bar, every request, the first chosen, or `request`.
+    func openInbox(choosing request: WaitingRequest? = nil) {
         guard let window else { return }
         closeCallout(.toTask)
         let inbox = requestsState.inbox ?? makeInbox()
-        inbox.show(requestsState.requests)
+        inbox.show(inboxRequests)
         requestsState.inboxPanel?.show(frame: inboxFrame(for: inbox, in: window), over: window, responder: inbox)
         inbox.opened()
         // Chosen where ⌘J's walk goes next (`WaitingAgentQueue.next`, ⌘J's
@@ -19,11 +25,12 @@ extension NiruxShellView {
         let current = columnOnScreen?.id
         requestsState.inboxWalk = quickSwitch.walk(from: current)
         requestsState.inboxPlan = nil
-        let agents = requestsState.requests.map {
-            WaitingAgent(workspaceID: $0.taskID, columnID: $0.columnID, wait: AgentWait(reason: .question(nil), since: 0))
+        if let request { return inbox.choose(request.id) }
+        let agents = inboxRequests.compactMap { request in
+            request.columnID.map { WaitingAgent(workspaceID: request.taskID, columnID: $0, wait: AgentWait(reason: .question(nil), since: 0)) }
         }
         if let (next, walked) = WaitingAgentQueue.next(from: current, walk: requestsState.inboxWalk, in: agents),
-           let request = requestsState.requests.first(where: { $0.columnID == next.columnID }) {
+           let request = inboxRequests.first(where: { $0.columnID == next.columnID }) {
             inbox.choose(request.id)
             requestsState.inboxPlan = (next.columnID, walked)
         }
@@ -194,13 +201,9 @@ extension NiruxShellView {
     /// closes once that request is gone, answered or come on screen, or
     /// its icon went), each where it belongs now.
     func refreshRequestPanels() {
-        // Unfolded, the requests stay in the rows.
-        if sidebar.isExpanded {
-            closeInbox()
-            closeCallout()
-            return
-        }
-        let requests = requestsState.requests
+        // Unfolded, the agents' requests stay in the rows.
+        if sidebar.isExpanded { closeCallout() }
+        let requests = inboxRequests
         // A reply being typed in a popover a card opened: its panel stays as
         // it is (the popover deals with a question gone stale).
         if requestsState.isInboxOpen, !isReplying(requestsState.inboxPanel), let inbox = requestsState.inbox, let window {
@@ -230,6 +233,7 @@ extension NiruxShellView {
 
     /// A card's answer, to the receiver the rows use, with its column.
     func answerRequest(_ request: WaitingRequest, _ choice: RequestChoice, button: NSView) {
+        if case let (.ask(id, _), .ask(answer)) = (request.kind, choice) { return answerAsk(id, answer) }
         guard let (workspaceIndex, columnIndex) = indexOfColumn(request.columnID) else { return }
         switch (request.kind, choice) {
         case let (.permission(approval), .permission(behavior)):
@@ -264,12 +268,12 @@ extension NiruxShellView {
         if let plan = requestsState.inboxPlan, plan.column == request.columnID {
             quickSwitch.noteWalk(plan.walk)
         } else {
-            quickSwitch.noteWalk(requestsState.inboxWalk + [request.columnID])
+            quickSwitch.noteWalk(requestsState.inboxWalk + [place.column.id])
         }
     }
 
     /// The column with `id`, open and not closing, by its indexes.
-    private func indexOfColumn(_ id: UUID) -> (Int, Int)? {
+    private func indexOfColumn(_ id: UUID?) -> (Int, Int)? {
         guard let place = liveColumn(where: { $0.id == id }),
               let workspaceIndex = workspaces.firstIndex(where: { $0 === place.workspace }) else { return nil }
         return (workspaceIndex, place.columnIndex)

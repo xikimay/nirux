@@ -255,7 +255,7 @@ final class RequestInboxView: NSView, GlassBacked {
             card.frame = NSRect(x: 0, y: y, width: cardWidth, height: cardHeight)
             card.needsLayout = true
             card.layoutSubtreeIfNeeded()
-            for (choice, button) in card.answerButtons {
+            for (choice, button) in card.armedViews {
                 frames[Self.armingKey(request.id, choice)] = RequestArming.place(of: button, in: list)
             }
             y += cardHeight

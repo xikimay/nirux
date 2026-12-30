@@ -168,8 +168,9 @@ final class SidebarHeader: NSView {
             row.identifier = NSUserInterfaceItemIdentifier(request.id)
             let kind = request.icon.kind == .needsYou(.command) ? "Permission" : "Question"
             let title = request.taskTitle + "  ·  " + kind
-            let prompt = WorkspaceInfo.oneRunOfWords(request.prompt) ?? "Open task"
-            row.show(title, color: Theme.SidebarColor.waiting, label: "\(title), \(prompt), Open task", detail: prompt + "  ›")
+            let action = request.isAsk ? "Show card" : "Open task"
+            let prompt = WorkspaceInfo.oneRunOfWords(request.prompt) ?? action
+            row.show(title, color: Theme.SidebarColor.waiting, label: "\(title), \(prompt), \(action)", detail: prompt + "  ›")
             row.press = { [weak self] in
                 guard let self, let current = requests.first(where: { $0.id == request.id && $0.columnID == request.columnID }) else { return }
                 closeRequests()

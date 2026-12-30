@@ -21,6 +21,8 @@ struct SidebarStatusLine: Hashable {
         /// The Mission question popover.
         case missionQuestion(columnIndex: Int)
         case pasteCloudAnswer(CloudAnswerLink)
+        /// Nirux's card.
+        case ask
     }
 
     let text: String
@@ -110,7 +112,7 @@ struct SidebarRowSummary: Hashable {
 
 @MainActor
 extension WorkspaceInfo {
-    /// Needs you, then broken, then a Mission question the parent may still
+    /// Needs you, then Nirux's card for its agent, then broken, then a Mission question the parent may still
     /// answer, then work (in the same grey, that the agent may be going in
     /// circles: it doesn't ask the user either), then a pull request's
     /// failure, then the user's step, then an agent to resume, then the
@@ -160,6 +162,7 @@ extension WorkspaceInfo {
             summary.focusColumn = waiting.index
             return summary
         }
+        if let ask { return row(.needsYou, "Needs you · \(ask)", .needsYou, .ask) }
         // What a kept agent had asked before the relaunch, as a live question: opening it resumes its conversation.
         if isResident, let resting = columns.first(where: { $0.deferredAgent?.asked != nil }), let asked = resting.deferredAgent?.asked {
             var summary = row(.needsYou, "Needs you · \(asked)", .needsYou)

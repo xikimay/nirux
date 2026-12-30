@@ -54,7 +54,10 @@ extension NiruxShellView {
             return self.mergeQueues.values.contains { $0 !== controller && $0.isRunning && $0.repository == repository }
         }
         controller.onChange = { [weak self] in self?.mergeQueueDidChange(projectID: projectID) }
-        controller.onMerge = { Self.noteMerges($0, isRefused: $1, in: repository, spaceID: projectID) }
+        controller.onMerge = { [weak self] merges, isRefused in
+            Self.noteMerges(merges, isRefused: isRefused, in: repository, spaceID: projectID)
+            if isRefused { self?.mergeAsks.yeses.giveBack(merges.map { ($0.number, $0.heads) }, in: key) }
+        }
         controller.onTaskOutcome = { [weak self, weak controller] ask, outcome in
             guard let self, let controller else { return }
             tellTaskOutcome(outcome, of: ask, in: controller)
@@ -147,7 +150,7 @@ extension NiruxShellView {
     /// what anyone added since doesn't change whose it is.
     private func isLeadsQueue(_ controller: MergeQueueController) -> Bool {
         guard let engine = controller.engine else { return false }
-        let proposal = Set(leadQueueProposals[controller.projectID + " " + controller.queueRepository.ownerAndName] ?? [])
+        let proposal = Set(leadQueueProposals[Self.queueProposalKey(controller.key)] ?? [])
         let started = Set(engine.entries.prefix(engine.startCount).map(\.number))
         return engine.startedBy != .user || engine.addedByLead || (!proposal.isEmpty && started.isSubset(of: proposal))
     }
@@ -297,7 +300,9 @@ extension NiruxShellView {
     func removeFromMergeQueue(_ number: Int, board: ProjectBoardController, section id: String?) {
         if let busy = mergeQueueSelectionBusy { return showToast(busy) }
         guard let section = board.section(id: id), let repository = board.repository(of: section)?.gitHub else { return }
-        mergeQueue(projectID: board.projectID, repository: repository).removeFromSelection(number)
+        let queue = mergeQueue(projectID: board.projectID, repository: repository)
+        queue.removeFromSelection(number)
+        mergeAsks.yeses.takeBack([number], in: queue.key)
     }
 
     /// Why the queue's list can't change now, if it can't; as the Board's
@@ -315,6 +320,7 @@ extension NiruxShellView {
 
     private func stopForUser(_ queue: MergeQueueController) {
         noteClick(.no, on: queue)
+        takeBackMergeYeses(of: queue.key)
         queue.stop()
     }
 
@@ -359,9 +365,9 @@ extension NiruxShellView {
     /// Start: the sheet reads the queued pull requests on GitHub as they
     /// are now, then shows what will happen. Every Start opens a new one.
     /// `author`: who opens it, the user or a Lead's `queue_merge`.
-    /// `leadAsks`: what the Lead asked to add to a running train. Those
-    /// its queue has already (they wait for a later train, or left one) are
-    /// confirmed again.
+    /// `leadAsks`: what the Lead asked for on a card, or to add to a running
+    /// train. Those its queue has already (they wait for a later train, or
+    /// left one) are confirmed again.
     func requestMergeQueueStart(
         board: ProjectBoardController, section id: String?, cadence given: MergeQueue.Cadence? = nil,
         by author: MergeQueue.NextList.Author = .user, leadAsks: [Int] = []
@@ -384,7 +390,7 @@ extension NiruxShellView {
             return showToast("Another Nirux runs this repository’s queue: wait until it ends")
         }
         let numbers = joins ? controller.additions + leadAsks.filter { !controller.additions.contains($0) }
-            : controller.selection(for: settings.gitHubRepository)
+            : leadAsks.isEmpty ? controller.selection(for: settings.gitHubRepository) : leadAsks
         guard !numbers.isEmpty else { return showToast("Add pull requests to the queue first") }
         // What tasks propose, they propose for a train.
         let isForTrain = controller.taskAsks.contains { numbers.contains($0.number) }
@@ -394,7 +400,7 @@ extension NiruxShellView {
         let panel = MergeQueueConfirmationPanel(
             projectID: board.projectID, repository: settings.gitHubRepository, isDryRun: controller.isDryRun,
             numbers: numbers, dryRunReason: controller.dryRunReason, joinsRunningTrain: joins,
-            isLeadsAddition: joins && !leadAsks.isEmpty
+            isAskedByLead: !leadAsks.isEmpty
         )
         panel.onStart = { [weak self, weak panel] confirmation in
             guard let self, let panel else { return }
@@ -445,17 +451,34 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
-        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, askedBy: panel.isLeadsAddition ? .lead : .user)
-            : controller.start(confirmation) {
+        let isAskedByLead = panel.isAskedByLead || openMergeAsk(about: Set(confirmation.entries.map(\.number)), in: controller.key) != nil
+        if let refusal = startConfirmed(confirmation, askedByLead: isAskedByLead, in: controller) {
             return panel.showError(refusal.message)
         }
         if !controller.isDryRun {
             Self.noteQueueClick(.yes, confirmation.entries.map { ($0.number, $0.head) }, in: panel.repository, spaceID: panel.projectID)
         }
-        if confirmation.joinsRunningTrain { forecastNextTrain(controller) }
-        dismissedMergeQueueNotices.remove(MergeQueueKey(projectID: panel.projectID, repository: panel.repository))
+        settleMergeAsk(startedInSheet: confirmation, in: controller.key)
         panel.dismiss()
-        mergeQueueDidChange(projectID: panel.projectID)
+    }
+
+    /// Starts what the user confirmed, in the sheet or on a card, or adds it
+    /// to the train that runs. Returns why not, if it can't.
+    func startConfirmed(
+        _ confirmation: MergeQueue.Confirmation, askedByLead: Bool, in controller: MergeQueueController
+    ) -> MergeQueueController.StartRefusal? {
+        // The Lead hears of its queue's end; a list the user prepared stays theirs.
+        if askedByLead, !confirmation.joinsRunningTrain {
+            let numbers = confirmation.entries.map(\.number)
+            if controller.nextList.isLeads { controller.proposeSelection(numbers, repository: controller.queueRepository) }
+            leadQueueProposals[Self.queueProposalKey(controller.key)] = numbers
+        }
+        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, askedBy: askedByLead ? .lead : .user)
+            : controller.start(confirmation) { return refusal }
+        if confirmation.joinsRunningTrain { forecastNextTrain(controller) }
+        dismissedMergeQueueNotices.remove(controller.key)
+        mergeQueueDidChange(projectID: controller.projectID)
+        return nil
     }
 
     /// git's trial of what a running train's queue was just given: the

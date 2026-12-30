@@ -177,6 +177,7 @@ extension WorkspaceInfo {
     /// check only once no agent works (it may be fixing it).
     var cardState: SidebarCardState {
         if case .needsYou = waitingTask { return .waiting }
+        if ask != nil { return .waiting }
         let signals = columns.compactMap(\.attention)
         if signals.contains(.waiting) { return .waiting }
         if signals.contains(.error) { return .error }
@@ -194,13 +195,14 @@ extension WorkspaceInfo {
     /// noise).
     var attention: AttentionSignal? {
         let away = isActive ? nil : notification
-        return (columns.compactMap(\.attention) + [away].compactMap { $0 }).max()
+        return (columns.compactMap(\.attention) + [away, ask.map { _ in .waiting }].compactMap { $0 }).max()
     }
 
     /// An agent waits on the user or broke: the folded archived list
     /// lists the workspace anyway.
     var asksUser: Bool {
         if case .needsYou = waitingTask { return true }
+        if ask != nil { return true }
         if columns.contains(where: { $0.attention == .waiting || $0.attention == .error }) { return true }
         // Its agent stopped at the user's step: the row says Needs you.
         return currentPlanStep?.isForUser == true && rowSummary.mark == .needsYou

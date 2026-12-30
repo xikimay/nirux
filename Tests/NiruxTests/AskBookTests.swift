@@ -1,0 +1,86 @@
+import XCTest
+@testable import Nirux
+
+/// The asks of one space (docs/design/agreements.md, "The card"), without a
+/// window.
+final class AskBookTests: XCTestCase {
+    private static let asker = Ask.Asker(workspaceID: "w", agentUUID: "a")
+    private static let day: TimeInterval = 24 * 3600
+
+    private static func card(_ lines: String...) -> AskCard {
+        AskCard(
+            subject: Ask.Subject(kind: "lamp", scope: "hall"), verb: "wants to change", question: "Change the lamps?", text: "In the hall.",
+            lines: lines.map { AskCard.Line(id: $0, thing: String($0.prefix { $0 != "@" }), title: $0) }, yes: "Change"
+        )
+    }
+
+    private func ask(_ book: inout AskBook, _ card: AskCard, id: String, again: Bool = false, following: String? = nil, at time: TimeInterval = 0) -> AskOutcome {
+        book.ask(card, by: Self.asker, id: id, again: again, following: following, at: time)
+    }
+
+    func testANoHoldsForItsVersionNinetyDays() {
+        var book = AskBook([])
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "one"), .asked(inPlaceOf: []))
+        XCTAssertNotNil(book.answer("one", isYes: false, at: 10))
+        XCTAssertEqual(ask(&book, Self.card("dim@1", "paint@1"), id: "two", at: 20), .refused(lines: ["dim@1"], at: 10))
+        XCTAssertEqual(ask(&book, Self.card("dim@2"), id: "three", at: 20), .asked(inPlaceOf: []), "another version")
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "four", again: true, at: 30), .asked(inPlaceOf: ["dim@2"]), "the user brought it up")
+        XCTAssertNotNil(book.answer("four", isYes: true, at: 40))
+        book.settle("four", yes: [], no: [], at: 50)
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "five", at: 60), .asked(inPlaceOf: []), "their last word is a yes")
+        XCTAssertNotNil(book.answer("five", isYes: false, at: 70))
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "six", at: 70 + 91 * Self.day), .asked(inPlaceOf: []))
+    }
+
+    func testAnotherCardKeepsTheUsersTicks() {
+        var book = AskBook([])
+        XCTAssertEqual(ask(&book, Self.card("dim@1", "paint@1"), id: "one"), .asked(inPlaceOf: []))
+        book.tick("paint@1", of: "one")
+        XCTAssertEqual(ask(&book, Self.card("dim@1", "paint@1"), id: "two"), .alreadyAsked(since: 0), "their ticks make it no other card")
+        XCTAssertEqual(ask(&book, Self.card("dim@2", "paint@2"), id: "two", following: "one"), .asked(inPlaceOf: ["dim@1", "paint@1"]))
+        XCTAssertEqual(book["one"]?.end, .replaced)
+        let answered = book.answer("two", isYes: true, at: 10)
+        XCTAssertEqual(answered?.ask.yes, ["dim@2"])
+        XCTAssertEqual(answered?.ask.no, ["paint@2"], "its new version doesn't tick it again")
+        XCTAssertEqual(answered?.card.lines.map(\.id), ["dim@2"])
+    }
+
+    func testAYesNeedsATick() {
+        var book = AskBook([])
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "one"), .asked(inPlaceOf: []))
+        book.tick("dim@1", of: "one")
+        XCTAssertNil(book.answer("one", isYes: true, at: 10))
+        XCTAssertEqual(book.open.map(\.id), ["one"])
+    }
+
+    /// What the file says was agreed is a record: this run asks again.
+    func testAYesOfAnotherRunIsNone() {
+        var earlier = AskBook([])
+        XCTAssertEqual(ask(&earlier, Self.card("dim@1"), id: "one"), .asked(inPlaceOf: []))
+        XCTAssertNotNil(earlier.answer("one", isYes: true, at: 10))
+        XCTAssertEqual(ask(&earlier, Self.card("dim@1"), id: "two"), .alreadyAsked(since: 0), "its click is being followed")
+        XCTAssertEqual(ask(&earlier, Self.card("paint@1"), id: "two"), .beingAnswered(lines: ["dim@1"]), "it says nothing of this one")
+
+        var book = AskBook(earlier.asks)
+        XCTAssertEqual(book.clicked, [])
+        XCTAssertEqual(book.leftOver.map(\.id), ["one"])
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "two", again: true, following: "one", at: 20), .asked(inPlaceOf: []))
+        XCTAssertEqual(book.leftOver, [])
+        XCTAssertEqual(book.untold(at: 20), [], "asked again: the agent still waits for one answer")
+
+        var other = AskBook(earlier.asks)
+        XCTAssertEqual(ask(&other, Self.card("paint@1"), id: "two", at: 20), .asked(inPlaceOf: []))
+        XCTAssertEqual(other.untold(at: 20).map(\.id), ["one"], "not asked again: its agent hears of it")
+    }
+
+    func testOldEndsAreForgottenOpenOnesNever() {
+        var book = AskBook([])
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "one"), .asked(inPlaceOf: []))
+        XCTAssertNotNil(book.answer("one", isYes: false, at: 10))
+        XCTAssertEqual(ask(&book, Self.card("dim@2"), id: "two", at: 20), .asked(inPlaceOf: []))
+        book.prune(at: 20)
+        XCTAssertEqual(book.asks.map(\.id), ["one", "two"])
+        book.prune(at: 91 * Self.day)
+        XCTAssertEqual(book.asks.map(\.id), ["two"])
+    }
+}

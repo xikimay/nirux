@@ -8,6 +8,9 @@ final class NiruxShellView: NSView {
     /// The requests waiting for the user, the inbox and the callout (see
     /// NiruxShellView+Requests).
     let requestsState = RequestsState()
+    /// Nirux's own cards for the user (`openAsk`).
+    let asks = AsksState()
+    var mergeAsks = MergeAsks()
     var inspectingFinishedTasks = false
     /// The user's choice and the window's width (see `SidebarFold`).
     var sidebarFold = SidebarFold()
@@ -639,7 +642,12 @@ final class NiruxShellView: NSView {
             return takeTaskOutOfFeature(workspaceID, inSpace: activeProfileID)
         }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
+        sidebar.onAskClicked = { [weak self] taskID in
+            self?.openInbox(choosing: self?.requestsState.requests.first { $0.isAsk && $0.taskID == taskID })
+        }
+        asks.subjects[Self.mergeAskKind] = mergeAskSubject
         sidebar.header.onOpen = { [weak self] request in
+            if request.isAsk { return self?.openInbox(choosing: request) ?? () }
             self?.beginRequestWalk()
             self?.goToRequest(request)
             self?.sidebar.revealActiveRow()
@@ -793,6 +801,7 @@ final class NiruxShellView: NSView {
         refreshAsked(now: now)
         sweepMergeWaits(now: now)
         runTaskQueues(now: now)
+        followAsks()
         tellAskers(snapshot: snapshot)
         checkMissionWaits(snapshot: snapshot, now: now)
         refreshMetadata(snapshot: snapshot)

@@ -110,7 +110,7 @@ final class RequestCalloutView: NSView, GlassBacked {
         )
         guard let id = request?.id else { return arming.refresh([:]) }
         // On screen, or from the top: the "more" line below can come and go.
-        arming.refresh(card.answerButtons.reduce(into: [:]) { frames, entry in
+        arming.refresh(card.armedViews.reduce(into: [:]) { frames, entry in
             frames[RequestInboxView.armingKey(id, entry.key)] = RequestArming.place(of: entry.value, in: content)
         })
     }

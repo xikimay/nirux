@@ -3,6 +3,9 @@
 \* Models: Sources/Nirux/Model/AgreementLog.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+Agreements.swift
 \* Models: Sources/Nirux/Model/OwnAct.swift
+\* Models: Sources/Nirux/Model/AskStore.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+Asks.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+MergeAsks.swift
 \*
 \* One action an agent wants done on one object (merge a pull request, start a
 \* task), the user's answer to it, and what Nirux writes down about both.
@@ -41,8 +44,9 @@
 \* object exists (OwnActs.tla has a start's), two objects, two Macs, an intent that can't be written (held
 \* as a note is), the spaces' separate logs (read together).
 \*
-\* For the second step: a call GitHub refuses must give its yes back
-\* (LastNoSeen, checked without Cards only).
+\* The card itself, its click, and what a quit leaves of both are in Asks.tla.
+\* A call GitHub refuses gives its yes back when Nirux hears of it; when it
+\* quit meanwhile, a no said since still counts before that yes (LastNoSeen).
 EXTENDS Naturals
 
 CONSTANTS
@@ -360,8 +364,14 @@ Land ==
         /\ \/ /\ n < MaxActs /\ (calls[j] = head \/ Flaw = "NoPin")
               /\ n' = n + 1
               /\ world' = [world EXCEPT ![n + 1] = [head |-> head, by |-> "gate", id |-> j]]
-           \/ UNCHANGED <<n, world>>
-        /\ UNCHANGED <<head, listed, old, disk, app, shown, pend, gate, pass, reading, got, gotOld, bounds, truth>>
+              /\ UNCHANGED <<note, intent>>
+           \/ /\ UNCHANGED <<n, world>>
+              /\ IF app = "up" /\ gate = "waiting" /\ pass.id = j /\ pass.note # 0
+                 THEN /\ note' = [note EXCEPT ![pass.note].st = "kept"]
+                      /\ intent' = [intent EXCEPT ![j] = NoIntent]
+                 ELSE UNCHANGED <<note, intent>>
+        /\ UNCHANGED <<head, listed, old, ask, verdict, who, cursor, app, shown, pend, gate, pass, reading, got, gotOld,
+                       bounds, truth>>
 
 Outside ==
     /\ outs < MaxOutside /\ n < MaxActs
@@ -404,7 +414,9 @@ ReadApply ==
     /\ LET i == Min({x \in got : verdict[x] = "unseen"})
            h == world[i].head
            Mine == {j \in Passes : intent[j].head = h /\ (MaxActs = 1 \/ Flaw = "MatchesByVersion" \/ world[i].id = j)}
-           Backed == {j \in Mine : intent[j].note # 0 /\ note[intent[j].note].act = 0}
+           NoSince(j) == \E x \in Written : x > intent[j].note /\ note[x].kind = "no" /\ note[x].at < i
+           Backed == {j \in Mine : /\ intent[j].note # 0 /\ note[intent[j].note].act = 0
+                                   /\ ~NoSince(j) \/ Flaw \in {"EndsAtTheCall", "HidesTheNo"}}
            Before == {k \in Written : note[k].at < i \/ Flaw = "IgnoresTime"}
            Free == {k \in Before : note[k].act = 0}
            k == IF Backed # {} THEN intent[Min(Backed)].note
