@@ -132,8 +132,10 @@ enum NiruxMCPServer {
     private static let localToolNames = searchToolNames + [FlagKnowledgeTool.name, CIStatusTool.name]
 
     /// The app's, for every agent Nirux started, its space's team on or off.
-    private static let sharedToolNames = [KeepFactTool.name, SetupTool.name]
-    private static var sharedToolDefinitions: [[String: Any]] { [KeepFactTool.definition, SetupTool.definition] }
+    private static let sharedToolNames = [KeepFactTool.name, SetupTool.name, ChangeSetupTool.name]
+    private static var sharedToolDefinitions: [[String: Any]] {
+        [KeepFactTool.definition, SetupTool.definition, ChangeSetupTool.definition]
+    }
 
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
@@ -405,6 +407,8 @@ enum NiruxMCPServer {
             )
         case .stillWorking where name == LeadTools.dailyPass:
             return ToolResult(text: "Nirux is still reading GitHub: call daily_pass again in a minute, it reads the same window.", isError: true)
+        case .stillWorking where name == ChangeSetupTool.name:
+            return ToolResult(text: "Nirux is still at it: read_setup says in a moment what is set.", isError: true)
         case .stillWorking:
             return ToolResult(
                 text: "Nirux took the call but hasn't finished: it may still be doing it. Don't call again; "

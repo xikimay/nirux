@@ -353,6 +353,7 @@ extension NiruxShellView {
             SidebarWake(state: .held(hold), line: AgentWake(at: now, reason: RelaunchResume.continueText).line(.held(hold), when: ""))
         }
         info.kept = keptFact(of: workspace, now: now)
+        info.setupChange = setupChange(of: workspace, now: now)
         info.awaitedChecks = awaitedChecks(in: workspace, snapshot: snapshot, now: now).values.min()
         info.hasOwnWake = workspace.wake != nil
         info.watch = workspace.watch?.watchLine

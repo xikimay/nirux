@@ -554,6 +554,8 @@ struct WorkspaceInfo: Hashable {
     var dailyPassNote: String?
     /// What its agent just kept at the user's request.
     var kept: SidebarKeptFact?
+    /// What its agent just changed in Nirux's setup.
+    var setupChange: SidebarSetupChange?
     /// Its pull request's automatic follow-up, when the row says it.
     var followUp: SidebarFollowUp?
     /// What one of its agents waits for, its turn over.

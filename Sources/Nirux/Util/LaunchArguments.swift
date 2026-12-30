@@ -124,8 +124,8 @@ enum LaunchArguments {
                                                  ask, completed, reply, tell, receive (see the nirux-worktree skill).
           Nirux --keep-fact [conversation]       Keeps the fact on its standard input, which the user asked an agent to keep.
           Nirux --agent-tool <tool> [conversation]
-                                                 read_setup, or a kept agent's wake_me, ask_agent or answer_agent (with its
-                                                 conversation), its arguments on standard input.
+                                                 read_setup, change_setup, or a kept agent's wake_me, ask_agent or answer_agent
+                                                 (with its conversation), its arguments on standard input.
           Nirux --check-terminal-runtime         Checks that the terminal engine loads (release checks).
           Nirux --check-release-signature [app]  Checks a release's signature (release checks).
         Agents' hooks, status line and tools run it with --hook: not for direct use.

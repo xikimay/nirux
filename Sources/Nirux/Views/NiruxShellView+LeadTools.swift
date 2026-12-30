@@ -14,6 +14,7 @@ extension NiruxShellView {
         if request.tool == CIStatusTool.name { return noteChecksAsk(request, answer: answer) }
         if request.tool == KeepFactTool.name { return keepFact(request, answer: answer) }
         if request.tool == SetupTool.name { return readSetup(request, answer: answer) }
+        if request.tool == ChangeSetupTool.name { return changeSetup(request, answer: answer) }
         if let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isLead && !$0.isClosing }),
            caller.columns.contains(where: { $0.agentUUID == request.agentUUID }) {
             return handleTaskRequest(request, from: caller, answer: answer)
@@ -1099,8 +1100,8 @@ extension NiruxShellView {
         }
         guard mergeQueueQuit == nil else { return answer("Nirux is quitting.", true) }
         guard let settings = board.loaded(for: chosen.section)?.queueSettings, settings.gitHubRepository == chosen.gitHub else {
-            let problem = board.loaded(for: chosen.section)?.queueStartProblems.first ?? "Board Settings aren't set up for it yet."
-            return answer("\(chosen.name)'s merge queue can't start: \(problem) Tell the user.", true)
+            let problem = board.loaded(for: chosen.section)?.queueStartProblemForAgent ?? "Board Settings aren't set up for it yet. Tell the user."
+            return answer("\(chosen.name)'s merge queue can't start: \(problem)", true)
         }
         let reads = board.reads[chosen.section.id]
         if let reads {

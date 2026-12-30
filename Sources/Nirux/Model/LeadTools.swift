@@ -145,11 +145,11 @@ enum LeadTools {
 
     /// How long a call then waits for the answer: a task fetches origin
     /// and makes its worktree first; a clean-up asks GitHub, then git
-    /// deletes; the daily pass asks GitHub about each repository; deleting a
-    /// space waits for the user.
+    /// deletes; the daily pass asks GitHub about each repository; the setup
+    /// of a merge queue reads one; deleting a space waits for the user.
     static func workTimeout(for tool: String) -> TimeInterval {
         if tool == dailyPass { return 150 }
-        return [startTask, SquadTools.createSquad, closeTask, queueMerge, deleteSpace, TaskTools.queuePullRequest].contains(tool) ? 300 : 30
+        return [startTask, SquadTools.createSquad, closeTask, queueMerge, deleteSpace, TaskTools.queuePullRequest, ChangeSetupTool.name].contains(tool) ? 300 : 30
     }
 
     static var agentProperties: [String: Any] {
@@ -862,6 +862,9 @@ enum LeadTools {
             return spaceToolProblem(tool: tool, arguments: arguments)
         case KeepFactTool.name:
             guard case .failure(let problem) = KeepFactTool.parse(arguments) else { return nil }
+            return problem.message
+        case ChangeSetupTool.name:
+            guard case .failure(let problem) = ChangeSetupTool.parse(arguments) else { return nil }
             return problem.message
         case _ where ResidentTools.names.contains(tool):
             return ResidentTools.argumentProblem(tool, arguments)

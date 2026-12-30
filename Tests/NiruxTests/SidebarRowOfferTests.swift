@@ -114,6 +114,13 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(kept(task([silent])).corner?.title, "Interrupt")
     }
 
+    func testWhatAnAgentSetUpIsSaidWithItsUndo() {
+        var info = task([column(0, .working)])
+        info.setupChange = SidebarSetupChange(id: "c-1", title: "Merge queue of widgets", explanation: "", others: 1)
+        XCTAssertEqual(layout(info).sentence?.whole, "Working · Set up: Merge queue of widgets and 1 more")
+        XCTAssertEqual(layout(info).corner?.action, .undoSetup(change: "c-1"))
+    }
+
     /// A question comes first: the row keeps its own buttons, and the menu the rest.
     func testAnAskingRowOffersTheRestInItsMenu() throws {
         var asking = column(1, .needsAttention, reason: .turnFinished)
