@@ -836,8 +836,25 @@ final class NewTaskFlowTests: UIFlowTestCase {
     /// Set Up Nirux alone: the project gets its space first, which its agent
     /// then reads.
     func testTheFirstRunScreenSetsUpNiruxForAProject() throws {
+        try setUpNiruxFromTheFirstRunScreen(in: { _ in })
+    }
+
+    /// In the project's folder, not its space's default one.
+    func testTheFirstRunScreenSetsUpNiruxInTheProjectsFolder() throws {
+        try setUpNiruxFromTheFirstRunScreen { harness in
+            try FileManager.default.createDirectory(atPath: harness.root + "/other/.git", withIntermediateDirectories: true)
+            harness.shell.workspaceStore.createProfile(named: "repo", anchors: [
+                SpaceAnchor(kind: .gitRepository(commonDir: harness.root + "/other/.git"), name: "other", isDefault: true),
+                SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo")
+            ], select: false)
+        }
+    }
+
+    private func setUpNiruxFromTheFirstRunScreen(in makeSpaces: @MainActor (UIFlowHarness) throws -> Void) throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
+            try makeSpaces(harness)
+            let spaces = shell.profiles.map(\.id)
             shell.sideEffects.firstRunScan = { _, found in
                 found(FirstRunScan(installedAgents: [.claude], conversations: [], repositories: [], runningAgents: 0))
             }
@@ -849,13 +866,14 @@ final class NewTaskFlowTests: UIFlowTestCase {
             hello.tiles[0].performClick(nil)
             harness.waitUntil("its first tasks") { !hello.taskRows.isEmpty }
             for row in hello.taskRows where row.suggestion != .setUpNirux { row.checkbox.performClick(nil) }
-            XCTAssertEqual(shell.profiles.map(\.id), [WorkspaceProfile.defaultID], "no space before Launch")
+            XCTAssertEqual(shell.profiles.map(\.id), spaces, "no new space before Launch")
             hello.launchButton.performClick(nil)
             harness.waitUntil("the screen gone") { shell.firstRunHello == nil }
             XCTAssertEqual(harness.agentLaunches.count, 1)
-            let space = try XCTUnwrap(shell.profiles.first { $0.name == "repo" }, "a space born from the repository")
-            XCTAssertEqual(shell.workspaces.filter { $0.profileID == space.id }.map(\.title), ["Set Up Nirux"])
-            XCTAssertEqual(shell.activeProfileID, space.id)
+            let named = shell.profiles.filter { $0.name == "repo" }
+            XCTAssertEqual(named.map(\.id), [shell.activeProfileID], "the space that has it, else one born from it")
+            XCTAssertEqual(shell.workspaces.filter { $0.profileID == shell.activeProfileID }.map(\.title), ["Set Up Nirux"])
+            XCTAssertEqual(shell.activeWorkspace?.cwd.comparablePath, harness.repo.comparablePath)
         }
     }
 

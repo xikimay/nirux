@@ -117,7 +117,9 @@ extension NiruxShellView {
         completion: @escaping @MainActor @Sendable (NewTaskPanel.Outcome) -> Void
     ) {
         if task == .setUpNirux {
-            setUpNirux(with: project.agent, inSpace: openingSpace(of: project.repository, fromSpace: project.spaceID))
+            setUpNirux(
+                with: project.agent, inSpace: openingSpace(of: project.repository, fromSpace: project.spaceID), folder: project.repository.folder
+            )
             return completion(.opened)
         }
         let suggested = NewTask.suggestedBranch(description: task.description, templateName: nil)

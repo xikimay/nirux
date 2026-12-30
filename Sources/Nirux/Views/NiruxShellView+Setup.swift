@@ -15,10 +15,10 @@ extension NiruxShellView {
         setUpNirux(with: agent, inSpace: activeProfileID)
     }
 
-    /// `TaskSuggestion.setUpNirux` in a workspace of its own, in the space's
-    /// folder. Pressed again, goes back to it while its agent starts, runs or
-    /// waits to resume.
-    func setUpNirux(with agent: CodingAgent, inSpace spaceID: String) {
+    /// `TaskSuggestion.setUpNirux` in a workspace of its own, in `folder`, else
+    /// the space's. Pressed again, goes back to it while its agent starts, runs
+    /// or waits to resume.
+    func setUpNirux(with agent: CodingAgent, inSpace spaceID: String, folder: String? = nil) {
         let setUp = TaskSuggestion.setUpNirux
         let snapshot = ProcessSnapshot()
         if let session = workspaces.first(where: { workspace in
@@ -28,7 +28,7 @@ extension NiruxShellView {
             openWorkspace(id: session.id)
             return
         }
-        addWorkspace(title: setUp.title, profileID: spaceID)
+        addWorkspace(title: setUp.title, cwd: folder, profileID: spaceID)
         guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex],
               let launch = Self.launch(of: agent, resume: nil, in: workspace) else { return }
         let command = freshAgentCommand(
