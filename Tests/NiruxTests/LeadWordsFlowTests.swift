@@ -148,6 +148,7 @@ final class LeadWordsFlowTests: UIFlowTestCase {
             sheet = try XCTUnwrap(shell.showNewPanel())
             XCTAssertEqual(sheet.descriptionView.string, "Half an idea")
             XCTAssertEqual(lead.workspace.wordsToGive, [])
+            XCTAssertEqual(shell.pendingLeadNotices.filter(\.isFromUser), [], "never typed as well")
         }
     }
 

@@ -52,6 +52,27 @@
 \*   it, and a crash before that sends the mail again, claimed or typed, as in
 \*   _Buggy_TypedStoreFails.
 \* Not modeled for it either: a squad closed, then brought back by Undo.
+\*
+\* Nor the user's own words to a Lead, sent with ⌘N (docs/design/spaces.md):
+\* they travel as a Lead's notice too (isFromUser) and change no step of a
+\* Mission message. Their store is wordsToGive, on the Lead's workspace in
+\* state.json, where they are pending until noteTaken:
+\* - No hook gets them (typeLeadNotices tells leaveToHook so): place stays
+\*   "none", and only the typing steps hold for them.
+\* - They never expire. Every pass queues the Lead's oldest again
+\*   (queueLeadWords), after a relaunch too, unless they are being typed or
+\*   handed to its Codex.
+\* - While a question its claude ended a turn on shows, nothing is typed
+\*   (holds): a wait like the one for a free prompt.
+\* - Once no Lead can take them, or when its agent ends before Enter, they go
+\*   back to the space's next ⌘N sheet (giveBackWords), out of the store and
+\*   the queue in one step of the main thread: a withdrawal, which no pass
+\*   types after. It leaves those being typed, but for a Lead that closes: the
+\*   sheet may then show what the Lead just read.
+\* - noteTaken saves after Enter, as TypeRecord. A crash before it types them
+\*   again, as in _Buggy_TypingCrash, and so does one after a save that
+\*   failed, as in _Buggy_TypedStoreFails. From a backup, which may hold what
+\*   the Lead has read since, they go to the sheet, not to the Lead.
 EXTENDS Naturals
 
 CONSTANTS

@@ -69,6 +69,7 @@ extension NiruxShellView {
         let unread = lead.wordsToGive.filter(isUnread)
         guard !unread.isEmpty else { return }
         lead.wordsToGive.removeAll(where: unread.contains)
+        pendingLeadNotices.removeAll { notice in unread.contains { $0.id == notice.id } }
         newTaskDrafts[lead.profileID, default: []] += unread.map(\.text)
     }
 
