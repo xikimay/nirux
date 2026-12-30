@@ -807,8 +807,8 @@ extension NiruxShellView {
             let hasHooks = hooksReadBeforeTyping()
             let enteredAt = pty.lastEnter(since: typedAt)
             let end: PasteEnd = enteredAt != nil && enteredAt == pressedAt ? .unconfirmed : .left
-            // At rest, an earlier Enter than the last may be the one Claude took.
-            firstEnter = isClaudeAtRest ? firstEnter ?? enteredAt : enteredAt
+            // The agent may have taken an earlier Enter than the last.
+            firstEnter = firstEnter ?? enteredAt
             if let enteredAt, let firstEnter {
                 // Words typed since went with it.
                 guard pty.lastTextInputAt <= typedAt || pty.lastTextInputAt > enteredAt else { return .left }
@@ -826,10 +826,11 @@ extension NiruxShellView {
                 guard isOpen(snapshot), !PtySession.sessionRecord(of: process).showsWait(of: process), pty.lastDraftInputAt <= enteredAt ?? typedAt,
                       pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot) else { return end }
                 if hasHooks, isWhole == true, isShown || isLate {
-                    guard pty.submitPastedPrompt(keepingInFront: process) else { return end }
+                    guard pty.submitPastedPrompt(keepingInFront: process, isAgain: enteredAt != nil) else { return end }
                     // At work, Codex says nothing of a message until it reads it (`directActivity`).
                     if isMidTurn, front.interactiveAgent == .codex { return .taken(at: pty.lastInputAt) }
                     pressedAt = pty.lastInputAt
+                    firstEnter = firstEnter ?? pressedAt
                     if enteredAt == nil { limit = now + pty.promptPatience }
                 }
             }

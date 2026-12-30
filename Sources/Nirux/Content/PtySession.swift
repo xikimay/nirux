@@ -784,10 +784,11 @@ final class PtySession: @unchecked Sendable {
         }
     }
 
+    /// `isAgain`: the same message, whose last Enter did nothing.
     @discardableResult
-    func submitPastedPrompt(keepingInFront process: ProcessInstance) -> Bool {
+    func submitPastedPrompt(keepingInFront process: ProcessInstance, isAgain: Bool = false) -> Bool {
         let enter: UInt8 = 13
-        let isTold = tellUserMessage(nil)
+        let isTold = !isAgain && tellUserMessage(nil)
         guard press(enter, keepingInFront: process) else { return false }
         state.machine.notePromptFromUser()
         state.noteTypedInput(Data([enter]), isTold: isTold, sendsPaste: true)

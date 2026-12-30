@@ -6067,6 +6067,12 @@ final class DirectMidTurnFlowTests: XCTestCase {
             try withClaudeAtWork { turn in
                 try rest(turn)
                 turn.pty.enterPatience = 0.5
+                var told = 0
+                let tell = turn.pty.onUserMessage
+                turn.pty.onUserMessage = {
+                    told += 1
+                    tell?($0)
+                }
                 try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
                 turn.cloud.directText = Self.text
                 enters(turn)
@@ -6078,7 +6084,21 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
                 XCTAssertNil(turn.shell.toast)
                 XCTAssertFalse(turn.pty.hasPromptDraft, "nothing holds the next message")
+                XCTAssertEqual(told, 1, "one message")
             }
+        }
+    }
+
+    /// The user presses Enter at the prompt the message just left.
+    func testAnEnterOnTheMacAfterwardsHidesNothing() throws {
+        try withClaudeAtWork { turn in
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
+            turn.cloud.directText = Self.text
+            enters(turn)
+            let sentAt = turn.pty.lastInputAt
+            turn.pty.sendRaw("\r")
+            try submitTyped(in: turn.column, turn.shell, at: sentAt + 0.001)
+            poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
         }
     }
 
