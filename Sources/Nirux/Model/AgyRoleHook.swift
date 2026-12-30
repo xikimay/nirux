@@ -42,6 +42,6 @@ enum AgyRoleHook {
         guard FileManager.default.fileExists(atPath: told.deletingLastPathComponent().path),
               (try? Data().write(to: told, options: .withoutOverwriting)) != nil,
               payload["rootConversationId"] as? String ?? conversation == conversation else { return answer }
-        return AgyMessageHook.adding([["systemMessage": ["systemMessage": ResidentToolCLI.instructions(for: conversation)]]], to: answer)
+        return AgyMessageHook.adding([["systemMessage": ["systemMessage": AgentToolCLI.instructions(for: conversation)]]], to: answer)
     }
 }

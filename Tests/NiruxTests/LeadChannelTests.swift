@@ -93,12 +93,13 @@ final class LeadChannelTests: XCTestCase {
         return (process, output)
     }
 
-    /// A kept Antigravity agent's tools, as the commands it is told.
+    /// A kept Antigravity agent's tools, as the commands it is told, and those
+    /// that name no conversation.
     @MainActor
-    func testAKeptAgentsToolsRunFromTheCommandLine() throws {
-        let conversation = UUID().uuidString.lowercased()
-        for tool in ResidentTools.names {
-            let command = ResidentToolCLI.command(tool, for: conversation, executablePath: try niruxExecutable())
+    func testToolsRunFromTheCommandLine() throws {
+        let given = UUID().uuidString.lowercased()
+        for (tool, conversation) in ResidentTools.names.map({ ($0, given) }) + AgentToolCLI.terminalTools.map({ ($0, String?.none) }) {
+            let command = AgentToolCLI.command(tool, for: conversation, executablePath: try niruxExecutable())
             let example = try XCTUnwrap(command.split(separator: "\n").first { $0.hasPrefix("{") }).replacingOccurrences(of: "…", with: "it's $5")
             let (process, output) = try start(command, example)
             var requests: [LeadChannel.Request] = []
@@ -114,10 +115,12 @@ final class LeadChannelTests: XCTestCase {
             process.waitUntilExit()
             XCTAssertEqual(process.terminationStatus, 0)
         }
-        // Another tool of Nirux's isn't one of them.
-        let refused = try start(ResidentToolCLI.command("start_task", for: conversation, executablePath: try niruxExecutable()), "{}").process
-        refused.waitUntilExit()
-        XCTAssertEqual(refused.terminationStatus, 2)
+        // Another tool of Nirux's isn't one of them; a kept agent's names its conversation.
+        for (tool, conversation) in [("start_task", given), ("start_task", nil), (ResidentTools.wakeMe, nil)] {
+            let refused = try start(AgentToolCLI.command(tool, for: conversation, executablePath: try niruxExecutable()), "{}").process
+            refused.waitUntilExit()
+            XCTAssertEqual(refused.terminationStatus, 2, tool)
+        }
         XCTAssertEqual(LeadChannel.takeRequests(stateDirectory: stateDirectory).count, 0)
     }
 
