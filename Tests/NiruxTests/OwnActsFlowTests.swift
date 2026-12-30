@@ -168,6 +168,10 @@ final class OwnActsFlowTests: XCTestCase {
             _ = try call(PlanTools.checkPlanLine, ["line": bulb], lead: lead, in: harness)
             harness.waitUntil("the planned session", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Order the bulb" } }
             XCTAssertTrue(try subtitle(of: "Started “Order the bulb”", in: harness).hasPrefix("Nirux can’t tell whether you asked for it · "))
+            _ = try call(PlanTools.addToPlan, ["kind": "session", "title": "Clean the lens"], lead: lead, in: harness)
+            let lens = try XCTUnwrap(Plan.Store(spaceID: lead.space)?.load().plan.lines.first { $0.title == "Clean the lens" }?.id)
+            _ = try call(LeadTools.startTask, ["description": "Clean the lens", "repo": "none", "plan_line": lens], lead: lead, in: harness)
+            XCTAssertTrue(try subtitle(of: "Started “Clean the lens”", in: harness).hasPrefix("Nirux can’t tell whether you asked for it · "))
         }
     }
 

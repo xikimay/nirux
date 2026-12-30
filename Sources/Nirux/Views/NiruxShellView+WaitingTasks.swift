@@ -177,12 +177,11 @@ extension NiruxShellView {
             return failWaitingTask(task, reason: "Couldn’t link the task to the space’s Lead. Check the worktree at \(created.path)")
         }
         let decision = decideSpace(identity: created.identity, parentWorkspaceID: task.id, startedFromSpaceID: task.profileID)
-        let asked = task.waitingStart?.pendingStart.map {
-            NewTask.askedNames(title: $0.options?.title, description: $0.description, branch: $0.suggestedBranch)
-        } ?? []
+        let start = task.waitingStart?.pendingStart
+        let asked = start.map { NewTask.askedNames(title: $0.options?.title, description: $0.description, branch: $0.suggestedBranch) } ?? []
         OwnAct(
             kind: .start, title: task.title, names: [request.name, created.checkedOutBranch ?? request.name] + asked, workspaceID: task.id,
-            spaceID: task.profileID, call: call
+            spaceID: task.profileID, call: start?.isPlanned == false ? call : call?.fromAPlan
         ).note()
         task.mergeWaits.removeAll { $0.pendingStart != nil }
         task.beginTask(at: created.workingDirectory, mission: mission)

@@ -124,6 +124,7 @@ final class WaitingTaskFlowTests: XCTestCase {
             let starts = AgreementLog.shared.lines.load(spaceID: lead.space).compactMap { if case .act(let act) = $0 { act } else { nil } }
             XCTAssertEqual(starts.map(\.title), [task.title])
             XCTAssertEqual(starts.first?.decidedAt, waiting.createdAt, "judged on the call, not on the merge")
+            XCTAssertNil(starts.first?.since, "the user may have asked for it in the product’s list")
             let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == restored.missionID })
             XCTAssertEqual(mission.parentWorkspaceID, lead.workspace.id)
             XCTAssertEqual(mission.childWorkspaceID, task.id)

@@ -112,6 +112,8 @@ extension NiruxShellView {
         let description = LeadTools.string(arguments, "description") ?? ""
         let planLine = LeadTools.string(arguments, "plan_line")
         if let planLine, let problem = plannedSessionProblem(planLine, inSpace: space.id) { return answer(problem, true) }
+        let isPlanned = planLine != nil || product != nil
+        let call = isPlanned ? call.fromAPlan : call
         let repositories = newTaskRepositories(of: space)
         let repository: NewTaskPanel.Repository?
         var asksNoRepository = false
@@ -159,7 +161,8 @@ extension NiruxShellView {
                 if let templateName, template == nil { return answer("No template named “\(templateName)”.", true) }
                 let pending = MergeWait.PendingStart(description: description, repositoryKey: repository.key,
                                                      repository: repository.name, template: template,
-                                                     selection: arguments["agent"] != nil || selection.model != nil ? selection : nil, options: options)
+                                                     selection: arguments["agent"] != nil || selection.model != nil ? selection : nil, options: options,
+                                                     isPlanned: isPlanned)
                 return self.queueWaitingTask(pending, after: after, planLine: planLine, in: space, call: call, answer: answer)
             }
             let folder = newTaskFolder(named: options.title ?? description, in: repository, info: info)

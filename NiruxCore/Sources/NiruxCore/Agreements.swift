@@ -42,6 +42,9 @@ public enum Agreement {
         public static func toStart(at time: TimeInterval, by workspaceID: String?) -> Call {
             Call(at: time, by: workspaceID, since: time - Act.startWindow)
         }
+
+        /// Of a task from the day plan or the product's list: the user may have asked for it there, which leaves no note.
+        public var fromAPlan: Call { Call(at: at, by: workspaceID, since: nil) }
     }
 
     /// What Nirux does itself, for an agent or the user: it starts a task, or

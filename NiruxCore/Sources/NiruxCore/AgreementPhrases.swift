@@ -16,7 +16,7 @@ enum AgreementPhrases {
               !message.contains(where: { TurnProse.endsWithQuestionMark(String($0)) }) else { return .other }
         let act = if case .toAct(let asked) = question { asked.kind } else { Agreement.Act.Kind?.none }
         let verbs = act.map { $0 == .start ? starts : cleanups } ?? merges
-        let known = act == nil ? known : known.union(verbs).union(["up"])
+        let known = act == nil ? known : known.union(verbs).union(taskNouns)
         let words = folded(message).replacingOccurrences(of: "'", with: "").split { !$0.isLetter && !$0.isNumber }
             .map { heldLetterReleased($0, known: known) }
         guard !words.isEmpty, words.allSatisfy(known.contains) else { return .other }
@@ -30,9 +30,10 @@ enum AgreementPhrases {
         if says(negations, halts) { return .other }
         func at(_ index: Int) -> String { words.indices.contains(index) ? words[index] : "" }
         let named = words.indices.filter { merges.contains(words[$0]) || verbs.contains(words[$0]) }
-        // "Don't merge", "merge pas", "stop the merge queue".
+        // "Don't merge", "merge pas" but not "start, don't merge", "stop the merge queue" but not "don't merge, start it".
         let refused = named.reduce(into: Set<Int>()) { refused, index in
-            if negations.contains(at(index - 1)) || negations.contains(at(index + 1)) || refused.contains(index - 1)
+            if negations.contains(at(index - 1)) || negations.contains(at(index + 1)) && !named.contains(index + 2)
+                || refused.contains(index - 1) && merges.contains(words[index])
                 || articles.contains(at(index - 1)) && halts.contains(at(index - 2)) { refused.insert(index) }
         }
         // "Don't merge it, queue it" is no no.
@@ -125,7 +126,8 @@ enum AgreementPhrases {
     private static let gerunds = group("merging landing queueing queuing shipping merges")
     /// Said of a task only when the question asked to start or clean one up.
     private static let starts = group("start begin launch lance lancez demarre demarrez")
-    private static let cleanups = group("clean cleanup nettoie nettoyez")
+    private static let cleanups = group("clean cleanup nettoie nettoyez remove delete supprime supprimez")
+    private static let taskNouns = group("up task tasks worktree worktrees branch branches tache taches branche")
     /// "Do it": a merge only as an answer.
     private static let acts = group("do faccia faz")
     private static let articles = group("the this that all la le el der den das")

@@ -65,7 +65,7 @@ GitHub doesn't list them: Nirux does them, and its log is all there is. They dif
 - a start has nothing before it, so its go always comes earlier. Nirux takes the day before the call: long enough for "do the lamp next" in the morning, short enough for the list to say something. "None" is worded as what Nirux knows: "No word from you in the day before";
 - a cleanup counts from the call that started its task: "No word from you since the task began".
 
-When Nirux doesn't know that moment (an old or imported task), or can't tell who decided (a planned session a checked line releases, which the user may have written or checked), the verdict is unclear, never "none" or "for something else".
+When Nirux doesn't know that moment (an old or imported task), or can't tell who decided (a planned session or a product task, which the user may have added or checked themselves, with no message to note), the verdict is unclear, never "none" or "for something else".
 
 **Which questions.** Few wordings, in English and French: start or launch, clean up, remove or delete the worktree, and nothing else around the names. "Shall I start “Dim the lamp” with Codex?" or "Shall I close “Dim the lamp”?" are not among them: closing a row may keep its files. A yes to them reads as a message. `AgreementPhrases` has the list, and each wording a test.
 
@@ -83,6 +83,7 @@ A start is written just before its workspace opens, once its worktree or folder 
 | --- | --- |
 | `Cmd+N`, a sub-task, an agent's proposal, a planned session or a product task started from the sheet; New Squad…; a first task; a paired iPhone | the user's click |
 | `start_task` and `create_squad`, by a Lead or a task's agent | the call |
+| `start_task` for a planned session or a product task | the call; never "none" |
 | a waiting task, started by itself or by `set_task_after` | the call that queued it, or that call |
 | a waiting task's Start Now | the user's click |
 | a planned session a checked line releases | the line, when it was written; never "none" |

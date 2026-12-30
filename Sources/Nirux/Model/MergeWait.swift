@@ -47,6 +47,8 @@ struct MergeWait: Codable, Equatable, Sendable {
         let template: TaskTemplates.Template?
         var selection: TaskAgentSelection? = nil
         var options: NewTask.StartOptions? = nil
+        /// It came from the day plan or the product's list. Nil: an older Nirux queued it.
+        var isPlanned: Bool? = nil
 
         var suggestedBranch: String {
             options?.branch ?? NewTask.suggestedBranch(description: description, title: options?.title, templateName: template?.name)

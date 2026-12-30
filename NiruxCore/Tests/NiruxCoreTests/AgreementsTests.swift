@@ -546,7 +546,8 @@ struct AgreementPhrasesTests {
     @Test(arguments: [
         ("yes", .yes), ("ok go", .yes), ("start it", .yes), ("vas-y, lance", .yes), ("do both", .yes), ("no", .no), ("stop", .no), ("not yet", .no),
         ("don't start it", .no), ("ne lance pas", .no), ("no, start it", .other), ("don't wait, start it", .other), ("merge it", .other),
-        ("start the shade first", .other), ("yes with Codex", .other), ("clean up", .other), ("start it?", .other),
+        ("don't start the task", .no), ("don't merge, start it", .other), ("stop the merge, start it", .other), ("start, don't merge", .other),
+        ("merge pas, lance", .other), ("start the shade first", .other), ("yes with Codex", .other), ("clean up", .other), ("start it?", .other),
     ] as [(String, Agreement.Word)])
     func anAnswerToAStart(message: String, expected: Agreement.Word) {
         #expect(word(message, answering: .toAct(.init(.start, ["dim the lamp"]))) == expected)
@@ -554,6 +555,7 @@ struct AgreementPhrasesTests {
 
     @Test(arguments: [
         ("yes clean it up", .yes), ("nettoie", .yes), ("don't clean up", .no), ("start it", .other),
+        ("yes, delete it", .yes), ("don't delete the worktree", .no), ("supprime pas", .no), ("don't merge, clean it up", .other),
     ] as [(String, Agreement.Word)])
     func anAnswerToACleanup(message: String, expected: Agreement.Word) {
         #expect(word(message, answering: .toAct(.init(.cleanup, ["dim the lamp"]))) == expected)
