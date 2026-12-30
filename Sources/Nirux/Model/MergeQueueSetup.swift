@@ -120,13 +120,14 @@ struct MergeQueueSetup: Equatable, Sendable {
         return name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
     }
 
-    /// Those green on each of them.
-    var alwaysGreen: [String] {
-        seen.filter { name in
-            merged.allSatisfy { pullRequest in
-                let runs = pullRequest.runs(of: name)
-                return !runs.isEmpty && runs.allSatisfy { $0.result == .success }
-            }
+    var alwaysGreen: [String] { seen.filter(isAlwaysGreen) }
+
+    /// On each of them, as the queue reads it: GitHub takes a skipped or
+    /// neutral check for green, the queue doesn't.
+    private func isAlwaysGreen(_ name: String) -> Bool {
+        merged.allSatisfy { pullRequest in
+            let runs = pullRequest.runs(of: name)
+            return !runs.isEmpty && runs.allSatisfy { $0.result == .success }
         }
     }
 
@@ -138,11 +139,6 @@ struct MergeQueueSetup: Equatable, Sendable {
 
     /// Required too, and seen as neither.
     var requiredUnseen: [String] { required.filter { !hasRun($0) && !requiredStatuses.contains($0) } }
-
-    /// GitHub takes a skipped or neutral check for green; the queue doesn't.
-    private func isSometimesSkipped(_ name: String) -> Bool {
-        merged.contains { $0.runs(of: name).contains { [.skipped, .neutral].contains($0.result) } }
-    }
 
     /// The checks the queue starts with when the user chose none.
     var defaultChecks: [String] { requiredRuns.isEmpty ? alwaysGreen : requiredRuns }
@@ -212,7 +208,7 @@ struct MergeQueueSetup: Equatable, Sendable {
         let source = !requiredRuns.isEmpty ? "GitHub requires them"
             : (required.isEmpty && !unread.contains(.rulesets) ? "GitHub requires none: " : "") + "these were green on each of the last \(merged.count) pull requests merged there"
         let unseen = requiredUnseen.filter { !config.requiredChecks.contains($0) }
-        let skipped = config.requiredChecks.filter(isSometimesSkipped)
+        let unsteady = config.requiredChecks.filter { !isAlwaysGreen($0) }
         let method = !mergeMethods.contains(config.mergeMethod) ? ", which GitHub refuses on \(baseBranch): the user picks another in Space Settings › Board"
             : ""
         let after = switch config.postMergeWorkflow {
@@ -228,8 +224,8 @@ struct MergeQueueSetup: Equatable, Sendable {
             "- Repository: \(config.repository ?? ""), base branch \(config.baseBranch ?? "")",
             "- Checks that must be green before a merge: \(config.requiredChecks.joined(separator: ", "))"
                 + (config.requiredChecks == defaultChecks ? " (\(source))" : ""),
-            skipped.isEmpty ? nil : "- Skipped on some of the last \(merged.count): \(skipped.joined(separator: ", ")). GitHub merges such a pull request, "
-                + "this queue stops on it: tell the user",
+            unsteady.isEmpty ? nil : "- Not green on each of the last \(merged.count) (skipped, failed or not run): \(unsteady.joined(separator: ", ")). "
+                + "The queue stops on such a pull request, even one GitHub would merge: tell the user",
             requiredStatuses.isEmpty ? nil : "- Left out: \(requiredStatuses.joined(separator: ", ")), a commit status, which only GitHub waits for",
             unseen.isEmpty ? nil : "- Left out: \(unseen.joined(separator: ", ")), which GitHub requires but which ran on none of the last "
                 + "\(merged.count) pull requests merged there. If it is a check run, not a commit status, call again with it in checks",
