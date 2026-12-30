@@ -322,7 +322,9 @@ final class NiruxShellView: NSView {
     /// (`queue_merge`), by `<space id> <owner/name>`: the Lead hears of the
     /// end of a queue the user started from it.
     var leadQueueProposals: [String: [Int]] = [:]
-    var pendingLeadQueueStarts: Set<MergeQueueKey> = []
+    var pendingQueuePreflights: Set<MergeQueueKey> = []
+    /// The queues tasks wait for that couldn't leave (`runTaskQueues`).
+    var taskQueueHolds: [MergeQueueKey: TaskQueueHold] = [:]
     /// The rules each space's Lead proposed, by space id, read from
     /// RuleProposalStore once and kept current by the app's own changes
     /// (the sidebar asks several times a second).
@@ -788,6 +790,7 @@ final class NiruxShellView: NSView {
         refreshProductEvidence()
         refreshAskedRuns(now: now)
         sweepMergeWaits(now: now)
+        runTaskQueues(now: now)
         tellAskers(snapshot: snapshot)
         checkMissionWaits(snapshot: snapshot, now: now)
         refreshMetadata(snapshot: snapshot)

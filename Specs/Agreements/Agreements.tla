@@ -25,7 +25,8 @@
 \*   its head. The queue's own branch updates keep the version: its intent names
 \*   every head it made from the confirmed one. It names no yes (Pass): GitHub can
 \*   refuse the call, so every word up to the merge counts.
-\* - what GitHub refused is written too, only to say who merged later.
+\* - what GitHub refused is written too, only to say who merged later. So is
+\*   that the pull request's own task queued it: shown, never judged on.
 \* - a message is read for one pull request: a yes or a no to a question that
 \*   names others is, for this one, only "wrote something".
 \* - the list is read when the user opens it: Reads is fair because they can.

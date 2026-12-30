@@ -249,7 +249,7 @@ final class MergeQueueBoardTests: XCTestCase {
     @MainActor
     func testAQuitLeavesTheListAsItWasUnlessItGivesUpOnTheQueue() {
         let queue = controller()
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], cadence: .standard, startedByLead: true))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], cadence: .standard, by: .lead))
         queue.stop(quitting: true)
         MergeQueueController.waitForFiles()
         XCTAssertEqual(controller().selection, [7])
@@ -541,12 +541,12 @@ final class MergeQueueBoardTests: XCTestCase {
                                                      allowWithoutLocalReview: true))
         }
         XCTAssertNil(group.leadStartRefusal(confirmation: MergeQueue.confirmation(group), numbers: [1225, 1227, 1226], cadence: .train))
-        XCTAssertNil(queue.startFromLead(reading([1225, 1227]), numbers: [1225, 1227], cadence: .train))
+        XCTAssertNil(queue.startUnattended(reading([1225, 1227]), numbers: [1225, 1227], cadence: .train))
         var uncertain = reading([1226])
         uncertain.candidates[0].details?.allPathsKnown = false
-        XCTAssertNotNil(queue.addFromLead(uncertain, numbers: [1226]))
+        XCTAssertNotNil(queue.addUnattended(uncertain, numbers: [1226]))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1227])
-        XCTAssertNil(queue.addFromLead(reading([1226]), numbers: [1226]))
+        XCTAssertNil(queue.addUnattended(reading([1226]), numbers: [1226]))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1227, 1226])
     }
 
@@ -606,8 +606,8 @@ final class MergeQueueBoardTests: XCTestCase {
         let queue = controller(FakeQueueClient(world: world))
         defer { queue.stop() }
         XCTAssertNil(small.leadStartRefusal(confirmation: MergeQueue.confirmation(small), numbers: [1231], cadence: .train))
-        XCTAssertNil(queue.startFromLead(group, numbers: [1225, 1231, 1227], cadence: .train))
-        XCTAssertNil(queue.addFromLead(addition, numbers: [1226]))
+        XCTAssertNil(queue.startUnattended(group, numbers: [1225, 1231, 1227], cadence: .train))
+        XCTAssertNil(queue.addUnattended(addition, numbers: [1226]))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1231, 1227, 1226])
     }
 

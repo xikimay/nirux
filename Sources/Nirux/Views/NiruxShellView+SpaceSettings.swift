@@ -183,6 +183,10 @@ extension NiruxShellView {
             self?.changeSpaceDefaults(spaceID: spaceID) { $0.leadStartsMergeQueueWithoutLocalReview = on ? true : nil }
             self?.refreshSpaceSettingsLead()
         }
+        lead.actions.setTasksQueuePullRequests = { [weak self] on in
+            self?.changeSpaceDefaults(spaceID: spaceID) { $0.tasksQueuePullRequests = on ? true : nil }
+            self?.refreshSpaceSettingsLead()
+        }
         lead.actions.setDailyPass = { [weak self] on in self?.setDailyPass(on, spaceID: spaceID) }
         lead.actions.setGroupsResults = { [weak self] on in self?.setLeadGroupsResults(on, spaceID: spaceID) }
         lead.actions.setFreshStart = { [weak self] on in self?.setLeadFreshStart(on, spaceID: spaceID) }

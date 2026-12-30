@@ -180,6 +180,7 @@ struct SpaceDefaultsStore: Sendable {
         }
         defaults.leadStartsMergeQueue = nil
         defaults.leadStartsMergeQueueWithoutLocalReview = nil
+        defaults.tasksQueuePullRequests = nil
         return Loaded(defaults: defaults, status: .readOnly(readOnly), contents: data)
     }
 

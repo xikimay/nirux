@@ -149,7 +149,7 @@ enum LeadTools {
     /// space waits for the user.
     static func workTimeout(for tool: String) -> TimeInterval {
         if tool == dailyPass { return 150 }
-        return [startTask, SquadTools.createSquad, closeTask, queueMerge, deleteSpace].contains(tool) ? 300 : 30
+        return [startTask, SquadTools.createSquad, closeTask, queueMerge, deleteSpace, TaskTools.queuePullRequest].contains(tool) ? 300 : 30
     }
 
     static var agentProperties: [String: Any] {
@@ -815,7 +815,7 @@ enum LeadTools {
             guard string(arguments, "task") != nil else { return "task is missing." }
             if case .failure(let refusal) = ReviewFindings.findings(arguments["findings"]) { return refusal.reason }
             return nil
-        case dailyPass, mergeQueueStatus, stopMergeQueue:
+        case dailyPass, mergeQueueStatus, stopMergeQueue, TaskTools.queuePullRequest:
             return nil
         case queueMerge:
             guard optionalFlag(arguments, "replace") != nil else { return "replace must be true or false." }

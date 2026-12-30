@@ -120,6 +120,7 @@ enum MQ {
         var local = MergeQueue.LocalState()
         /// Each branch's own, where it differs from `local`.
         var locals: [String: MergeQueue.LocalState] = [:]
+        var isSignedIn = true
         var rateLimit = MergeQueue.RateLimit(
             coreRemaining: 5000, coreReset: Date(timeIntervalSince1970: 0),
             graphQLRemaining: 5000, graphQLReset: Date(timeIntervalSince1970: 0)
@@ -141,7 +142,7 @@ enum MQ {
 
         func answer(_ read: MergeQueue.Read) -> MergeQueue.ReadResult? {
             switch read {
-            case .auth: return .signedIn
+            case .auth: return isSignedIn ? .signedIn : nil
             case .rateLimit: return .rateLimit(rateLimit)
             case .baseMergeQueue: return .baseMergeQueue(baseMergeQueue)
             case .pullRequest(let number): return pullRequests[number].map { .pullRequest($0) }

@@ -147,6 +147,26 @@ final class SpaceSettingsFlowTests: XCTestCase {
         }
     }
 
+    func testTasksQueueSwitchIsItsOwn() throws {
+        try UIFlowHarness.run { harness in
+            let space = try anchoredSpace(harness)
+            harness.shell.showSpaceSettings(profileID: space.id, tab: .lead)
+            let pane = try XCTUnwrap(harness.shell.spaceSettings?.lead)
+            let toggle = pane.tasksQueuePullRequestsSwitch
+            XCTAssertEqual(toggle.accessibilityLabel(), "Allow tasks to queue their own pull request")
+            XCTAssertEqual(toggle.state, .off)
+            for on in [true, false] {
+                toggle.state = on ? .on : .off
+                XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+                XCTAssertEqual(toggle.state, on ? .on : .off)
+                let defaults = SpaceDefaultsStore.defaults(forSpace: space.id)
+                XCTAssertEqual(defaults.tasksCanQueuePullRequests, on)
+                XCTAssertFalse(defaults.leadCanStartMergeQueue)
+                XCTAssertEqual(pane.manualMergeRow.isHidden, on, "no merge needs the user’s click")
+            }
+        }
+    }
+
     /// "Keep conversations" says what the copies take; off, the space gets
     /// no new copy and removing the kept ones is offered.
     func testTheConversationsSwitchStopsTheCopiesAndCanRemoveThem() throws {

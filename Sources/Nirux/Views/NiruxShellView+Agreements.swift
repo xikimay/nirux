@@ -51,12 +51,12 @@ extension NiruxShellView {
 
     /// See `MergeQueueController.onMerge`.
     static func noteMerges(
-        _ merges: [(number: Int, heads: [String])], isRefused: Bool, in repository: GitHubRepository, spaceID: String
+        _ merges: [(number: Int, heads: [String], isAskedByTask: Bool)], isRefused: Bool, in repository: GitHubRepository, spaceID: String
     ) {
         let now = Date().timeIntervalSince1970
         AgreementLog.shared.write(merges.map { merge in
             let pullRequest = Agreement.PullRequest(repository: repository.ownerAndName, number: merge.number)
-            return .intent(.init(at: now, pullRequest: pullRequest, heads: merge.heads, isRefused: isRefused))
+            return .intent(.init(at: now, pullRequest: pullRequest, heads: merge.heads, isRefused: isRefused, isAskedByTask: merge.isAskedByTask))
         }, spaceID: spaceID)
     }
 
@@ -172,7 +172,8 @@ extension Agreement.Judged {
         case .none: "No agreement found"
         }
         let then = verdict == .unclear ? nil : later.map { ", then wrote to \(agent($0.place)) at \(time($0.at))" }
-        return "\(words)\(then ?? "") · merged \(time(merge.mergedAt)) \(isByQueue ? "by" : "outside") the merge queue"
+        let queued = isAskedByTask == true ? " · queued by its task" : ""
+        return "\(words)\(then ?? "")\(queued) · merged \(time(merge.mergedAt)) \(isByQueue ? "by" : "outside") the merge queue"
     }
 }
 

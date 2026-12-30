@@ -31,6 +31,7 @@ Each agent is a column at the right, all on one row: scroll it with two fingers,
 
 - They cost what their turns cost. An agent takes a turn when something is said to it by name, and when you write to everyone; what they say to everyone wakes nobody.
 - Nirux tells them to ask you before they publish, pay, send or push. What each may run without asking is still its CLI's settings.
+- Their pull request is one, like their branch: one of them can [queue it](spaces-and-tasks.md#a-task-queues-its-own-pull-request) for all, once you said yes. It merges only while none of them is working.
 - They come back after a relaunch, with their thread and what they hadn't received. One that rests until you open it wakes when another talks to it.
 - A task can have three squads it opened. A sub-task can't open one.
 - An agent is in one squad. Antigravity can't be in one yet: Nirux doesn't give it its tools.

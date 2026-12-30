@@ -1240,27 +1240,17 @@ extension NiruxShellView {
         replace: Bool, parent: NewTask.MissionParent, answer: @escaping LeadAnswer
     ) {
         let key = controller.key
-        guard pendingLeadQueueStarts.insert(key).inserted else {
-            return answer("The Lead already has a merge queue preflight in progress for this repository.", true)
-        }
         let previousList = controller.nextList
-        let previousDriver = controller.driver
-        let folders = controller.local.folders()
-        controller.readConfirmation(settings: settings, numbers: numbers, cadence: cadence) { [self] reading in
-            defer { pendingLeadQueueStarts.remove(key) }
-            if let problem = leadPreflightProblem(controller, board: board, section: section, settings: settings,
-                                                  folders: folders, parent: parent) {
-                return answer(problem, true)
-            }
+        let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: numbers, cadence: cadence) { [self] reading, problem in
+            if let problem = leadQueuePermissionProblem(parent, spaceID: key.projectID) ?? problem { return answer(problem, true) }
             let spaceDefaults = SpaceDefaultsStore.defaults(forSpace: key.projectID)
             controller.refreshSavedForLead()
             let left = controller.saved?.resumableTrain?.leftBehind ?? ""
-            guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.nextList == previousList,
-                  !controller.isRepositoryBusy(key.repository),
-                  !controller.runsElsewhere, !controller.isRunning, controller.driver === previousDriver else {
+            guard controller.nextList == previousList, !controller.isRepositoryBusy(key.repository),
+                  !controller.runsElsewhere, !controller.isRunning else {
                 return answer("The queue or its selection changed during preflight. Review it on the Board.", true)
             }
-            if let refusal = controller.startFromLead(
+            if let refusal = controller.startUnattended(
                 reading, numbers: numbers, cadence: cadence,
                 allowWithoutLocalReview: spaceDefaults.leadCanStartMergeQueueWithoutLocalReview
             ) {
@@ -1277,32 +1267,16 @@ extension NiruxShellView {
                 + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar. "
                 + "A line comes to you when it ends, or stops by itself: don't wait for it awake." + left, false)
         }
+        if !isRead { answer(Self.queuePreflightUnderWay, true) }
     }
 }
 
 // MARK: - queue_merge while a train runs
 
 extension NiruxShellView {
-    /// Why what a Lead's preflight read no longer stands: its permission,
-    /// the Board, its queue settings or the space's worktrees changed.
-    fileprivate func leadPreflightProblem(
-        _ controller: MergeQueueController, board: ProjectBoardController, section: BoardSections.Section,
-        settings: BoardConfig.QueueSettings, folders: [String], parent: NewTask.MissionParent
-    ) -> String? {
-        let key = controller.key
-        guard isSpaceLead(parent, spaceID: key.projectID),
-              SpaceDefaultsStore.defaults(forSpace: key.projectID).leadCanStartMergeQueue else {
-            return "The Lead no longer has permission to start this queue."
-        }
-        guard projectBoardLocation(projectID: key.projectID)?.board === board,
-              board.section(id: section.id)?.slot == section.slot,
-              BoardConfigStore(spaceID: key.projectID)?.load().view(for: section.slot).queueSettings == settings else {
-            return "The Board or its queue settings changed during preflight. Review the queue on the Board."
-        }
-        guard Set(controller.local.folders()) == Set(folders) else {
-            return "The space’s worktrees changed during preflight. Review the queue on the Board."
-        }
-        return nil
+    fileprivate func leadQueuePermissionProblem(_ parent: NewTask.MissionParent, spaceID: String) -> String? {
+        isSpaceLead(parent, spaceID: spaceID) && SpaceDefaultsStore.defaults(forSpace: spaceID).leadCanStartMergeQueue ? nil
+            : "The Lead no longer has permission to start this queue."
     }
 
     /// The reads and checks of a Lead's Start, then the pull requests wait
@@ -1312,21 +1286,9 @@ extension NiruxShellView {
         settings: BoardConfig.QueueSettings, numbers: [Int], parent: NewTask.MissionParent, answer: @escaping LeadAnswer
     ) {
         let key = controller.key
-        guard pendingLeadQueueStarts.insert(key).inserted else {
-            return answer("The Lead already has a merge queue preflight in progress for this repository.", true)
-        }
-        let driver = controller.driver
-        let folders = controller.local.folders()
-        controller.readConfirmation(settings: settings, numbers: numbers, cadence: .train) { [self] reading in
-            defer { pendingLeadQueueStarts.remove(key) }
-            if let problem = leadPreflightProblem(controller, board: board, section: section, settings: settings,
-                                                  folders: folders, parent: parent) {
-                return answer(problem, true)
-            }
-            guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.driver === driver else {
-                return answer("The queue changed during preflight. Review it on the Board.", true)
-            }
-            if let refusal = controller.addFromLead(
+        let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: numbers, cadence: .train) { [self] reading, problem in
+            if let problem = leadQueuePermissionProblem(parent, spaceID: key.projectID) ?? problem { return answer(problem, true) }
+            if let refusal = controller.addUnattended(
                 reading, numbers: numbers,
                 allowWithoutLocalReview: SpaceDefaultsStore.defaults(forSpace: key.projectID).leadCanStartMergeQueueWithoutLocalReview
             ) {
@@ -1338,6 +1300,7 @@ extension NiruxShellView {
                 + " for the train after the one running, composed on " + settings.baseBranch
                 + "’s tip once it has landed. The running train isn’t changed.", false)
         }
+        if !isRead { answer(Self.queuePreflightUnderWay, true) }
     }
 }
 

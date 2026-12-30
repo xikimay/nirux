@@ -6,11 +6,13 @@ import Foundation
 /// goes to the running app through `LeadChannel`, which checks it against
 /// its own state: the caller must be a task, and it reaches only its own
 /// sub-tasks. A sub-task can't start sub-tasks (two levels), and a task
-/// runs at most `maxRunningSubtasks` at once. Nothing here merges, or removes
-/// a worktree or a branch; only the space tools, where the task's space
+/// runs at most `maxRunningSubtasks` at once. Nothing here removes a worktree
+/// or a branch; `queuePullRequest` reaches the merge queue for the caller's
+/// own pull request only, and only the space tools, where the task's space
 /// allows them, reach another space.
 enum TaskTools {
-    static let names = [LeadTools.startTask] + followUpNames
+    static let queuePullRequest = "queue_pull_request"
+    static let names = [LeadTools.startTask] + followUpNames + [queuePullRequest]
     /// Still answered while the task's space has its team off, so the sub-tasks its agent started before don't wait on it.
     static let followUpNames = [LeadTools.listTasks, LeadTools.tell, LeadTools.reply, LeadTools.askUser]
 
@@ -87,6 +89,21 @@ enum TaskTools {
                     "why": ["type": "string", "description": "Why you can't answer it yourself, in one sentence."]
                 ],
                 required: ["task", "why"]
+            ),
+            LeadTools.definition(
+                queuePullRequest, title: "Queue your pull request",
+                description: """
+                    Put your own branch's open pull request in Nirux's merge queue, once it is finished, pushed and \
+                    reviewed. Not while the user, or the agent that started you, still wants to look at it; a \
+                    sub-task waits for that agent's go. In a squad, one of you calls it for all, once the others are \
+                    done with the branch and the user said yes. Nirux finds the pull request and reads its state, checks, \
+                    reviews and files first; a refusal says what to fix. Where the space lets its tasks queue, it \
+                    rides the next merge train with other tasks' pull requests; elsewhere it is only proposed in \
+                    the Board's list, and merges once the user or the Lead starts the queue. End your turn right \
+                    after: the queue takes it only while every agent in its folder sits at its prompt, and a line comes \
+                    when it is merged, leaves its train or the queue stops. Never call it from a subagent.
+                    """,
+                properties: [:], required: []
             )
         ]
     }

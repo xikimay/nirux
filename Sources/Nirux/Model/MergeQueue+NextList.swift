@@ -2,22 +2,26 @@ extension MergeQueue {
     /// The pull requests the next Start proposes, in order, and whose they
     /// are: a Lead queues its own again, never the user's.
     struct NextList: Equatable {
-        enum Author { case user, lead }
+        enum Author: String, Codable, Sendable {
+            case user, lead
+            /// A task, for its own pull request (`TaskAsk`).
+            case task
+        }
 
         private(set) var numbers: [Int] = []
-        /// Those the Lead put there, until the user changes the list.
+        /// Those the Lead or a task put there, until the user changes the list.
         private var leads: Set<Int> = []
         /// In an order someone gave: additions go at the end, not by number.
         private var isReordered = false
 
-        /// Whether a Lead may queue others in its place: all of it is the Lead's, or it is empty.
+        /// Whether a Lead may queue others in its place: none of it is the user's.
         var isLeads: Bool { leads.isSuperset(of: numbers) }
 
         /// A whole list, in this order.
         mutating func set(_ list: [Int], by author: Author) {
             switch author {
             case .user: confirmByUser(list)
-            case .lead: leads = Set(list)
+            case .lead, .task: leads = Set(list)
             }
             numbers = list
             leads.formIntersection(list)
@@ -29,7 +33,7 @@ extension MergeQueue {
             if !isReordered { numbers.sort() }
             switch author {
             case .user: claimForUser()
-            case .lead: leads.insert(number)
+            case .lead, .task: leads.insert(number)
             }
         }
 
@@ -38,7 +42,7 @@ extension MergeQueue {
         mutating func append(_ confirmed: [Int], by author: Author) {
             switch author {
             case .user: confirmByUser(confirmed)
-            case .lead: leads.formUnion(Set(confirmed).subtracting(numbers))
+            case .lead, .task: leads.formUnion(Set(confirmed).subtracting(numbers))
             }
             numbers = numbers.filter { !confirmed.contains($0) } + confirmed
         }

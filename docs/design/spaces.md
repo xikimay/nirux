@@ -432,6 +432,10 @@ New flow, built on the guarded typing `tell` already uses
     the train runs them on its code. A proposal that
     needs manual review opens the confirmation sheet. An open sheet, a running
     queue or a selection changed during preflight prevents replacement.
+  - `queue_pull_request()` is a task's, not the Lead's: its own branch's pull
+    request, for the next train where **Allow tasks to queue their own pull
+    request** is on, else as a proposal ([Project Board](project-board.md),
+    section 3.12).
   - `merge_queue_status(repo?)` reports the phase, cadence, current step,
     remaining PRs, Board selection, Lead setting (including whether local
     review is required for auto-start), build eligibility and last
