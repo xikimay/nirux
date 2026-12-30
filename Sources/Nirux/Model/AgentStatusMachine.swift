@@ -1617,8 +1617,9 @@ struct AgentStatusMachine {
 
     /// Nirux sent typed input (keys, a paste) — the only way a dialog gets
     /// answered, which terminal replies and focus reports never do.
-    /// `byNirux`: Nirux typed it itself, not for the user.
-    mutating func noteKeystroke(now: Date, keys: Data? = nil, byNirux: Bool = false) {
+    /// `byNirux`: Nirux typed it itself, not for the user. `sendsPaste`: the
+    /// Enter of a paste, a draft since that paste or gone with an earlier Enter.
+    mutating func noteKeystroke(now: Date, keys: Data? = nil, byNirux: Bool = false, sendsPaste: Bool = false) {
         let time = now.timeIntervalSince1970
         // A dialog takes the keys while it waits for one (`waitsForKeys`), and
         // none is a draft, nor becomes one when it closes: a question until its
@@ -1658,7 +1659,7 @@ struct AgentStatusMachine {
         if let keys, Self.isPromptShortcut(keys), lastForegroundName == "claude" || hookAgent == .claude {
             usedCloudShortcutThisTurn = true
         }
-        if inFront == nil, !answersAgy, Self.mayLeaveDraft(keys, turnInFlight: promptTurnInFlight) {
+        if inFront == nil, !answersAgy, !sendsPaste, Self.mayLeaveDraft(keys, turnInFlight: promptTurnInFlight) {
             lastDraftInputAt = time
             lastDraftKind = Self.keyKind(keys)
             if Self.mayLeaveText(keys) { lastTextInputAt = time }

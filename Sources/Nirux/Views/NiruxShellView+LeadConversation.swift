@@ -437,7 +437,7 @@ extension NiruxShellView {
     func syncLead(_ task: WorkspaceState, journal: CloudJournal, client: NiruxCloudClient, snapshot: ProcessSnapshot, now: Date) {
         guard let share = cloudJournalCenter.leads.active[task.profileID],
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
-              front.instance == share.destination.process, !cloudJournalCenter.pasting.contains(journal.line.key) else { return }
+              front.instance == share.destination.process else { return }
         var line = journal.line
         if journal.agent == .agy {
             line = agyLeadLine(journal, share: share, pty: pty)
@@ -451,7 +451,9 @@ extension NiruxShellView {
         let working = journal.agent == .claude ? pty.cachedAgentState == .working : reported == .working
         let needsYou = !waits.isEmpty || journal.agent == .agy && reported == .blocked
         let status: NiruxCloud.Status = working ? .working : needsYou ? .needsYou : .idle
-        line = line.after(.agent(.waits(at: waits))).after(.agent(.status(status)))
+        // An answer on its way to the agent closes its question itself.
+        if !cloudJournalCenter.pasting.contains(line.key) { line = line.after(.agent(.waits(at: waits))) }
+        line = line.after(.agent(.status(status)))
         task.cloudJournal?.line = line
         // Until its journal is read back, which messages are for this conversation isn't known.
         if line.runner != nil { syncDirect(in: task, agent: .foreground(column, pty, front), snapshot: snapshot, client: client, now: now) }

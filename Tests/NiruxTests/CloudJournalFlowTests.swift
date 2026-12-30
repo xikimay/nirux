@@ -1426,6 +1426,20 @@ extension CloudJournalFlowTests {
         }
     }
 
+    func testLeadsJournalGoesOnWhileAMessageIsHandedOver() throws {
+        try withSharedLead(.codex) { harness, _, column, cloud, _ in
+            var handOver: (() -> Void)?
+            harness.shell.sideEffects.queueLeadMessage = { _, _, done in handOver = { done(.queued) } }
+            cloud.directText = "Check that"
+            sync(harness, until: "its hand-over") { handOver != nil }
+            column.pty?.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .codex))
+            sync(harness, until: "at work on the phone") { cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "working" }
+            XCTAssertEqual(cloud.outcomes, [])
+            handOver?()
+            sync(harness, seeing: cloud, until: "handed over") { cloud.outcomes == ["delivered"] }
+        }
+    }
+
     /// Sharing begins during a turn, and the phone's message comes during its last answer.
     func testLeadCodexTakesAMessageIntoItsTurnAndSharesItsReply() throws {
         let words = "CI failed on PR #12: why?"
@@ -5266,8 +5280,8 @@ final class DirectMidTurnFlowTests: XCTestCase {
         turn.harness.waitUntil("its empty prompt") { turn.pty.saysItWorks(turn.front) && turn.pty.promptShows(nil, of: turn.front) }
     }
 
-    private func submit(_ turn: Turn, at time: TimeInterval = Date().timeIntervalSince1970) throws {
-        try hook(.userPromptSubmit, of: turn.column, in: turn.shell, at: time, transcript: turn.claude.transcript.path, promptID: "turn")
+    private func submit(_ turn: Turn) throws {
+        try hook(.userPromptSubmit, of: turn.column, in: turn.shell, transcript: turn.claude.transcript.path, promptID: "turn")
     }
 
     /// Heartbeats until `words` and their Enter reached it, `times` in all.
@@ -6060,9 +6074,10 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 poll(turn, until: "a second Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text)\u{1B}[201~\n\n") }
                 XCTAssertEqual(turn.cloud.outcomes, [])
                 try say(WorkingClaude.working + WorkingClaude.screen(), turn)
-                try submit(turn, at: tookTheFirst ? first + 0.001 : Date().timeIntervalSince1970)
+                try submitTyped(in: turn.column, turn.shell, at: tookTheFirst ? first + 0.001 : Date().timeIntervalSince1970)
                 poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
                 XCTAssertNil(turn.shell.toast)
+                XCTAssertFalse(turn.pty.hasPromptDraft, "nothing holds the next message")
             }
         }
     }
@@ -6464,10 +6479,10 @@ private extension XCTestCase {
     }
 
     /// Claude submits what was typed: a line of its transcript says so, then its hook.
-    func submitTyped(in column: ColumnState, _ shell: NiruxShellView) throws {
+    func submitTyped(in column: ColumnState, _ shell: NiruxShellView, at time: TimeInterval = Date().timeIntervalSince1970) throws {
         let transcript = try XCTUnwrap(column.pty?.transcriptPath), id = UUID().uuidString
         try WorkingClaude.write(WorkingClaude.prompt(id), to: URL(fileURLWithPath: transcript))
-        try hook(.userPromptSubmit, of: column, in: shell, transcript: transcript, promptID: id)
+        try hook(.userPromptSubmit, of: column, in: shell, at: time, transcript: transcript, promptID: id)
     }
 
     /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.

@@ -790,7 +790,7 @@ final class PtySession: @unchecked Sendable {
         let isTold = tellUserMessage(nil)
         guard press(enter, keepingInFront: process) else { return false }
         state.machine.notePromptFromUser()
-        state.noteTypedInput(Data([enter]), isTold: isTold)
+        state.noteTypedInput(Data([enter]), isTold: isTold, sendsPaste: true)
         state.machine.noteUserInput(now: state.now)
         return true
     }
@@ -1911,8 +1911,8 @@ private final class PtyState: @unchecked Sendable {
     /// The user, not Nirux, launched what started at `time`.
     func userPressedEnterLast(before time: TimeInterval) -> Bool { enters.last { $0.at <= time }?.byNirux == false }
 
-    /// `isTold`: see `onUserMessage`.
-    func noteTypedInput(_ data: Data, byNirux: Bool = false, isTold: Bool = false) {
+    /// `isTold`: see `onUserMessage`; `sendsPaste`: see `noteKeystroke`.
+    func noteTypedInput(_ data: Data, byNirux: Bool = false, isTold: Bool = false, sendsPaste: Bool = false) {
         guard data != Self.redrawNudge else { return }
         let time = now
         let sends = AgentStatusMachine.sendsPrompt(data)
@@ -1929,7 +1929,7 @@ private final class PtyState: @unchecked Sendable {
         } else if sends {
             typedInput.noteEnterByNirux()
         }
-        machine.noteKeystroke(now: time, keys: data, byNirux: byNirux)
+        machine.noteKeystroke(now: time, keys: data, byNirux: byNirux, sendsPaste: sendsPaste)
         if data.count == 1, let byte = data.first, !byNirux, childPid > 0, byte == shellInterruptByte,
            tcgetpgrp(ptyFd) == childPid, foregroundProcess(snapshot: ProcessSnapshot()).map({ Shell.isShell($0.name) }) == true {
             shellInterruptAt = time.timeIntervalSince1970
