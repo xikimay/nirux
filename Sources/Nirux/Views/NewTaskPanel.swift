@@ -573,6 +573,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// A line a task starts from (a planned session's Start, Make It a Task): what the task is asked.
     func prefill(_ text: String, planLine: String?, product: ProductRegister.Delegation?) {
         guard panel != nil else { return }
+        leaveDraft(draft)
         self.planLine = planLine
         self.product = product
         if product != nil { planFeature = nil }

@@ -342,6 +342,16 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("the task's workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Half an idea" } }
             sheet = try openSheet(harness)
             XCTAssertEqual(sheet.descriptionView.string, "")
+
+            // Cleared, it is forgotten, even if a plan line fills that sheet next.
+            describe(typed, in: sheet)
+            sheet.cancelButton.performClick(nil)
+            sheet = try openSheet(harness)
+            describe("", in: sheet)
+            sheet.prefill("Planned work", planLine: "line", product: nil)
+            sheet.cancelButton.performClick(nil)
+            sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.descriptionView.string, "")
             sheet.cancelButton.performClick(nil)
         }
     }
