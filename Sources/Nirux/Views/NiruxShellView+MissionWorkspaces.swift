@@ -500,17 +500,19 @@ extension NiruxShellView {
     @discardableResult
     private func queueForCodex(
         _ text: String, id: String, in column: ColumnState, runningSince: TimeInterval, snapshot: ProcessSnapshot,
-        now: TimeInterval, title: String, sender: NewTask.MissionParent?, done: @escaping @MainActor (CodexQueue.Outcome) -> Void
+        now: TimeInterval, title: String, sender: NewTask.MissionParent?, isFromUser: Bool = false,
+        done: @escaping @MainActor (CodexQueue.Outcome) -> Void
     ) -> Bool {
         guard missionWaits.tries[id, default: 0] < Self.missionTypingTries else { return false }
         let recipient = MissionPromptText.quoted(title)
+        let what = isFromUser ? "your message" : "the Mission message"
         return enqueueForCodex(text, in: column, runningSince: runningSince, snapshot: snapshot, now: now,
                                stalled: { shell in
             if let sender {
                 shell.tellProposer(sender, "Your message to “\(recipient)” is in its Codex's queue, but Codex hasn't started it yet: "
                     + "it starts it once that conversation is idle. Don't send it again.")
             }
-            shell.showToast("Codex in “\(recipient)” hasn't started the Mission message in its queue yet.")
+            shell.showToast("Codex in “\(recipient)” hasn't started \(what) in its queue yet.")
         }) { [weak self] outcome in
             guard let self else { return }
             done(outcome)
@@ -522,7 +524,7 @@ extension NiruxShellView {
                     self.tellProposer(sender, "Your message to “\(recipient)” may be in its Codex's queue: Codex didn't answer within "
                         + "\(Int(CodexQueue.timeout)) seconds, and Nirux won't hand it over again. Check “\(recipient)” before sending it again.")
                 }
-                self.showToast("Codex in “\(recipient)” didn't confirm the Mission message Nirux handed it.")
+                self.showToast("Codex in “\(recipient)” didn't confirm \(what) Nirux handed it." + (isFromUser ? " Its text is back in ⌘N." : ""))
             case .refused(let why):
                 self.missionWaits.tries[id, default: 0] += 1
                 MissionWaitLog.logger.error(
@@ -809,7 +811,7 @@ extension NiruxShellView {
             // Asked whatever agent runs: one that isn't its claude takes a
             // letter back, or leaves it to the claim being settled. So does
             // a squad that waits for the user.
-            let isHeld = workspace.squad?.holds(notice.id) == true
+            let isHeld = holds(notice, in: workspace, column, foreground: process)
             if leaveToHook(
                 notice.waitID, sentTo: notice.forSessionID, in: column, foreground: process, places: places, now: now,
                 enabled: hooksOn && !isHeld && !notice.isFromUser, text: { notice.text }
@@ -825,9 +827,10 @@ extension NiruxShellView {
             if agent == .codex {
                 pendingLeadNotices.append(notice)
                 queueForCodex(notice.text, id: notice.waitID, in: column, runningSince: now, snapshot: snapshot,
-                              now: now, title: workspace.title, sender: nil) { [weak self] outcome in
+                              now: now, title: workspace.title, sender: nil, isFromUser: notice.isFromUser) { [weak self] outcome in
                     if case .refused = outcome { return }
                     self?.pendingLeadNotices.removeAll { $0 == notice }
+                    if notice.isFromUser, outcome == .unconfirmed { self?.giveBackWords(of: workspace) { $0.id == notice.id } }
                     self?.noteTaken(notice)
                     self?.letterTyped(notice.waitID)
                 }

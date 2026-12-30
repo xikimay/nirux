@@ -83,6 +83,8 @@ extension NiruxShellView {
         guard workspaceStore.deleteProfile(id: profileID) else { return false }
         productSelections.removeValue(forKey: profileID)
         knowledgeSelections.removeValue(forKey: profileID)
+        // Its workspaces go to General, and so do the texts of its ⌘N sheet.
+        if let texts = newTaskDrafts.removeValue(forKey: profileID) { newTaskDrafts[WorkspaceProfile.defaultID, default: []] += texts }
         projectStore.markDeleted(profileID)
         AgreementLog.shared.forget(spaceID: profileID, heir: WorkspaceProfile.defaultID)
         SpaceDefaultsStore.removeFiles(ofSpace: profileID)

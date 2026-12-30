@@ -112,9 +112,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// to keep. Not called for a text filled in for them (a proposal, a plan
     /// line, a product) or a sub-task's.
     var onDraft: ((String?) -> Void)?
-    /// The part of the space's kept text that is this sheet's: what it was
+    /// Those of the space's kept texts that are this sheet's: what it was
     /// filled in with, then what it left.
-    var keptDraft: String?
+    var keptDrafts: [String] = []
+    var keptText: String { keptDrafts.joined(separator: "\n\n") }
 
     private(set) var panel: NSPanel?
     private weak var parentWindow: NSWindow?
@@ -1012,7 +1013,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             // After the prefill that follows `show`: a description filled in
             // (a proposal, a plan line) or a sub-task never shows them.
             DispatchQueue.main.async { [weak self] in
-                guard let self, !read.isCancelled, ["", keptDraft].contains(descriptionView.string), subtaskParentID == nil else { return }
+                guard let self, !read.isCancelled, ["", keptText].contains(descriptionView.string), subtaskParentID == nil else { return }
                 onReadSuggestions?(repository, read)
             }
         }

@@ -153,14 +153,17 @@ A sheet titled "New in <space>":
   line, a product or a repository picked from outside, and without a Lead.
 - **What is sent waits, and is never dropped.** It is typed at the Lead's
   prompt as the user's own words, one message a turn, once that prompt is
-  free: no hook carries it, a dialog holds it, and the record of the user's
-  agreements never counts it as a yes. It is saved with the Lead's workspace until then; the row says
-  "Working · your message waits". A Lead at rest is resumed. A Lead that
-  closes, or an agent that ends as the text goes in, gives it back to the
-  space's next sheet.
+  free: no hook carries it, a dialog holds it, and so does a question the
+  Lead ended its turn on, which stays on its row. One sent while the Lead
+  worked reads "not an answer to your last message", and the record of the
+  user's agreements never counts any as a yes. It is saved with the Lead's
+  workspace until then; the row says "Working · your message waits". A Lead at
+  rest is resumed, at launch too, unless it asked the user something. A Lead
+  that closes, a space deleted, an agent that ends as the text goes in, or a
+  Codex that doesn't take it gives it back to the space's next sheet.
 - **The text is kept.** Cancel, Escape and Existing Branch… leave what the user
-  typed to the space's next sheet, until it is started or cleared, or Nirux
-  quits. A proposal's text, a plan line's, a product's or a sub-task's is not
+  typed to the space's next sheet, until it is started or cleared, across a
+  relaunch too. A proposal's text, a plan line's, a product's or a sub-task's is not
   theirs: it is never kept, nor does it replace the text that is.
 - **Repository** popup, the default preselected: the space's repositories
   and folders, then "No Repository" (a task in a folder of its own), then

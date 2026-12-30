@@ -227,7 +227,7 @@ extension WorkspaceInfo {
         // first. A kept agent still at rest (it asked the user, its cut turn
         // waits, or it can't start here) shows as it did.
         if let agent = columns.lazy.compactMap(\.deferredAgent).first(where: { $0.choosesMode || (!isResident && pullRequest == nil) }) {
-            return row(.idle, agent.choosesMode ? "Paused · " + agent.modeQuestion : "Paused", .neutral)
+            return row(.idle, agent.choosesMode ? "Paused · " + agent.modeQuestion : wordsWait ? "Paused · your message waits" : "Paused", .neutral)
         }
         if let blocker = blockerText {
             return row(.blocked, "Blocked · \(blocker)", .neutral)

@@ -17,6 +17,7 @@ extension NiruxShellView {
         }
         let persisted = Persistence.load()
         pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []
+        newTaskDrafts = persisted?.newTaskDrafts ?? [:]
         restoreCloudJournals(from: persisted)
         // Not over a state it couldn't read: its tasks would look gone.
         defer { if persisted != nil || !Persistence.hasStoredState { pruneThreads() } }
@@ -102,6 +103,7 @@ extension NiruxShellView {
         resumeAfterLaunch(
             all: (state.settings?.agentResumeOnLaunch ?? .defaultValue) == .allAtOnce, afterUncleanExit: state.quitByUser != true
         )
+        resumeLeadsWithWords()
         updateSidebar()
         restoreMergeWaits(now: Date().timeIntervalSince1970)
     }
@@ -490,6 +492,7 @@ extension NiruxShellView {
             projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil,
             workspaceCwdsAreTaskFolders: true,
             pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups,
+            newTaskDrafts: newTaskDrafts.isEmpty ? nil : newTaskDrafts,
             retiringCloudJournals: cloudJournalCenter.retiring.isEmpty ? nil : LossyArray(cloudJournalCenter.retiring)
         )
     }

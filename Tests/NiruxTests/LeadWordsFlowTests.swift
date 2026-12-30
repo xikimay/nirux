@@ -5,16 +5,25 @@ import XCTest
 /// ⌘N in a space with a Lead: the text goes to it, as the user's.
 @MainActor
 final class LeadWordsFlowTests: UIFlowTestCase {
-    /// The Lead at its prompt, a stand-in running as its `claude`, and another workspace on screen.
-    private func openLead(_ harness: UIFlowHarness) throws -> (lead: UIFlowHarness.Lead, column: ColumnState, claude: AgentStandIn) {
-        let claude = AgentStandIn()
+    /// The Lead at its prompt, a stand-in running as its agent, and another workspace on screen.
+    private func openLead(
+        _ harness: UIFlowHarness, codexThread: String? = nil
+    ) throws -> (lead: UIFlowHarness.Lead, column: ColumnState, claude: AgentStandIn) {
+        let claude = AgentStandIn(), agent = codexThread == nil ? CodingAgent.claude : .codex
         addTeardownBlock { claude.remove() }
-        harness.shell.sideEffects.runAgentLaunch = { column, _, agent, _, _, _ in claude.launch(in: column, as: agent ?? .claude) }
+        harness.shell.sideEffects.runAgentLaunch = { column, _, _, _, _, _ in
+            claude.launch(in: column, as: agent, arguments: codexThread.map { ["resume", $0] } ?? [])
+        }
         let lead = try harness.makeLead()
         let column = try XCTUnwrap(lead.workspace.columns.first), pty = try XCTUnwrap(column.pty)
         column.onAgentAttention = { _ in }
-        harness.waitUntil("the Lead's agent") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
-        try column.takeTurn([.sessionStart, .userPromptSubmit, .stop])
+        harness.waitUntil("the Lead's agent") { pty.runningAgent(snapshot: harness.shownReading()) == agent }
+        if let codexThread {
+            harness.recordCodexThread(codexThread, of: lead.workspace, in: column)
+            pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .codex))
+        } else {
+            try column.takeTurn([.sessionStart, .userPromptSubmit, .stop])
+        }
         harness.shell.addWorkspace(title: "Checkout page", profileID: lead.space)
         XCTAssertEqual(harness.shell.activeWorkspace?.title, "Checkout page")
         return (lead, column, claude)
@@ -106,31 +115,130 @@ final class LeadWordsFlowTests: UIFlowTestCase {
             let shell = harness.shell
             try column.takeTurn([.userPromptSubmit])
             try send("Half an idea", harness)
+            var sheet = try XCTUnwrap(shell.showNewPanel())
+            describe("Kept", in: sheet)
+            sheet.cancelButton.performClick(nil)
+            sheet = try XCTUnwrap(shell.showNewPanel())
+            XCTAssertEqual(sheet.descriptionView.string, "Kept")
             shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === lead.workspace }), turningLeadOff: true)
-            let sheet = try XCTUnwrap(shell.showNewPanel())
+            describe("", in: sheet)
+            sheet.cancelButton.performClick(nil)
+            XCTAssertEqual(shell.persistedState().newTaskDrafts, [lead.space: ["Half an idea"]], "a quit keeps it")
+            sheet = try XCTUnwrap(shell.showNewPanel())
             XCTAssertEqual(sheet.descriptionView.string, "Half an idea")
             XCTAssertTrue(sheet.leadButton.isHidden, "no Lead to tell")
             XCTAssertEqual(sheet.headingLabel.stringValue, "New in Tools")
+            sheet.cancelButton.performClick(nil)
+        }
+    }
+
+    func testADeletedSpaceLeavesItsWordsToGeneral() throws {
+        try UIFlowHarness.run { harness in
+            let (lead, column, _) = try openLead(harness)
+            let shell = harness.shell
+            try column.takeTurn([.userPromptSubmit])
+            try send("Half an idea", harness)
+            XCTAssertTrue(shell.deleteSpace(profileID: lead.space))
+            shell.typeMissionMessages()
+            XCTAssertEqual(lead.workspace.wordsToGive, [])
+            XCTAssertEqual(shell.newTaskDrafts, [WorkspaceProfile.defaultID: ["Half an idea"]])
+        }
+    }
+
+    /// The turn they waited for ends on a question: a "yes" said before it is no answer.
+    func testAQuestionToTheUserHoldsTheWords() throws {
+        try UIFlowHarness.run { harness in
+            let (lead, column, claude) = try openLead(harness)
+            let shell = harness.shell, pty = try XCTUnwrap(column.pty)
+            try column.takeTurn([.userPromptSubmit])
+            try send("Yes, and plan the dark mode", harness)
+            let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            let end = pty.applyAgentHook(AgentHookEvent(
+                kind: .claude, name: .stop, agentUUID: lead.agentUUID, sessionID: lead.agentUUID, emitterProcess: process.instance,
+                finalMessage: "Shall I merge #12?", timestamp: Date().timeIntervalSince1970
+            ), isUserFocused: false).turnEnd
+            _ = pty.applyTurnEndVerdict(.asks(nil), for: try XCTUnwrap(end), isUserFocused: false)
+            harness.waitUntil("a free prompt") {
+                pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) == nil
+            }
+            shell.typeMissionMessages()
+            XCTAssertTrue(shell.missionWaits.typing.isEmpty)
+            XCTAssertEqual(lead.workspace.wordsToGive.count, 1)
+
+            try column.takeTurn([.userPromptSubmit, .stop])
+            waitFor("Yes, and plan the dark mode", at: claude, harness)
+            XCTAssertTrue(claude.input.contains("(From ⌘N, not an answer to your last message, with “Checkout page” on screen.)"), claude.input)
+        }
+    }
+
+    func testWhatCodexDoesNotTakeComesBack() throws {
+        try UIFlowHarness.run { harness in
+            let (lead, _, _) = try openLead(harness, codexThread: UUID().uuidString)
+            let shell = harness.shell
+            var outcome = CodexQueue.Outcome.refused("busy"), requests: [CodexQueue.Request] = []
+            shell.sideEffects.queueCodexMessage = { request, done in
+                requests.append(request)
+                let outcome = outcome
+                DispatchQueue.main.async { done(outcome) }
+            }
+            @MainActor func settle(_ what: String) {
+                harness.waitUntil(what) {
+                    shell.typeMissionMessages()
+                    return lead.workspace.wordsToGive.isEmpty
+                }
+            }
+            try send("Plan the week", harness)
+            settle("three refusals")
+            XCTAssertEqual(requests.count, NiruxShellView.missionTypingTries)
+            for (next, left) in [(CodexQueue.Outcome.unconfirmed, ["Plan the week"]), (.queued, [])] {
+                outcome = next
+                let sheet = try XCTUnwrap(shell.showNewPanel())
+                XCTAssertEqual(sheet.descriptionView.string, "Plan the week")
+                sheet.startButton.performClick(nil)
+                settle("\(next)")
+                XCTAssertEqual(shell.newTaskDrafts[lead.space] ?? [], left)
+            }
+
+            // One started by hand, without a prompt, proves no conversation: nothing could reach it.
+            let bare = AgentStandIn(), agentUUID = UUID().uuidString
+            addTeardownBlock { bare.remove() }
+            lead.workspace.addColumn(command: bare.command(named: "codex"), agentUUID: agentUUID, cwd: lead.workspace.cwd)
+            lead.workspace.leadAgentUUID = agentUUID
+            let pty = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == agentUUID }?.pty)
+            harness.waitUntil("the bare codex") { pty.runningAgent(snapshot: harness.shownReading()) == .codex }
+            XCTAssertNil(shell.leadTakingWords(inSpace: lead.space))
         }
     }
 
     func testWordsResumeALeadAtRest() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
-            let shell = harness.shell, agentUUID = UUID().uuidString
-            lead.workspace.addColumn(
-                deferredAgent: DeferredAgentLaunch(
-                    launch: .claude(resume: .session(UUID().uuidString), mode: .default), title: nil, lastStatus: .idle, asked: nil, goesOn: false
-                ),
-                agentUUID: agentUUID, cwd: lead.workspace.cwd
-            )
-            lead.workspace.leadAgentUUID = agentUUID
+            let shell = harness.shell
             shell.addWorkspace(title: "Checkout page", profileID: lead.space)
             var resumed: [String?] = []
             shell.sideEffects.startRestoredAgent = { column, _, _ in resumed.append(column.agentUUID) }
+            @MainActor func rest(asked: String?) -> String {
+                let agentUUID = UUID().uuidString
+                lead.workspace.addColumn(
+                    deferredAgent: DeferredAgentLaunch(
+                        launch: .claude(resume: .session(UUID().uuidString), mode: .default), title: nil, lastStatus: .idle, asked: asked, goesOn: false
+                    ),
+                    agentUUID: agentUUID, cwd: lead.workspace.cwd
+                )
+                lead.workspace.leadAgentUUID = agentUUID
+                return agentUUID
+            }
+            _ = rest(asked: "Shall I merge #12?")
             try send("Good morning", harness)
-            XCTAssertEqual(resumed, [agentUUID])
-            XCTAssertEqual(lead.workspace.wordsToGive.map(\.text), ["Good morning"], "typed once it is at its prompt")
+            shell.resumeLeadsWithWords()
+            XCTAssertEqual(resumed, [], "its question waits on its row")
+            let relaunched = rest(asked: nil)
+            shell.resumeLeadsWithWords()
+            XCTAssertEqual(resumed, [relaunched])
+            let next = rest(asked: nil)
+            try send("Plan the week", harness)
+            XCTAssertEqual(resumed, [relaunched, next])
+            XCTAssertEqual(lead.workspace.wordsToGive.map(\.text), ["Good morning", "Plan the week"], "typed once it is at its prompt")
         }
     }
 

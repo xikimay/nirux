@@ -377,6 +377,8 @@ struct PersistedState: Codable {
     var projectsFileVersion: Int? // mirror/marker rules: see ProjectStore
     var workspaceCwdsAreTaskFolders: Bool?
     var pendingCloudCleanups: [CloudBranchCleanup]?
+    /// `NiruxShellView.newTaskDrafts`.
+    var newTaskDrafts: [String: [String]]?
     /// `CloudJournalCenter.retiring`.
     var retiringCloudJournals: LossyArray<CloudJournal>?
 }
