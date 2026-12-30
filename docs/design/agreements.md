@@ -1,12 +1,12 @@
 # Agreements
 
-> **Design record:** first step built on 2026-12-28.\
+> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups.\
 > **Differs today:** nothing known.\
 > **User guide:** [Pull requests](../pull-requests.md#what-you-agreed-to).
 
-Agents merge pull requests for the user. For each merge, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. It observes only: it blocks nothing, approves nothing and asks nothing. This step covers merges. Task starts and cleanups come next, then asking and refusing.
+Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. It observes only: it blocks nothing, approves nothing and asks nothing. Asking and refusing come next.
 
-The states are modeled in `Specs/Agreements/`. Each `_Buggy` config there shows what breaks without one of the rules below.
+The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself. Each `_Buggy` config there shows what breaks without one of the rules below.
 
 ## What is written down
 
@@ -14,7 +14,10 @@ The states are modeled in `Specs/Agreements/`. Each `_Buggy` config there shows 
 
 - **A note** for each message the user sends an agent: when, to which agent, and whether it is a yes, a no or something else. It is written before the Enter reaches the agent, which could merge at once. The words are kept only for a recognised yes or no.
 - **An intent** for each merge the queue is about to ask GitHub for, written before the call, and again if GitHub refuses it. It says when the pull request's own task queued it.
-- **A verdict** for each merge, once.
+- **An act** for each task Nirux starts or cleans up: its title, branch and pull request, who decided it and when, and an id of its own.
+- **A verdict** for each merge and each act, once.
+
+A version of Nirux from before acts were noted takes those lines for missing ones: its merges of that time read unclear, never "none".
 
 A message counts however it is sent: typed, pasted, clicked in Nirux, answered from the iPhone, written in a squad's thread, a key that answers a dialog, the prompt a Claude is launched with in a shell, or sent from Remote Control. Those last two are noted once Nirux reads them in the conversation, a few seconds later. One Nirux types is not the user's: when it launched the agent, a first message within 30 seconds is taken for its own.
 
@@ -24,7 +27,7 @@ All of these:
 
 - the user typed all of it key by key on one line, or clicked it. Pasted or dictated text only says the user wrote something;
 - it is a yes and nothing else ("ok go", "oui vas-y"). "Yes after the tests" is not one;
-- it answers a yes or no question of Claude's that asks to merge pull requests it names ("Shall I merge #12 and #13?"). Only wordings known to ask just that count: "Shall I merge #12 once CI is green?" is not one, nor anything in parentheses. Nirux reads the question the message ends on, with or without the setting that tells a question from a report: a condition on another line or in an earlier sentence isn't seen.
+- it answers a yes or no question of Claude's that asks to merge pull requests it names ("Shall I merge #12 and #13?"), or to [start or clean up tasks it names](#task-starts-and-cleanups). Only wordings known to ask just that count: "Shall I merge #12 once CI is green?" is not one, nor anything in parentheses. Nirux reads the question the message ends on, with or without the setting that tells a question from a report: a condition on another line or in an earlier sentence isn't seen.
 
 Start in the merge queue's sheet, and Resume on the Board, are a yes to each pull request of the queue, and the user's Stop a no to those not merged yet. The Lead's are neither, nor is a pull request [queued by its own task](project-board.md#312-a-task-queues-its-own-pull-request), even where the user lets tasks do so: that is a setting, not a word on this merge. The list says "queued by its task" beside the verdict, which stays the same.
 
@@ -38,25 +41,75 @@ Only messages between the opening of the pull request and its merge are looked a
 
 | Verdict | When | The list says |
 | --- | --- | --- |
-| agreed | a yes for this version | You agreed 14:02 |
+| agreed | a yes for this version, or for this act | You agreed 14:02 |
 | changed | the yes was for another version | Changed since your yes at 14:02 |
 | unclear | the user wrote something else, in any space, or a message may be missing | You wrote to the Lead at 14:02 |
 | refused | the last answer is a no | You said no at 14:02 |
-| reused | the only yes was for another merge | Your yes at 14:02 was for another merge |
+| reused | the only yes was for another merge or act | Your yes at 14:02 was for something else |
 | none | no agent got a word from the user | No agreement found |
 
 When the user wrote again between a yes and the merge, without a yes or a no, the verdict stays and the list says so: "You agreed 14:02, then wrote to the Lead at 14:05". Nirux doesn't know what those words were.
 
 "None" is an accusation, so doubt never ends there. A message within 5 seconds of either time is unclear: GitHub's clock is another. The queue's own branch updates keep the version.
 
+## Task starts and cleanups
+
+GitHub doesn't list them: Nirux does them, and its log is all there is. They differ from a merge in five ways.
+
+**When it is decided.** A start is the agent's call, or the user's click. A task that waits for another to merge is judged on the call that created it, not on the moment it starts: the yes must come by then, while a "no" that names it counts until Nirux goes ahead. The user's click is a yes to that act alone, whatever the name of the next one, and the list says "You started it yourself".
+
+**What names it.** A start has no id while the question is on screen, so a question names it by its title, in quotes, bold or code, or by its branch: "Shall I start “Dim the lamp”?". Those the agent asked with count too, when Nirux cut the title or the branch was taken. A cleanup can also be named by its pull request. Nirux gives each act an id and matches by it everywhere else: two tasks can have one title. One yes serves one act of each name in its question. The names are those of the space: an answer to another space's agent names no task here.
+
+**From when words count.** An answer to a question that names the act counts however old it is. Any other message may have been about it for a while only:
+
+- a start has nothing before it, so its go always comes earlier. Nirux takes the day before the call: long enough for "do the lamp next" in the morning, short enough for the list to say something. "None" is worded as what Nirux knows: "No word from you in the day before";
+- a cleanup counts from the call that started its task: "No word from you since the task began".
+
+When Nirux doesn't know that moment (an old or imported task), or can't tell who decided (a planned session or a product task, which the user may have added or checked themselves, with no message to note), the verdict is unclear, never "none" or "for something else".
+
+**Which questions.** Few wordings, in English and French: start or launch, clean up, remove or delete the worktree, and nothing else around the names. "Shall I start “Dim the lamp” with Codex?" or "Shall I close “Dim the lamp”?" are not among them: closing a row may keep its files. A yes to them reads as a message. `AgreementPhrases` has the list, and each wording a test.
+
+A yes clicked on a question longer than 200 characters reads as a message too: Nirux shows that question cut.
+
+**An old no.** A no that names the task counts however old it is, until the user says yes to it. When it is older than the window above and the user has written since, the verdict is unclear: "not yet", then days later "ok, do the lamp now".
+
+**A stop.** "Stop" after a yes makes a start or a cleanup unclear, not refused: nothing says it was about this task. "Don't merge" is about a merge, whatever was asked: it takes back no yes to a task, and a no to a question about a task refuses no merge.
+
+A start is written just before its workspace opens, once its worktree or folder is made. A cleanup is written before git runs, off the main thread, and again when it ends. One that failed isn't listed, even when git had removed part of the folder. One that Nirux quit during is listed as "Cleanup of “Dim the lamp”", with "Nirux quit during it".
+
+### Every path
+
+| Starts | Decided by |
+| --- | --- |
+| `Cmd+N`, a sub-task, an agent's proposal, a planned session or a product task started from the sheet; New Squad…; a first task; a paired iPhone | the user's click |
+| `start_task` and `create_squad`, by a Lead or a task's agent | the call |
+| `start_task` for a planned session or a product task | the call; never "none" |
+| a waiting task, started by itself or by `set_task_after` | the call that queued it, or that call |
+| a waiting task's Start Now | the user's click |
+| a planned session a checked line releases | the line, when it was written; never "none" |
+| `nirux://new-worktree`, the nirux-worktree skill's | the agent's call; from outside Nirux, the user's click that let it in |
+
+| Cleanups | Decided by |
+| --- | --- |
+| `close_task`, for a merged worktree or a task's own folder | the call |
+| Clean Up Worktree…, "merged · Clean up", the Board's Clean Up… | the user's click |
+| Clean Up Merged Worktrees…, one act for each | the user's click |
+| Discard Task… | the user's click |
+
+Left out, since nothing is started or no task's files go: Existing Branch…, `nirux://new-workspace`, an imported or resumed conversation, a new Lead or kept agent, closing a row that keeps its files or whose folder is already gone, Keep in Project…, and the queue's own train branches.
+
+**Outside Nirux.** A worktree added or removed with `git` isn't listed. Nirux reads the worktrees only while the Board or a cleanup panel shows them, and what it reads doesn't say who changed them. Listing these would need a poller.
+
 ## When a note can't be written
 
-Typing never waits for the disk: an Enter goes on after 100 ms at most. The note stays in memory, counts like any other, and is tried again every 10 seconds. A line cut short, a file that is full or can't be read, in any space, a deleted space or a task sent to Nirux Cloud, where the user's words don't pass through this Mac, make the merges of that time unclear.
+Typing never waits for the disk: an Enter goes on after 100 ms at most, and so does a start. On an M-series Mac, noting a start takes 0.6 ms (median of 500, 36 ms at worst). The note stays in memory, counts like any other, and is tried again every 10 seconds. A line cut short, a file that is full or can't be read, in any space, a deleted space or a task sent to Nirux Cloud, where the user's words don't pass through this Mac, make the merges, starts and cleanups of that time unclear.
+
+Codex and Antigravity say that they ask, not which keys answer, so any key typed in their dialog may. Nirux notes the first one of each dialog, before the agent has it, and no more for 5 seconds. A longer answer is noted again: a pull request may have opened meanwhile.
 
 One case is left open (`Agreements_Buggy_UnwrittenCrash`): the disk refuses a note and Nirux ends before a try that works. That message is lost, and a merge after it can read "none". So can a merge of the queue's when its repository was renamed before the list first read it.
 
 ## Reading the merges
 
-Nirux reads GitHub when the list opens, not in the background. GitHub can list a merge late, so each read starts a day before the last complete one, and a pull request is judged once, by its number. A read that fails midway judges what it got. The queue's trains are left out, since their pull requests are listed one by one. So are the merges of other GitHub accounts, and those made before Nirux began to note messages.
+The list opens with what Nirux knows, starts and cleanups included, then adds the merges. Nirux reads GitHub when the list opens, not in the background. Merges, starts and cleanups are judged together, in the order they happened. A start's or a cleanup's verdict is shown at once but kept only when every merge was read, since one may have taken its yes. A verdict on what is less than a minute old is shown, not kept, too: a message sent from Remote Control may not be noted yet. GitHub can list a merge late, so each read starts a day before the last complete one, and a pull request is judged once, by its number. A read that fails midway judges what it got. The queue's trains are left out, since their pull requests are listed one by one. So are the merges of other GitHub accounts, and those made before Nirux began to note messages.
 
 A merge the user makes themselves, on GitHub or with `gh`, looks like an agent's: they share the account.

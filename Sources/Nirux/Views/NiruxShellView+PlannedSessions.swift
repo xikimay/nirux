@@ -95,7 +95,8 @@ extension NiruxShellView {
         for line in released {
             let arguments = ["description": line.taskDescription, "plan_line": line.id]
             let selection = TaskAgentSelection(agent: defaultTaskAgent(forSpace: spaceID), model: nil)
-            leadStartTask(arguments, selection: selection, in: space, parent: lead) { [weak self] text, _ in
+            let call = Agreement.Call.toStart(at: line.origin.at, by: lead.workspaceID)
+            leadStartTask(arguments, selection: selection, in: space, parent: lead, call: call) { [weak self] text, _ in
                 self?.tellProposer(lead, "“\(line.title)” (\(line.id)) waited for a checked line: \(text)")
             }
         }

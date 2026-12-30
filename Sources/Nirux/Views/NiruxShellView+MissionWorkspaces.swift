@@ -26,6 +26,8 @@ extension NiruxShellView {
         startedOutsideNirux: Bool = false,
         confirmedCodexLaunch: ConfirmedCodexLaunch? = nil
     ) {
+        // From outside Nirux, the user's click let it in.
+        let call = startedOutsideNirux ? nil : Agreement.Call.toStart(at: Date().timeIntervalSince1970, by: parentWorkspaceID)
         let routesByAnchor = routesByAnchor
         // The space the repository goes to, decided as below, holds the
         // base branch its tasks start from (its board's).
@@ -119,6 +121,10 @@ extension NiruxShellView {
                     )
                     let openWorktree: @MainActor (CodingAgent?, CodexLaunchMode?) -> Void = {
                         [missionID, reportsToLead] agent, mode in
+                        OwnAct(
+                            kind: .start, title: title ?? branch, names: [branch, checkedOutBranch ?? branch], workspaceID: childWorkspaceID,
+                            spaceID: decision.spaceID, call: call
+                        ).note()
                         self.addWorkspace(
                             title: title ?? branch,
                             cwd: path,

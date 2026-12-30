@@ -22,7 +22,7 @@ final class AgreementLogTests: XCTestCase {
 
     private func judge(_ log: AgreementLog, others: [String] = []) -> Agreement.Verdict? {
         let merge = Agreement.Merge(pullRequest: Self.lamp, title: "Lamp", url: "", head: "h1", openedAt: 100, mergedAt: 200)
-        return log.judge([merge], read: ["acme/widgets"], spaceID: "space", others: others, at: 900, stateDirectory: root)
+        return log.judge([merge], read: ["acme/widgets"], isWhole: true, spaceID: "space", others: others, at: 900, stateDirectory: root)
             .judged.first?.verdict
     }
 
@@ -30,9 +30,40 @@ final class AgreementLogTests: XCTestCase {
         let log = AgreementLog()
         log.begin(spaceIDs: ["space"], at: 50, stateDirectory: root)
         XCTAssertEqual(judge(log), Agreement.Verdict.none)
-        let again = AgreementLog().read(spaceID: "space", others: [], stateDirectory: root)
+        let again = AgreementLog().judge([], read: [], isWhole: true, spaceID: "space", others: [], at: 901, stateDirectory: root)
         XCTAssertEqual(again.judged.map(\.verdict), [.none])
         XCTAssertEqual(again.readsMerges(of: "acme/widgets"), 50)
+    }
+
+    private static let start = Agreement.Act(
+        id: "1", kind: .start, title: "Lamp", names: [], workspaceID: nil, call: .init(at: 249, by: nil, since: 100), at: 250, state: .done
+    )
+
+    /// Shown before GitHub's merges are read, one of which took the yes.
+    func testAnActsVerdictWaitsForTheMerges() {
+        let log = AgreementLog()
+        let place = Agreement.Note.Place(workspaceID: "w", agentUUID: "a", isLead: true, pullRequest: nil)
+        let yes = Agreement.Note(at: 150, message: "yes", place: place, question: .toMerge([.init(Self.lamp, head: "h1")]))
+        log.write([.began(at: 50), .note(yes), .act(Self.start)], spaceID: "space", stateDirectory: root)
+        let merge = Agreement.Merge(pullRequest: Self.lamp, title: "Lamp", url: "", head: "h1", openedAt: 100, mergedAt: 200)
+        func verdicts(_ merges: [Agreement.Merge], isWhole: Bool) -> [Agreement.Verdict] {
+            log.judge(merges, read: [], isWhole: isWhole, spaceID: "space", others: [], at: 900, stateDirectory: root).judged.map(\.verdict)
+        }
+        XCTAssertEqual(verdicts([], isWhole: false), [.unclear])
+        XCTAssertEqual(verdicts([merge], isWhole: true), [.agreed, .reused])
+        XCTAssertEqual(verdicts([], isWhole: false), [.agreed, .reused])
+    }
+
+    /// One sent from Remote Control is noted some seconds after it was.
+    func testAMessageNotedLateCorrectsAFreshVerdict() {
+        let log = AgreementLog()
+        log.write([.began(at: 50), .act(Self.start)], spaceID: "space", stateDirectory: root)
+        func verdicts(at now: TimeInterval) -> [Agreement.Verdict] {
+            log.judge([], read: [], isWhole: true, spaceID: "space", others: [], at: now, stateDirectory: root).judged.map(\.verdict)
+        }
+        XCTAssertEqual(verdicts(at: 251), [.none])
+        log.write([note(at: 150)], spaceID: "space", stateDirectory: root)
+        XCTAssertEqual(verdicts(at: 400), [.unclear])
     }
 
     /// A file sits where the space's folder goes: the disk refuses the note.
@@ -189,5 +220,27 @@ final class AgreementLogTests: XCTestCase {
         var log = Agreement.Log([.began(at: at - 20), .intent(queued)])
         let line = log.judge([merge], at: at + 2).first?.text(agent: { _ in "the Lead" }, now: now)
         XCTAssertEqual(line?.hasPrefix("No agreement found · queued by its task · merged "), true, line ?? "")
+    }
+
+    func testAnActSaysWhatNiruxDidAndWhoAsked() {
+        let day: TimeInterval = 86_400, now = 1_790_000_000 as TimeInterval
+        let place = Agreement.Note.Place(workspaceID: "w", agentUUID: "a", isLead: true, pullRequest: nil)
+        func row(_ kind: Agreement.Act.Kind, _ state: Agreement.Act.State = .done, _ notes: [Agreement.Note] = []) -> [String?] {
+            let act = Agreement.Act(
+                id: "1", kind: kind, title: "Lamp", names: [], workspaceID: nil, call: .init(at: now - 2, by: nil, since: now - day), at: now - 1, state: state
+            )
+            var log = Agreement.Log([.began(at: now - 2 * day)] + notes.map(Agreement.Line.note) + [.act(act)])
+            let judged = log.judge([], at: now).first
+            return [judged?.title, judged?.text(agent: { _ in "the Lead" }, now: Date(timeIntervalSince1970: now))]
+        }
+        let time = Date(timeIntervalSince1970: now - 1).formatted(date: .omitted, time: .shortened)
+        XCTAssertEqual(row(.start), ["Started “Lamp”", "No word from you in the day before · started \(time)"])
+        XCTAssertEqual(row(.cleanup), ["Cleaned up “Lamp”", "No word from you since the task began · cleaned up \(time)"])
+        XCTAssertEqual(row(.cleanup, .underway), ["Cleanup of “Lamp”", "No word from you since the task began · Nirux quit during it, at \(time)"])
+        let no = Agreement.Note(at: now - 5, message: "no", place: place, question: .toAct(.init(.start, ["lamp"])))
+        XCTAssertEqual(row(.start, .done, [no]), ["Started “Lamp”", "You said no at \(time) · started \(time)"])
+        XCTAssertEqual(row(.start, .done, [.init(at: now - 5, message: "hello", place: place, question: .unknown)]), [
+            "Started “Lamp”", "You wrote to the Lead at \(time) · started \(time)",
+        ])
     }
 }

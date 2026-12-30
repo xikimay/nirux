@@ -8,10 +8,12 @@ extension NiruxShellView {
     // MARK: Start
 
     /// create_squad: its arguments checked, a task starts for it.
-    func createSquad(_ arguments: [String: Any], in space: WorkspaceProfile, parent: NewTask.MissionParent, answer: @escaping LeadAnswer) {
+    func createSquad(
+        _ arguments: [String: Any], in space: WorkspaceProfile, parent: NewTask.MissionParent, call: Agreement.Call, answer: @escaping LeadAnswer
+    ) {
         checkAgents(of: SquadTools.seats(arguments), inSpace: space.id) { [weak self] seats, selection in
             self?.leadStartTask(
-                SquadTools.taskArguments(arguments, seats: seats), selection: selection, in: space, parent: parent, answer: answer
+                SquadTools.taskArguments(arguments, seats: seats), selection: selection, in: space, parent: parent, call: call, answer: answer
             )
         } refused: { answer($0 + " Nothing was started.", true) }
     }

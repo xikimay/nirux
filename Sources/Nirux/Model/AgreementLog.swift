@@ -8,6 +8,10 @@ final class AgreementLog: Sendable {
     static let shared = AgreementLog()
     /// The longest a write holds back the message it is about.
     static let patience: TimeInterval = 0.1
+    /// How late a message sent from elsewhere may be noted
+    /// (`PtySession.readTranscriptPrompts`): a verdict on what is younger is
+    /// shown, not kept.
+    static let settling: TimeInterval = 60
 
     let lines: SpaceLog<Agreement.Line>
 
@@ -23,12 +27,17 @@ final class AgreementLog: Sendable {
 
     /// What the disk hasn't taken, oldest first. Changed on `lines.queue` only.
     private let held = OSAllocatedUnfairLock(initialState: [Held]())
+    /// The ids of the acts this Nirux began and didn't end. As `held`.
+    private let underway = OSAllocatedUnfairLock(initialState: Set<String>())
 
     /// Written when it returns, unless the disk refuses it or takes longer
     /// than `patience`: it still counts then, and is written later.
     func write(_ new: [Agreement.Line], spaceID: String, stateDirectory: URL = Persistence.stateDirectory) {
         let work = DispatchWorkItem(qos: .userInteractive, flags: .enforceQoS) { [self] in
             held.withLock { $0 += new.map { Held(line: $0, spaceID: spaceID, stateDirectory: stateDirectory) } }
+            for case .act(let act) in new {
+                underway.withLock { if act.state == .underway { $0.insert(act.id) } else { $0.remove(act.id) } }
+            }
             writeHeld()
         }
         lines.queue.async(execute: work)
@@ -65,21 +74,21 @@ final class AgreementLog: Sendable {
         }
     }
 
-    /// Off the main thread. `others`: the other spaces.
-    func read(spaceID: String, others: [String], stateDirectory: URL = Persistence.stateDirectory) -> Agreement.Log {
-        lines.queue.sync { load(spaceID: spaceID, others: others, stateDirectory: stateDirectory) }
-    }
-
-    /// The log with the verdicts on `merges` added, and that `repositories`
-    /// were read whole, as of `now`. Off the main thread.
+    /// The log with the verdicts on Nirux's own acts and on `merges` added, and
+    /// that `repositories` were read whole, as of `now`. `isWhole`: no merge is
+    /// missing. Until then one may have taken an act's yes: the act's verdict
+    /// is shown, not kept. `others`: the other spaces. Off the main thread.
     func judge(
-        _ merges: [Agreement.Merge], read repositories: [String], spaceID: String, others: [String], at now: TimeInterval,
+        _ merges: [Agreement.Merge], read repositories: [String], isWhole: Bool, spaceID: String, others: [String], at now: TimeInterval,
         stateDirectory: URL = Persistence.stateDirectory
     ) -> Agreement.Log {
         lines.queue.sync {
             var log = load(spaceID: spaceID, others: others, stateDirectory: stateDirectory)
-            let new = log.judge(merges, at: now).map(Agreement.Line.judged)
-                + repositories.map { .read(at: now, repository: $0.lowercased()) }
+            let kept = log.judge(merges, underway: underway.withLock { $0 }, at: now).filter { verdict in
+                guard verdict.subject.at <= now - Self.settling else { return false }
+                return if case .act = verdict.subject { isWhole } else { true }
+            }
+            let new = kept.map(Agreement.Line.judged) + repositories.map { .read(at: now, repository: $0.lowercased()) }
             for line in new { lines.append(line, spaceID: spaceID, stateDirectory: stateDirectory, trims: false) }
             return log
         }

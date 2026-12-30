@@ -838,7 +838,8 @@ final class FinishedCloseFlowTests: XCTestCase {
             try leaveVisitedFolder(restored)
             XCTAssertEqual(NiruxShellView.processNames(workingIn: recorded.realPath ?? recorded), [])
             var answer: String?
-            shell.leadCloseTask(["task": restored.leadTaskReference], in: shell.workspaceStore.activeProfile) { text, isError in
+            let call = Date().timeIntervalSince1970
+            shell.leadCloseTask(["task": restored.leadTaskReference], in: shell.workspaceStore.activeProfile, calledAt: call) { text, isError in
                 XCTAssertFalse(isError, text)
                 answer = text
             }

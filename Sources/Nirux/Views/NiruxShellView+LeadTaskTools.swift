@@ -41,9 +41,10 @@ extension NiruxShellView {
 
     // MARK: close_task
 
-    func leadCloseTask(_ arguments: [String: Any], in space: WorkspaceProfile, answer: @escaping LeadAnswer) {
+    func leadCloseTask(_ arguments: [String: Any], in space: WorkspaceProfile, calledAt: TimeInterval, answer: @escaping LeadAnswer) {
         let name = LeadTools.string(arguments, "task") ?? ""
         guard let task = spaceTask(name, in: space) else { return answer(noSpaceTask(name, in: space), true) }
+        let call = Agreement.Call(at: calledAt, by: leadWorkspace(inSpace: space.id)?.id, since: task.taskStart?.at)
         let title = MissionPromptText.quoted(task.title)
         guard !task.isResident else { return answer(Self.residentCloseRefusal(title), true) }
         if let refusal = Self.taskTypeCloseRefusal(task) { return answer(refusal, true) }
@@ -72,7 +73,7 @@ extension NiruxShellView {
                 let (taskID, spaceID, agentFolders, tools) = (task.id, space.id, [task.cwd], worktreeCleanupTools())
                 Self.offMain({ WorktreeCleanup.inspect(path: path, agentFolders: agentFolders, tools: tools) }) { [weak self] inspection in
                     guard let self else { return answer("Nirux closed meanwhile: nothing was cleaned up.", true) }
-                    self.finishLeadClose(taskID: taskID, spaceID: spaceID, path: path, inspection: inspection, answer: answer)
+                    self.finishLeadClose(taskID: taskID, spaceID: spaceID, path: path, inspection: inspection, call: call, answer: answer)
                 }
                 return
             }
@@ -80,7 +81,7 @@ extension NiruxShellView {
         guard endFollowedMissions(of: task) else { return answer(Self.closeLedgerError, true) }
         let closed = Self.naming(userWaits(of: task, snapshot: snapshot), answer)
         if !task.isWaitingTask, let folder = task.taskFolder {
-            return closeFolderTask(task, folder: folder, snapshot: snapshot, answer: closed)
+            return closeFolderTask(task, folder: folder, snapshot: snapshot, call: call, answer: closed)
         }
         closeLeadTask(task)
         if task.mustVerifyMissionFolder { return closed("Closed “\(title)”. " + WorkspaceState.legacyMissionCloseNotice, false) }
@@ -100,7 +101,7 @@ extension NiruxShellView {
     /// task closed first (no turn starts in a folder going away), else
     /// closes the task alone.
     private func finishLeadClose(
-        taskID: String, spaceID: String, path: String, inspection: WorktreeCleanup.Inspection, answer: @escaping LeadAnswer
+        taskID: String, spaceID: String, path: String, inspection: WorktreeCleanup.Inspection, call: Agreement.Call, answer: @escaping LeadAnswer
     ) {
         let key = path.comparablePath
         guard let task = workspaces.first(where: { $0.id == taskID && $0.profileID == spaceID && !$0.isClosing }) else {
@@ -142,6 +143,7 @@ extension NiruxShellView {
             worktreeCleanupsInFlight.remove(key)
             return closed(Self.closedWithout(title, availability), false)
         }
+        let act = OwnAct(cleaningUp: plan, title: task.title, workspaceID: taskID, spaceID: spaceID, call: call)
         // git runs once nothing of the task works in the folder.
         closeLeadTask(task) { [weak self] stillRunning in
             guard let self else { return answer("Nirux closed meanwhile: nothing was cleaned up.", true) }
@@ -149,7 +151,7 @@ extension NiruxShellView {
                 self.worktreeCleanupsInFlight.remove(key)
                 return closed(Self.closedKeeping(title, because: Self.stillRunning(stillRunning)), false)
             }
-            self.executeWorktreeCleanup(plan, of: candidate) { [weak self] outcome in
+            self.executeWorktreeCleanup(plan, of: candidate, as: act) { [weak self] outcome in
                 self?.worktreeCleanupsInFlight.remove(key)
                 closed(Self.cleanedUp(title, plan: plan, outcome: outcome), outcome?.succeeded != true)
             }
@@ -165,7 +167,9 @@ extension NiruxShellView {
 
     /// A task without a repository: its folder goes to the Trash, where
     /// the user can put it back, unless someone still works in it.
-    private func closeFolderTask(_ task: WorkspaceState, folder: String, snapshot: ProcessSnapshot, answer: @escaping LeadAnswer) {
+    private func closeFolderTask(
+        _ task: WorkspaceState, folder: String, snapshot: ProcessSnapshot, call: Agreement.Call, answer: @escaping LeadAnswer
+    ) {
         let title = MissionPromptText.quoted(task.title)
         guard FileManager.default.fileExists(atPath: folder) else {
             closeLeadTask(task)
@@ -185,12 +189,17 @@ extension NiruxShellView {
             return answer("Closed “\(title)”. Its folder stays (\(folder)): " + problems.joined(separator: " "), false)
         }
         let tools = worktreeCleanupTools()
+        let act = OwnAct(
+            kind: .cleanup, title: task.title, names: [(folder as NSString).lastPathComponent], workspaceID: task.id, spaceID: task.profileID, call: call
+        )
         // Once nothing of the task runs: nothing writes in it as it moves.
         closeLeadTask(task) { stillRunning in
             guard stillRunning.isEmpty else {
                 return answer("Closed “\(title)”. Its folder stays (\(folder)): " + Self.stillRunning(stillRunning), false)
             }
-            Self.offMain({ Self.trash(folder, tools: tools) }) { trashed in
+            Self.offMain({
+                act.noting({ Self.trash(folder, tools: tools) }, isDone: { if case .success = $0 { true } else { false } })
+            }) { trashed in
                 switch trashed {
                 case .success(let place):
                     answer("Closed “\(title)” and moved its folder to the Trash (\(place)): Finder's Put Back restores it to \(folder).", false)
