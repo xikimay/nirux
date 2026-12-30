@@ -64,6 +64,12 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertFalse(LeadTools.afterDescription.contains("merge origin/main"), "tell's after example builds on what landed instead")
     }
 
+    func testTheLeadAndTheTasksLearnToWaitForCIWithTheirTurnOver() {
+        XCTAssertTrue(NiruxMCPServer.leadInstructions.contains("Never poll, sleep or wait awake: for CI, call ci_status with wait, not gh, "
+            + "then end your turn; for a train, queue_merge's line comes"))
+        XCTAssertTrue(NiruxMCPServer.taskInstructions.contains("For CI, use ci_status, not gh. Never wait awake: call it with wait and end your turn"))
+    }
+
     /// The Lead's Claude learns its role from the server, from its
     /// workspace's `NIRUX_LEAD=1`; any other agent doesn't.
     func testOnlyTheLeadGetsTheLeadsRole() throws {
