@@ -227,19 +227,21 @@ final class ReviewBadgesTests: XCTestCase {
     }
 
     /// Only its subagent tells that a review ran to its end. Its two starts are written in either order, microseconds apart; one
-    /// that waits for subagents of its own stops, then starts again under the same id. Its stop lists it still at work.
-    func testARunIsFinishedByTheEndOfItsSubagent() {
+    /// that waits for subagents of its own stops, then starts again under the same id. As Claude Code 2.1.358 sends them.
+    func testARunIsFinishedByTheEndOfItsSubagent() throws {
+        let event = { (name: String, agent: String, more: [String: Any]) in
+            try XCTUnwrap(AgentHookEvent(kind: .claude, payload: ["hook_event_name": name, "agent_id": agent, "agent_type": "general-purpose"]
+                .merging(more) { $1 }, env: self.env, now: 20))
+        }
         let ends = { (agent: String, working: [String]) in
-            AgentHookEvent(kind: .claude, payload: ["hook_event_name": "SubagentStop", "agent_id": agent, "agent_type": "general-purpose",
-                                                    "background_tasks": working.map { ["id": $0, "type": "subagent", "status": "running"] }],
-                           env: self.env, now: 20)
+            try event("SubagentStop", agent, ["background_tasks": working.map { ["id": $0, "type": "subagent", "status": "running"] }])
         }
         typealias Start = (head: String, at: TimeInterval, fork: String?)
         let cases: [(starts: [Start], end: String, working: [String], finished: Set<String>?, what: String)] = [
             ([("aaa", 10, nil), ("aaa", 11, "a1"), ("aaa", 11.1, nil)], "a1", ["a1"], ["aaa"], "typed or called"),
             ([("aaa", 11.1, nil), ("aaa", 11, "a1")], "a1", [], ["aaa"], "the other order"),
-            ([("aaa", 11, "a1")], "a1", ["a1", "finder"], nil, "it waits for its own"),
-            ([("aaa", 11, "a1"), ("aaa", 12, "a2")], "a1", ["a1", "a2"], ["aaa"], "another started meanwhile"),
+            ([("aaa", 11, "a1")], "a1", ["a1", "helper"], nil, "it waits for its own"),
+            ([("aaa", 11, "a1"), ("aaa", 12, "a2")], "a1", ["a1", "a2", "other"], ["aaa"], "others work, not its own"),
             ([("aaa", 11, "a1"), ("bbb", 12, nil)], "a1", ["a1"], ["aaa"], "another commit reviewed since"),
             ([("aaa", 11, "a1"), ("bbb", 13, "a1")], "a1", ["a1"], ["aaa"], "it waited, and started again after a commit"),
             ([("aaa", 11, "a1")], "a2", ["a2"], nil, "another subagent’s end"),
@@ -248,7 +250,12 @@ final class ReviewBadgesTests: XCTestCase {
         for (starts, end, working, finished, what) in cases {
             let workspace = WorkspaceState(title: "reviews", cwd: "/tmp")
             for start in starts { workspace.recordReviewPasses([.codeReview], head: start.head, branch: "feat/x", at: start.at, fork: start.fork) }
-            XCTAssertEqual(try workspace.finishReviews(of: XCTUnwrap(ends(end, working))), finished != nil, what)
+            for (agent, started) in [("a1", "helper"), ("a3", "other")] {
+                _ = workspace.followReviewers(try event("PostToolUse", agent, [
+                    "tool_name": "Agent", "tool_input": ["description": "look"], "tool_response": ["status": "async_launched", "agentId": started]
+                ]))
+            }
+            XCTAssertEqual(workspace.followReviewers(try ends(end, working)), finished != nil, what)
             XCTAssertEqual(workspace.reviewRuns[.codeReview]?.finishedHeads, finished, what)
         }
 

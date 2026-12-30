@@ -34,7 +34,7 @@ extension MergeQueue {
         var agentUUID: String
         let askedAt: TimeInterval
         var stage: Stage
-        /// What its agent said yes to; nil: GitHub didn't say.
+        /// What its agent said yes to; nil in a file from before Nirux kept it.
         var head: String?
         /// Who gave it to the queue that has it: the user, the Lead, or
         /// Nirux for the task.

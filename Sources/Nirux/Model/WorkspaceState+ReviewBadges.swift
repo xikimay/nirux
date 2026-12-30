@@ -16,7 +16,8 @@ extension WorkspaceState {
             let last = reviewRuns[pass]
             let startsAgain = fork.flatMap { last?.forks?[$0] } != nil
             var run = last.flatMap { timestamp < $0.at || startsAgain ? $0 : nil }
-                ?? ReviewRun(head: head, at: timestamp, branch: branch, forks: last?.forks, finishedHeads: last?.finishedHeads)
+                ?? ReviewRun(head: head, at: timestamp, branch: branch, forks: last?.forks, helpers: last?.helpers,
+                             finishedHeads: last?.finishedHeads)
             if let fork, !startsAgain { run.forks = (run.forks ?? [:]).merging([fork: head]) { $1 } }
             if isFinished { run.finishedHeads = (run.finishedHeads ?? []).union([head]) }
             changed = changed || run != last
@@ -25,19 +26,22 @@ extension WorkspaceState {
         return changed
     }
 
-    /// The subagent that ran a review stopped by itself: one killed, or cut
-    /// by an error, sends no SubagentStop. One that waits for subagents of its
-    /// own sends one too, so it isn't over while any but a review is at work.
-    /// True when a head's review is finished.
-    func finishReviews(of event: AgentHookEvent) -> Bool {
-        let reviewers = Set(reviewRuns.values.flatMap { ($0.forks ?? [:]).keys })
-        guard event.name == .subagentStop, let agent = event.agentID, let working = event.backgroundAgents,
-              reviewers.contains(agent), reviewers.isSuperset(of: working) else { return false }
+    /// What an event of a review's subagent says of it: it started one of its
+    /// own, or stopped by itself. One killed, or cut by an error, sends no
+    /// SubagentStop; one that waits for its own does, then starts again. True
+    /// when something changed.
+    func followReviewers(_ event: AgentHookEvent) -> Bool {
+        guard let agent = event.agentID else { return false }
+        let before = reviewRuns
         for (pass, run) in reviewRuns {
             guard let head = run.forks?[agent] else { continue }
-            reviewRuns[pass]?.finishedHeads = (run.finishedHeads ?? []).union([head])
+            if event.name == .postToolUse, let started = event.workingAgent?.id, started != agent {
+                reviewRuns[pass]?.helpers = (run.helpers ?? []).union([started])
+            } else if event.name == .subagentStop, let working = event.backgroundAgents, run.helpers?.isDisjoint(with: working) ?? true {
+                reviewRuns[pass]?.finishedHeads = (run.finishedHeads ?? []).union([head])
+            }
         }
-        return true
+        return reviewRuns != before
     }
 
     /// What a hook event in `column` says of the passes running, in the

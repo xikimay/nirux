@@ -803,6 +803,15 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             queue.dropTaskAsks { _ in true }
             _ = try queueOwn("login", shell: shell)
             XCTAssertEqual(queue.taskAsks.map(\.head), [head], "a push since would need another call")
+            var read: MergeQueue.PullRequestSnapshot?
+            client.update { read = $0.pullRequests.removeValue(forKey: 12) }
+            queue.dropTaskAsks { _ in true }
+            let unread = try queueOwn("login", shell: shell)
+            XCTAssertFalse(unread.isError, unread.text)
+            XCTAssertEqual(queue.taskAsks.map(\.head), [Self.a], "the Board’s open pull requests, read first, say it")
+            client.update { $0.pullRequests[12] = read }
+            _ = try queueOwn("login", shell: shell)
+            XCTAssertEqual(queue.taskAsks.map(\.head), [head])
             passTaskQueues(shell, in: 11)
             XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
             client.update { $0.mainTip = tip }

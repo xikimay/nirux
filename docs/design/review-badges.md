@@ -91,9 +91,9 @@ Codex has no prompt hook: its reviews aren't seen.
   killed sends none, one that dies on an API error a StopFailure, and a turn's
   Stop can't tell a review's end from an Esc before it, or from a command still
   queued. A review that waits for subagents of its own stops too, then starts
-  again under the same id, on its first head still. So a stop doesn't count
-  while any subagent but a review is at work: an unrelated one hides a real
-  end, which costs another review. Known limits: a review in the foreground, one
+  again under the same id, on its first head still. So its stop doesn't count
+  while one it started (`helpers`) is at work; the others don't matter: 31 of
+  768 reviews ended while an unrelated one worked. Known limits: a review in the foreground, one
   its own turn runs (a project's own `code-review` command) and `ultra`, in the
   cloud, never read as finished; one that waited for a command of its own in the
   background would, too early (none of 764 did).

@@ -74,9 +74,9 @@ extension NiruxShellView {
                 return answer("Your branch \(branch) pushes to no GitHub repository yet: push it with git push -u, open its pull request, "
                     + "then call again.", true)
             }
-            findTaskPullRequest(of: branch, in: repository, board: board, answer: answer) { number, section, settings in
-                let ask = MergeQueue.TaskAsk(number: number, workspaceID: caller.id, agentUUID: agentUUID, askedAt: Date().timeIntervalSince1970,
-                                             stage: .proposed)
+            findTaskPullRequest(of: branch, in: repository, board: board, answer: answer) { pullRequest, section, settings in
+                let ask = MergeQueue.TaskAsk(number: pullRequest.number, workspaceID: caller.id, agentUUID: agentUUID,
+                                             askedAt: Date().timeIntervalSince1970, stage: .proposed, head: pullRequest.headOid)
                 self.checkTaskAsk(ask, board: board, section: section, settings: settings, answer: answer)
             }
         }
@@ -84,7 +84,7 @@ extension NiruxShellView {
 
     private func findTaskPullRequest(
         of branch: String, in repository: GitHubRepository, board: ProjectBoardController, answer: @escaping LeadAnswer,
-        then found: @escaping (_ number: Int, BoardSections.Section, BoardConfig.QueueSettings) -> Void
+        then found: @escaping (ProjectBoard.PullRequest, BoardSections.Section, BoardConfig.QueueSettings) -> Void
     ) {
         guard let section = board.sections.first(where: { board.repository(of: $0)?.gitHub == repository }) else {
             return answer("Nirux has no queue for \(repository.ownerAndName), which isn’t one of the Board’s repositories: tell the user, and "
@@ -101,10 +101,10 @@ extension NiruxShellView {
                     + "try again.", true)
             }
             let own = reads?.openPullRequests?.filter { $0.isFromConfiguredRepository && $0.headRefName == branch } ?? []
-            guard let number = (own.first { $0.baseRefName == settings.baseBranch } ?? own.first)?.number else {
+            guard let pullRequest = own.first(where: { $0.baseRefName == settings.baseBranch }) ?? own.first else {
                 return answer("Nirux finds no open pull request of \(branch) in \(repository.ownerAndName): open it, then call again.", true)
             }
-            found(number, section, settings)
+            found(pullRequest, section, settings)
         }
     }
 
@@ -119,7 +119,7 @@ extension NiruxShellView {
                                         cadence: .train) { [self] reading, _ in
             let isUnsettled = reading.candidates.first?.isUnsettled(settings: settings) != false
             var ask = ask
-            ask.head = reading.candidates.first.flatMap(Self.head)
+            ask.head = reading.candidates.first.flatMap(Self.head) ?? ask.head
             guard isTaskQueueing(ask.workspaceID) else { return answer("This task was closed: nothing was queued.", true) }
             if controller.isRunning, controller.engine?.keeps(ask.number, at: reading.candidates.first?.pullRequest?.headOid) == true {
                 keep(ask, .queued, in: controller)

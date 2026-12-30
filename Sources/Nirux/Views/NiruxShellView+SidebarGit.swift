@@ -649,7 +649,7 @@ extension NiruxShellView {
             if let commit = event.reviewedCommit, appliedEvent.resolution.workspace.recordReviewPasses(
                 event.passes, head: commit.head, branch: commit.branch, at: event.timestamp, fork: event.name == .subagentStart ? event.agentID : nil
             ) { changed = true }
-            if appliedEvent.resolution.workspace.finishReviews(of: event) { changed = true }
+            if appliedEvent.resolution.workspace.followReviewers(event) { changed = true }
         }
         settleHookClaims(after: events.map(\.event))
         updateSidebar(snapshot: snapshot)

@@ -84,6 +84,9 @@ struct ReviewRun: Codable, Hashable {
     /// The subagents that ran the pass here, this run's or an earlier one's,
     /// each with the head it started on.
     var forks: [String: String]?
+    /// The subagents those started in the background: while one works, its
+    /// reviewer only waits.
+    var helpers: Set<String>?
     /// The heads one of them read to its end, or the Lead's own review did.
     var finishedHeads: Set<String>?
 

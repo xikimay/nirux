@@ -38,14 +38,13 @@ extension NiruxShellView {
                 // As a review the hooks saw, on the branch the task is on. Without
                 // its commit, the task's HEAD stands for it, and may have moved since.
                 GitDetect.contextAsync(at: task.cwd, startFolder: nil) { [weak self, weak task] result in
-                    guard case .observed(let context) = result, let head = context.identity.head, let self, let task else {
-                        return answer(reply, false)
-                    }
+                    let folder: GitContext? = if case .observed(let context) = result { context } else { nil }
+                    guard let head = folder?.identity.head ?? commit, let self, let task else { return answer(reply, false) }
                     let reviewed = commit ?? head
                     // One of another commit counts for it, as older than the HEAD's own, which stays the latest.
                     let isOlder = reviewed != head && task.reviewRuns[.codeReview]?.head == head
                     if task.recordReviewPasses(
-                        [.codeReview], head: reviewed, branch: context.branchName, at: isOlder ? 0 : entry.time, isFinished: commit != nil
+                        [.codeReview], head: reviewed, branch: folder?.branchName, at: isOlder ? 0 : entry.time, isFinished: commit != nil
                     ) {
                         self.updateSidebar()
                         self.saveState()
