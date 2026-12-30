@@ -1459,10 +1459,10 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let launch = try XCTUnwrap(harness.agentLaunches.last)
             XCTAssertTrue(launch.hasPrefix("command codex") && launch.hasSuffix(TaskSuggestion.setUpNirux.description.shellQuoted), launch)
 
-            shell.addWorkspace(title: "Elsewhere", profileID: space)
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability() }
+            shell.changeSpaceDefaults(spaceID: space) { $0.agent = .agy }
             harness.runPaletteCommand("Set Up Nirux")
-            XCTAssertIdentical(shell.activeWorkspace, session, "back to it")
-            XCTAssertEqual(harness.agentLaunches.count, 1)
+            XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).hasPrefix("command agy"), "the one the space names, found or not")
         }
     }
 

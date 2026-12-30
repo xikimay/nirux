@@ -117,26 +117,20 @@ extension NiruxShellView {
     /// Started looks again then (`noticeInstalledAgent`).
     func install(_ installer: OnboardingInstaller, snapshot: ProcessSnapshot = ProcessSnapshot()) {
         let key = installer.rawValue as NSString
-        guard !returnToInstallTerminal(key, snapshot: snapshot) else { return }
+        if let column = installTerminals.object(forKey: key), !column.isClosing,
+           !(startedInstalls.contains(column) && Self.isAtPrompt(column, snapshot: snapshot) == true),
+           let workspace = workspaces.first(where: { !$0.isClosing && $0.columns.contains { $0 === column } }),
+           let index = workspace.columns.firstIndex(where: { $0 === column }) {
+            openWorkspace(id: workspace.id)
+            focusColumnByIndex(index)
+            return
+        }
         addWorkspace(title: installer.title, cwd: sideEffects.homeDirectory(), profileID: WorkspaceProfile.defaultID)
         guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex] else { return }
         installTerminals.setObject(column, forKey: key)
         // Its agent starts as the install ends: its hooks are there first.
         if installer.agent != nil { writeHooksForFirstAgent() }
         sideEffects.launchAgent(column, installer.command(environment: ProcessInfo.processInfo.environment), installer.agent, nil)
-    }
-
-    /// Brings back in front the terminal `key` started, while what it runs
-    /// may still run.
-    func returnToInstallTerminal(_ key: NSString, snapshot: ProcessSnapshot) -> Bool {
-        guard let column = installTerminals.object(forKey: key), !column.isClosing,
-              !(startedInstalls.contains(column) && Self.isAtPrompt(column, snapshot: snapshot) == true),
-              let workspace = workspaces.first(where: { !$0.isClosing && $0.columns.contains { $0 === column } }),
-              let index = workspace.columns.firstIndex(where: { $0 === column })
-        else { return false }
-        openWorkspace(id: workspace.id)
-        focusColumnByIndex(index)
-        return true
     }
 
     /// Nil when `snapshot` doesn't hold its shell.
@@ -146,7 +140,7 @@ extension NiruxShellView {
 
     /// An installer's terminal runs its agent: Getting Started looks again.
     func noticeInstalledAgent(snapshot: ProcessSnapshot) {
-        let terminals = installTerminals.objectEnumerator()?.allObjects as? [ColumnState] ?? []
+        let terminals = OnboardingInstaller.allCases.compactMap { installTerminals.object(forKey: $0.rawValue as NSString) }
         for column in terminals where Self.isAtPrompt(column, snapshot: snapshot) == false { startedInstalls.add(column) }
         let started = OnboardingInstaller.allCases.filter {
             $0.agent != nil && installTerminals.object(forKey: $0.rawValue as NSString)?.pty?.runningAgent(snapshot: snapshot) != nil

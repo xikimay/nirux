@@ -46,7 +46,7 @@ final class SetupToolFlowTests: XCTestCase {
 
     /// Set Up Nirux through a real shell, with an agent that has none of
     /// Nirux's tools: the command in its prompt, run as it reads, prints its
-    /// space's setup.
+    /// space's setup. Pressed again, back to it while its agent runs there.
     func testAnAgentWithoutNiruxsToolsReadsItWithTheCommandInItsPrompt() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -77,6 +77,21 @@ final class SetupToolFlowTests: XCTestCase {
             }
             let printed = try String(contentsOfFile: read, encoding: .utf8)
             XCTAssertTrue(printed.hasPrefix("Nirux in the space “Tools”"), printed)
+
+            shell.sideEffects.runAgentLaunch = { _, _, _, _, _, _ in }
+            let session = try XCTUnwrap(shell.activeWorkspace), column = try XCTUnwrap(session.columns.first)
+            shell.addWorkspace(title: "Elsewhere", profileID: space)
+            shell.setUpNirux(with: .grok, inSpace: space)
+            XCTAssertIdentical(shell.activeWorkspace, session, "back to it")
+            shell.setUpNirux(with: .grok, inSpace: WorkspaceProfile.defaultID)
+            XCTAssertEqual(shell.activeWorkspace?.profileID, WorkspaceProfile.defaultID, "each space has its own")
+            column.pty?.sendRaw(String(UnicodeScalar(4)))
+            harness.waitUntil("its agent left") {
+                column.startingAgent == nil && column.runningOrDeferredAgent(snapshot: ProcessSnapshot()) == nil
+            }
+            shell.setUpNirux(with: .grok, inSpace: space)
+            XCTAssertEqual(shell.activeWorkspace?.title, "Set Up Nirux")
+            XCTAssertNotIdentical(shell.activeWorkspace, session, "started afresh")
         }
     }
 }

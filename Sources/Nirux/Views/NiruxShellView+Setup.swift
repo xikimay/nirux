@@ -5,22 +5,32 @@ extension NiruxShellView {
     /// "Set Up Nirux", for the space on screen, with its agent for new tasks,
     /// else one this Mac has; without any, Getting Started, which installs one.
     func setUpNirux() {
-        let found = sideEffects.installedAgents(sideEffects.homeDirectory()).found
+        let snapshot = ProcessSnapshot()
+        // The locator misses those only the shell's startup files find: the space names one, or it runs here.
+        let agents = sideEffects.installedAgents(sideEffects.homeDirectory()).found
+            + [SpaceDefaultsStore.defaults(forSpace: activeProfileID).agent].compactMap(\.self)
+            + workspaces.flatMap(\.columns).compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }
         let usual = defaultTaskAgent(forSpace: activeProfileID)
-        guard let agent = found.contains(usual) ? usual : found.first else { return showOnboardingChecklist() }
+        guard let agent = agents.contains(usual) ? usual : agents.first else { return showOnboardingChecklist() }
         setUpNirux(with: agent, inSpace: activeProfileID)
     }
 
     /// `TaskSuggestion.setUpNirux` in a workspace of its own, in the space's
-    /// folder. Pressed again, goes back to it while its agent runs.
-    func setUpNirux(with agent: CodingAgent, inSpace spaceID: String, snapshot: ProcessSnapshot = ProcessSnapshot()) {
-        let key = "setup:\(spaceID)" as NSString
-        guard !returnToInstallTerminal(key, snapshot: snapshot) else { return }
+    /// folder. Pressed again, goes back to it while its agent starts, runs or
+    /// waits to resume.
+    func setUpNirux(with agent: CodingAgent, inSpace spaceID: String) {
         let setUp = TaskSuggestion.setUpNirux
+        let snapshot = ProcessSnapshot()
+        if let session = workspaces.first(where: { workspace in
+            !workspace.isClosing && workspace.profileID == spaceID && workspace.title == setUp.title
+                && workspace.columns.contains { ($0.runningOrDeferredAgent(snapshot: snapshot) ?? $0.startingAgent) != nil }
+        }) {
+            openWorkspace(id: session.id)
+            return
+        }
         addWorkspace(title: setUp.title, profileID: spaceID)
         guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex],
               let launch = Self.launch(of: agent, resume: nil, in: workspace) else { return }
-        installTerminals.setObject(column, forKey: key)
         let command = freshAgentCommand(
             launch, in: workspace, column: column, launchDirectory: workspace.cwd, worktreeBranch: nil, handoverPrompt: setUp.description
         )

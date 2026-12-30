@@ -219,7 +219,7 @@ final class NiruxShellView: NSView {
         didSet { commandBarToolbar?.bar.isHidden = firstRunHello != nil }
     }
     /// The terminals Getting Started's Installs run in, by installer, until
-    /// their agent starts, and Set Up Nirux's, by space.
+    /// their agent starts.
     let installTerminals = NSMapTable<NSString, ColumnState>.strongToWeakObjects()
     /// Those whose command was seen running.
     let startedInstalls = NSHashTable<ColumnState>.weakObjects()
