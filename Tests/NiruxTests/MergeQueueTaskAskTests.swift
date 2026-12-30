@@ -66,18 +66,19 @@ final class MergeQueueTaskAskTests: XCTestCase {
 
     func testOnlyAFinishedCodeReviewOfTheHeadCounts() {
         let head = MQ.sha("b")
-        let run = { (head: String, at: TimeInterval, finishedAt: TimeInterval?, branch: String?) in
-            ReviewRun(head: head, at: at, branch: branch, finishedAt: finishedAt)
+        let run = { (head: String, at: TimeInterval, isFinished: Bool, branch: String?) in
+            ReviewRun(head: head, at: at, branch: branch, finishedHeads: isFinished ? [head] : nil)
         }
         let gap = { (runs: [ReviewRun]) in
             MergeQueue.reviewGap(branch: "feat/x", head: head, tasks: runs.map { .init(branch: nil, runs: [.codeReview: $0]) }) ?? "none"
         }
-        let earlier = run(MQ.sha("a"), 1, 2, "feat/x"), done = run(head, 3, 4, "feat/x"), cut = run(head, 5, nil, "feat/x")
+        let earlier = run(MQ.sha("a"), 1, true, "feat/x"), done = run(head, 3, true, "feat/x"), cut = run(head, 5, false, "feat/x")
         XCTAssertEqual(gap([earlier, done, cut]), "none", "whichever task ran it")
-        XCTAssertEqual(gap([run(head, 3, 4, nil)]), "none", "the commit alone says it")
+        XCTAssertEqual(gap([ReviewRun(head: MQ.sha("d"), at: 6, branch: "feat/x", finishedHeads: [head])]), "none", "another ran since, on a commit not pushed")
+        XCTAssertEqual(gap([run(head, 3, true, nil)]), "none", "the commit alone says it")
         XCTAssertTrue(gap([]).hasPrefix("no code review ran on its branch: run /code-review on its head bbbbbbb."), gap([]))
-        XCTAssertTrue(gap([run(MQ.sha("a"), 3, 4, "feat/y")]).hasPrefix("no code review ran on its branch"))
-        let stale = gap([run(MQ.sha("c"), 0, 1, "feat/x"), earlier])
+        XCTAssertTrue(gap([run(MQ.sha("a"), 3, true, "feat/y")]).hasPrefix("no code review ran on its branch"))
+        let stale = gap([run(MQ.sha("c"), 0, true, "feat/x"), earlier])
         XCTAssertTrue(stale.hasPrefix("its code review ran on aaaaaaa, and its head is now bbbbbbb: run /code-review again there."), stale)
         XCTAssertTrue(gap([earlier, cut]).hasPrefix("Nirux saw no end of the code review of its head bbbbbbb"), gap([earlier, cut]))
     }

@@ -41,13 +41,11 @@ extension NiruxShellView {
                     guard case .observed(let context) = result, let head = context.identity.head, let self, let task else {
                         return answer(reply, false)
                     }
-                    // One of an earlier commit doesn't take the place of the HEAD's.
-                    if let commit, commit != head, task.reviewRuns[.codeReview]?.head == head {
-                        return answer(reply + " The code review pass stays the one of the commit its folder is on, \(MergeQueue.Engine.short(head)): "
-                            + "if yours is the pull request’s head, have the task pull it, then record again.", false)
-                    }
+                    let reviewed = commit ?? head
+                    // One of another commit counts for it, as older than the HEAD's own, which stays the latest.
+                    let isOlder = reviewed != head && task.reviewRuns[.codeReview]?.head == head
                     if task.recordReviewPasses(
-                        [.codeReview], head: commit ?? head, branch: context.branchName, at: entry.time, finishedAt: commit.map { _ in entry.time }
+                        [.codeReview], head: reviewed, branch: context.branchName, at: isOlder ? 0 : entry.time, isFinished: commit != nil
                     ) {
                         self.updateSidebar()
                         self.saveState()

@@ -136,7 +136,7 @@ final class SessionAgentsTests: XCTestCase {
             "agent_id": "a2", "agent_type": "general-purpose", "transcript_path": folder.appending(path: "s.jsonl").path,
         ])
         XCTAssertEqual(review.passes, [.codeReview])
-        XCTAssertEqual(review.reviewFork, "a2")
+        XCTAssertEqual(review.agentID, "a2")
     }
 
     /// As agy 1.6.4 sends them.

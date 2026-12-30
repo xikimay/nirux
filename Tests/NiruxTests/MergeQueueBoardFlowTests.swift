@@ -517,7 +517,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     @MainActor
     private static func review(_ task: WorkspaceState, on branch: String, at head: String) {
-        for pass in BoardStages.Rules().requiredReviews { task.reviewRuns[pass] = ReviewRun(head: head, at: 1, branch: branch, finishedAt: 2) }
+        for pass in BoardStages.Rules().requiredReviews { task.reviewRuns[pass] = ReviewRun(head: head, at: 1, branch: branch, finishedHeads: [head]) }
     }
 
     /// One more commit on the task's branch, pushed: its head.

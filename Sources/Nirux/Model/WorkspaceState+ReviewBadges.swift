@@ -5,28 +5,39 @@ import Foundation
 extension WorkspaceState {
     /// Records passes that started at `timestamp` on `head`, on `branch`
     /// (nil on a detached HEAD). A replayed event older than the stored run
-    /// doesn't replace it.
+    /// doesn't replace it, nor does a subagent that starts again (`fork`): it
+    /// reviews what it first read. True when something changed.
     @discardableResult
     func recordReviewPasses(
-        _ passes: [ReviewPass], head: String, branch: String? = nil, at timestamp: TimeInterval, fork: String? = nil, finishedAt: TimeInterval? = nil
+        _ passes: [ReviewPass], head: String, branch: String? = nil, at timestamp: TimeInterval, fork: String? = nil, isFinished: Bool = false
     ) -> Bool {
         var changed = false
-        for pass in passes where reviewRuns[pass].map({ timestamp >= $0.at }) ?? true {
-            let last = reviewRuns[pass].flatMap { $0.head == head ? $0 : nil }
-            reviewRuns[pass] = ReviewRun(head: head, at: timestamp, branch: branch, forks: fork.map { (last?.forks ?? []).union([$0]) } ?? last?.forks,
-                                         finishedAt: finishedAt ?? last?.finishedAt)
-            changed = true
+        for pass in passes {
+            let last = reviewRuns[pass]
+            let startsAgain = fork.flatMap { last?.forks?[$0] } != nil
+            var run = last.flatMap { timestamp < $0.at || startsAgain ? $0 : nil }
+                ?? ReviewRun(head: head, at: timestamp, branch: branch, forks: last?.forks, finishedHeads: last?.finishedHeads)
+            if let fork, !startsAgain { run.forks = (run.forks ?? [:]).merging([fork: head]) { $1 } }
+            if isFinished { run.finishedHeads = (run.finishedHeads ?? []).union([head]) }
+            changed = changed || run != last
+            reviewRuns[pass] = run
         }
         return changed
     }
 
-    /// The subagent that ran a review stopped by itself: one killed says
-    /// nothing. True when a run is finished.
+    /// The subagent that ran a review stopped by itself: one killed, or cut
+    /// by an error, sends no SubagentStop. One that waits for subagents of its
+    /// own sends one too, so it isn't over while any but a review is at work.
+    /// True when a head's review is finished.
     func finishReviews(of event: AgentHookEvent) -> Bool {
-        guard event.name == .subagentStop, let agent = event.agentID else { return false }
-        let finished = reviewRuns.filter { $0.value.forks?.contains(agent) == true }.keys
-        for pass in finished { reviewRuns[pass]?.finishedAt = event.timestamp }
-        return !finished.isEmpty
+        let reviewers = Set(reviewRuns.values.flatMap { ($0.forks ?? [:]).keys })
+        guard event.name == .subagentStop, let agent = event.agentID, let working = event.backgroundAgents,
+              reviewers.contains(agent), reviewers.isSuperset(of: working) else { return false }
+        for (pass, run) in reviewRuns {
+            guard let head = run.forks?[agent] else { continue }
+            reviewRuns[pass]?.finishedHeads = (run.finishedHeads ?? []).union([head])
+        }
+        return true
     }
 
     /// What a hook event in `column` says of the passes running, in the

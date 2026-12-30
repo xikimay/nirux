@@ -79,14 +79,20 @@ final class BoardStagesReadingsShellTests: XCTestCase {
             }
             shell.applyAgentHookEvents([event(.userPromptSubmit, ["codeReview"]), event(.stop, nil), event(.userPromptSubmit, nil)])
             XCTAssertEqual(task.reviewsRunning, [], "one drain: the pass, its turn's end, the next prompt")
-            for name in [AgentHookEvent.Name.subagentStart, .subagentStop] {
-                var fork = AgentHookEvent(kind: .claude, name: name, emitterProcess: emitter, cwd: harness.worktree, agentID: "a1",
-                                          reviewPasses: name == .subagentStart ? ["codeReview"] : nil, timestamp: now)
-                fork.reviewFork = name == .subagentStart ? "a1" : nil
-                shell.applyAgentHookEvents([AgentHookCenter.AppliedEvent(event: fork, resolution: resolution)])
-                harness.waitUntil("git gave its run a HEAD") { task.reviewRuns[.codeReview]?.forks == ["a1"] }
-                XCTAssertEqual(task.reviewRuns[.codeReview]?.finishedAt, name == .subagentStop ? now : nil)
-            }
+            // Its commit is the one there as it started, read by the hook; its start and its end may come in one drain.
+            var start = AgentHookEvent(kind: .claude, name: .subagentStart, cwd: harness.worktree, agentID: "a1", reviewPasses: ["codeReview"], timestamp: now)
+            start.readReviewedCommit()
+            let head = try BoardConfigSuggestionsTests.git(["rev-parse", "HEAD"], at: harness.worktree).trimmingCharacters(in: .whitespacesAndNewlines)
+            try BoardConfigSuggestionsTests.git(["commit", "-q", "--allow-empty", "-m", "since"], at: harness.worktree)
+            var end = AgentHookEvent(kind: .claude, name: .subagentStop, agentID: "a1", timestamp: now)
+            end.backgroundAgents = ["a1"]
+            shell.applyAgentHookEvents([start, end].map { AgentHookCenter.AppliedEvent(event: $0, resolution: resolution) })
+            XCTAssertEqual(task.reviewRuns, [
+                .codeReview: ReviewRun(head: head, at: now, branch: harness.worktreeBranch, forks: ["a1": head], finishedHeads: [head])
+            ])
+            try BoardConfigSuggestionsTests.git(["checkout", "-q", "--detach", head], at: harness.worktree)
+            start.readReviewedCommit()
+            XCTAssertEqual(start.reviewedCommit, .init(head: head, branch: nil), "on no branch")
             shell.applyAgentHookEvents([event(.userPromptSubmit, ["codeReview"])])
             XCTAssertEqual(task.reviewsRunning.map(\.column), [column.id], "no HEAD needed: the event says it runs")
             // The process table: its process there, then not.

@@ -70,11 +70,11 @@ extension MergeQueue {
     /// task: one must have run to its end on the head that merges. The user's
     /// and the Lead's starts ask for one on the branch only (`missingReviews`).
     static func reviewGap(branch: String, head: String, tasks: [ReviewTask]) -> String? {
-        let fresh = tasks.filter { ReviewBadges(runs: $0.runs, head: head).isFresh(.codeReview) }
-        guard !fresh.contains(where: { $0.runs[.codeReview]?.finishedAt != nil }) else { return nil }
-        let last = tasks.compactMap { $0.runs[.codeReview] }.filter { $0.counts(onBranch: branch) }.max { $0.at < $1.at }
+        let runs = tasks.compactMap { $0.runs[.codeReview] }
+        guard !runs.contains(where: { $0.finishedHeads?.contains(head) == true }) else { return nil }
+        let last = runs.filter { $0.counts(onBranch: branch) }.max { $0.at < $1.at }
         let short = Engine.short(head)
-        guard fresh.isEmpty else {
+        guard !tasks.contains(where: { ReviewBadges(runs: $0.runs, head: head).isFresh(.codeReview) }) else {
             return "Nirux saw no end of the code review of its head \(short): run /code-review again if it was cut short. If it ended, the Lead can "
                 + "record it with its commit (record_review)."
         }
