@@ -1,0 +1,353 @@
+import AppKit
+
+// MARK: - Squads (docs/design/squads.md)
+
+/// A squad is a task several agents hold: a column each, their thread beside
+/// them. What they say reaches the others' prompts as a Mission's messages do.
+extension NiruxShellView {
+    // MARK: Start
+
+    /// create_squad: its arguments checked, a task starts for it.
+    func createSquad(_ arguments: [String: Any], in space: WorkspaceProfile, parent: NewTask.MissionParent, answer: @escaping LeadAnswer) {
+        checkAgents(of: SquadTools.seats(arguments), inSpace: space.id) { [weak self] seats, selection in
+            self?.leadStartTask(
+                SquadTools.taskArguments(arguments, seats: seats), selection: selection, in: space, parent: parent, answer: answer
+            )
+        } refused: { answer($0 + " Nothing was started.", true) }
+    }
+
+    /// The squads that agents of `workspace` opened and that still are.
+    func openSquads(askedBy workspace: WorkspaceState) -> Int {
+        workspaces.filter { $0.squad != nil && !$0.isClosing && !$0.isInactive && $0.taskStart?.askedBy?.workspaceID == workspace.id }.count
+    }
+
+    /// The space's agent for tasks, or Claude Code when that one can't be in a squad.
+    func defaultSquadAgent(forSpace spaceID: String) -> CodingAgent {
+        let agent = defaultTaskAgent(forSpace: spaceID)
+        return SquadTools.agents.contains(agent) ? agent : .claude
+    }
+
+    /// `seats`, each with its CLI, and its model as that CLI names it; `selection`: the first one's. The space's own agent
+    /// isn't looked for, as in start_task: the user's shell may find one that Nirux doesn't.
+    private func checkAgents(
+        of seats: [SquadSeat], inSpace spaceID: String,
+        then: @escaping @MainActor (_ seats: [SquadSeat], _ selection: TaskAgentSelection) -> Void, refused: @escaping @MainActor (String) -> Void
+    ) {
+        let own = TaskAgentSelection(agent: defaultTaskAgent(forSpace: spaceID)), agent = defaultSquadAgent(forSpace: spaceID)
+        let selections = seats.map { TaskAgentSelection(agent: $0.agent ?? agent, model: $0.model) }
+        let validate = sideEffects.validateTaskAgent
+        let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
+        Task { @MainActor in
+            do {
+                let checked = try await Task.detached { try selections.map { $0 == own ? own : try validate($0, environment) } }.value
+                then(zip(seats, checked).map { SquadSeat(name: $0.name, role: $0.role, agent: $1.agent, model: $1.model) }, checked[0])
+            } catch { refused(error.localizedDescription) }
+        }
+    }
+
+    /// The squad of `seats` in `workspace`, a task just opened: the first in its column, one more for each other.
+    func openSquad(_ seats: [SquadSeat], in workspace: WorkspaceState, handover: String?, worktreeBranch: String?, setupScript: URL?) {
+        for _ in seats.dropFirst() { workspace.addColumn(cwd: workspace.cwd) }
+        workspace.squad = Squad(
+            shares: workspace.title,
+            seats: zip(seats, workspace.columns).map { (name: $0.name, role: $0.role, agentUUID: $1.agentUUID ?? "") }
+        )
+        wireThread(of: workspace)
+        let width = squadColumnWidth(in: workspace)
+        for column in workspace.columns { column.widthFraction = width }
+        workspace.focusedIndex = 0
+        workspace.isThreadFocused = true
+        relayout(animated: false)
+        // Its agents' tools are read from it.
+        saveState()
+        let pending = SpaceSetupScript.pending(in: workspace.id)
+        if setupScript != nil { FileManager.default.createFile(atPath: pending.path, contents: nil) }
+        for (seat, column) in zip(seats, workspace.columns) {
+            let setup = setupScript.map { script in
+                column === workspace.columns.first
+                    ? SpaceSetupScript.command(setupCommand(script, in: workspace, then: nil), clearing: pending) : SpaceSetupScript.waiting(for: pending)
+            }
+            launch(seat, in: column, of: workspace, handover: handover, worktreeBranch: worktreeBranch, setup: setup)
+        }
+        if workspace === activeWorkspace { focusActiveTerminal(in: window) }
+    }
+
+    /// Wide enough to read a terminal, the next one showing.
+    private func squadColumnWidth(in workspace: WorkspaceState) -> CGFloat {
+        min(0.9, max(0.5, 660 / max(1, workspace.rowWidth(in: workspaceViewportSize.width))))
+    }
+
+    private func launch(
+        _ seat: SquadSeat, in column: ColumnState, of workspace: WorkspaceState, handover: String?, worktreeBranch: String?, setup: String? = nil
+    ) {
+        let agent = seat.agent ?? defaultSquadAgent(forSpace: workspace.profileID)
+        guard let squad = workspace.squad, let member = column.agentUUID.flatMap({ squad.member($0) }),
+              let launch = Self.launch(of: agent, resume: nil, model: seat.model, in: workspace) else { return }
+        let command = freshAgentCommand(
+            launch, in: workspace, column: column, launchDirectory: workspace.cwd,
+            worktreeBranch: worktreeBranch.map { "\($0) \(member.name)" }, handoverPrompt: squad.brief(for: member, handover: handover)
+        )
+        sideEffects.launchAgent(column, command, agent, setup)
+    }
+
+    /// One more agent, in a column at the end of the row.
+    func addToSquad(_ seat: SquadSeat, in workspace: WorkspaceState) {
+        guard workspace.squad != nil, !workspace.isClosing else { return }
+        workspace.focusedIndex = max(workspace.rowCount - 1, 0)
+        let known = Set(workspace.columns.map(\.id))
+        workspace.addColumn(cwd: workspace.cwd)
+        guard let column = workspace.columns.first(where: { !known.contains($0.id) }), let agentUUID = column.agentUUID else { return }
+        column.widthFraction = squadColumnWidth(in: workspace)
+        workspace.squad?.join(name: seat.name, role: seat.role, agentUUID: agentUUID)
+        relayout(animated: true)
+        saveState()
+        let handover = HandoverFile.filenames.first { FileManager.default.fileExists(atPath: workspace.cwd + "/" + $0) }
+        let pending = SpaceSetupScript.pending(in: workspace.id)
+        launch(
+            seat, in: column, of: workspace, handover: handover, worktreeBranch: workspace.gitBranch,
+            setup: FileManager.default.fileExists(atPath: pending.path) ? SpaceSetupScript.waiting(for: pending) : nil
+        )
+        updateSidebar()
+        focusActiveTerminal(in: window)
+    }
+
+    // MARK: Sheets
+
+    static let newSquadTitle = "New Squad…"
+
+    /// New Squad…, empty or as an agent proposes it (`askedBy`).
+    func showNewSquadSheet(
+        shares: String = "", brief: String = "", seats: [SquadSeat] = SquadTools.suggested, spaceID: String? = nil, repositoryKey: String? = nil,
+        withoutRepository: Bool = false, askedBy: NewTask.MissionParent? = nil
+    ) {
+        guard let window, window.attachedSheet == nil else { return NSSound.beep() }
+        guard let space = profiles.first(where: { $0.id == spaceID ?? activeProfileID }) else { return }
+        let repositories = newTaskRepositories(of: space)
+        let key = repositoryKey ?? space.anchors.defaultAnchor.map(space.anchors.canonical)?.key
+        let sheet = NewSquadSheet(
+            .init(shares: shares, brief: brief, seats: seats,
+                  repository: withoutRepository ? nil : repositories.first { $0.key == key } ?? repositories.first),
+            repositories: repositories, defaultAgent: defaultSquadAgent(forSpace: space.id)
+        )
+        sheet.onCreate = { [weak self, weak sheet] choice in
+            self?.checkAgents(of: choice.seats, inSpace: space.id) { seats, selection in
+                // Changed while they were checked: the user presses Create again.
+                guard let sheet, sheet.sheetParent != nil, sheet.choice == choice else { return }
+                sheet.closeSheet()
+                self?.startSquad(choice, seats: seats, selection: selection, inSpace: space.id, askedBy: askedBy)
+            } refused: { if sheet?.choice == choice { sheet?.refuse($0) } }
+        }
+        window.beginSheet(sheet)
+        sheet.makeFirstResponder(shares.isEmpty ? sheet.shares : sheet.brief)
+    }
+
+    private func startSquad(
+        _ choice: NewSquadSheet.Choice, seats: [SquadSeat], selection: TaskAgentSelection, inSpace spaceID: String, askedBy: NewTask.MissionParent?
+    ) {
+        Self.readNewTaskInfo(
+            spaceID: spaceID, folder: choice.repository?.folder, anchors: profiles.first { $0.id == spaceID }?.anchors ?? [],
+            stateDirectory: Persistence.stateDirectory
+        ) { [weak self] info in
+            guard let self else { return }
+            self.startAgentTask(
+                choice.brief, options: .init(title: choice.shares, squad: seats), templateName: nil, info: info, selection: selection,
+                spaceID: spaceID, parent: nil, folder: self.newTaskFolder(named: choice.shares, in: choice.repository, info: info),
+                repository: choice.repository, configure: { $0.askedBy = askedBy }
+            ) { [weak self] text, isError in
+                if isError { self?.presentProblem("“\(choice.shares)” didn’t start", text) }
+            }
+        }
+    }
+
+    func showAddAgentSheet(in workspace: WorkspaceState) {
+        guard let window, window.attachedSheet == nil, let squad = workspace.squad else { return NSSound.beep() }
+        guard squad.present.count < Squad.sizes.upperBound else {
+            return showToast("A squad has at most \(Squad.sizes.upperBound) agents")
+        }
+        let sheet = SquadAgentSheet(squad: squad, defaultAgent: defaultSquadAgent(forSpace: workspace.profileID))
+        sheet.onAdd = { [weak self, weak workspace, weak sheet] seat in
+            guard let workspace else { return }
+            self?.checkAgents(of: [seat], inSpace: workspace.profileID) { seats, _ in
+                guard let sheet, sheet.sheetParent != nil, sheet.seat == seat else { return }
+                sheet.closeSheet()
+                self?.addToSquad(seats[0], in: workspace)
+            } refused: { if sheet?.seat == seat { sheet?.refuse($0) } }
+        }
+        window.beginSheet(sheet)
+        sheet.makeFirstResponder(sheet.row.name)
+    }
+
+    // MARK: Talk
+
+    /// say, by the agent of `agentUUID`'s column.
+    func say(_ arguments: [String: Any], from agentUUID: String, in workspace: WorkspaceState, answer: LeadAnswer) {
+        guard workspace.squad != nil else { return answer("You are in no squad. Nothing was said.", true) }
+        do throws(Squad.Refusal) {
+            try workspace.squad?.say(
+                arguments["text"] as? String ?? "", from: agentUUID, to: arguments["to"] as? String ?? "",
+                isYesNo: arguments["yes_or_no"] as? Bool ?? false, at: sideEffects.wallNow().timeIntervalSince1970
+            )
+        } catch {
+            return answer(error.message + " Nothing was said.", true)
+        }
+        let woken = squadTalked(in: workspace)
+        answer(saidAnswer(in: workspace, woken: woken), false)
+    }
+
+    /// What became of the message just said, for who said it.
+    private func saidAnswer(in workspace: WorkspaceState, woken: [String: RestingRecipient]) -> String {
+        guard let squad = workspace.squad, let to = squad.messages.last?.to, to != .user else { return "Said." }
+        if squad.isHeld { return "Said. The others get it once the user lets the squad go on: end your turn." }
+        guard case .member(let name) = to, let agentUUID = squad.member(named: name)?.agentUUID,
+              let column = workspace.columns.first(where: { $0.agentUUID == agentUUID }) else { return "Said." }
+        if let resting = woken[agentUUID] { return Self.restingText(resting, title: name) + "Said." }
+        let runs = column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent != nil
+        return runs ? "Said." : "Said. \(name) isn’t running now: it gets it once it is."
+    }
+
+    /// False, and why on screen, when `text` is too long to reach a prompt whole.
+    @discardableResult
+    func sayToSquad(_ text: String, in workspace: WorkspaceState) -> Bool {
+        guard text.unicodeScalars.count <= Squad.maxUserTextLength else {
+            showToast("A message holds at most \(Squad.maxUserTextLength) characters")
+            return false
+        }
+        guard workspace.squad?.sayAsUser(text, at: sideEffects.wallNow().timeIntervalSince1970) == true else {
+            showToast("Type a message first")
+            return false
+        }
+        if let squad = workspace.squad {
+            let agentUUID = if case .member(let name)? = squad.messages.last?.to { squad.member(named: name)?.agentUUID } else { String?.none }
+            noteUserWords(toAgent: agentUUID, in: workspace)
+        }
+        squadTalked(in: workspace)
+        return true
+    }
+
+    /// What was said last is on its row, saved, and on its way; the members it woke who rested since Nirux restarted.
+    @discardableResult
+    private func squadTalked(in workspace: WorkspaceState) -> [String: RestingRecipient] {
+        guard let squad = workspace.squad, let last = squad.messages.last else { return [:] }
+        if !workspace.lastSummaryIsManual {
+            workspace.lastSummary = "\(last.from == .user ? "You" : squad.name(last.from)): \(AgentText.clean(last.text, maxLength: 100) ?? "")"
+            workspace.lastSummaryIsStatus = true
+        }
+        workspace.lastActivityAt = last.at
+        return carrySquadMail(in: workspace)
+    }
+
+    /// Now, waking who rests and asking again a Codex that refused.
+    @discardableResult
+    func carrySquadMail(in workspace: WorkspaceState) -> [String: RestingRecipient] {
+        for notice in pendingLeadNotices where notice.workspaceID == workspace.id { missionWaits.tries[notice.waitID] = nil }
+        typeMissionMessages()
+        let woken = (workspace.squad?.expecting ?? []).reduce(into: [String: RestingRecipient]()) { woken, agentUUID in
+            woken[agentUUID] = workspace.columns.first { $0.agentUUID == agentUUID }.flatMap { resumeResting($0, in: workspace) }
+        }
+        saveState()
+        updateSidebar()
+        return woken
+    }
+
+    /// Read, and saved at once: a relaunch sends again what still waits.
+    func noteTaken(_ notice: LeadNotice) {
+        guard let workspace = workspaces.first(where: { $0.id == notice.workspaceID && $0.squad != nil }) else { return }
+        workspace.squad?.noteTaken { $0 == notice.id }
+        saveState()
+    }
+
+    /// What was said to an agent waits for its prompt as a notice does, one at a time.
+    func queueSquadMail() {
+        let waiting = Set(pendingLeadNotices.map(\.id)).union(missionWaits.typing)
+        for workspace in workspaces where workspace.squad != nil && !workspace.isClosing {
+            workspace.squad?.noteTaken { !waiting.contains($0) }
+            let mails = workspace.squad?.send(at: sideEffects.wallNow().timeIntervalSince1970) { UUID().uuidString } ?? []
+            pendingLeadNotices += mails.map { Self.notice($0.mail, $0.text, to: $0.agentUUID, in: workspace) }
+        }
+    }
+
+    /// After a relaunch: what was on its way still is.
+    func sendSquadMailAgain(in workspace: WorkspaceState) {
+        guard let squad = workspace.squad else { return }
+        let queued = Set(pendingLeadNotices.map(\.id))
+        pendingLeadNotices += squad.present.compactMap { member in
+            member.mail.flatMap { queued.contains($0.id) ? nil : $0 }.map { Self.notice($0, squad.text(of: $0, for: member), to: member.agentUUID, in: workspace) }
+        }
+    }
+
+    private static func notice(_ mail: Squad.Mail, _ text: String, to agentUUID: String, in workspace: WorkspaceState) -> LeadNotice {
+        LeadNotice(id: mail.id, workspaceID: workspace.id, agentUUID: agentUUID, text: text, queuedAt: mail.sentAt, lifetime: .infinity)
+    }
+
+    // MARK: The user
+
+    /// What a squad waits on the user for: a question of one of its agents, or their word to go on.
+    func squadQuestion(in workspace: WorkspaceState) -> (column: ColumnState, question: SidebarMissionQuestion)? {
+        guard !workspace.isClosing, let squad = workspace.squad, let last = squad.openQuestion ?? squad.lastOfLongTalk,
+              case .member(let name) = last.from,
+              let column = workspace.columns.first(where: { $0.agentUUID == squad.member(named: name)?.agentUUID }) ?? workspace.columns.first
+        else { return nil }
+        let asks = squad.openQuestion != nil
+        return (column, SidebarMissionQuestion(
+            questionID: "squad \(workspace.id) \(asks ? "asks" : "waits") \(last.number)", parentTitle: squad.shares,
+            text: asks ? last.text : "\(Squad.longestTalk) messages without you: may they go on?",
+            handOff: .squad(asks ? "\(name) asks for the squad." : "Your squad waits for you."), askedAt: last.at,
+            kind: asks && !last.isYesNo ? nil : .decision, recommendation: asks ? (last.isYesNo ? "Yes" : nil) : "Go on"
+        ))
+    }
+
+    /// The user's `reply` to a squad's question, nil for its recommendation; nil when `questionID` is no squad's.
+    func answerSquad(_ questionID: String, reply: String?) -> Bool? {
+        guard questionID.hasPrefix("squad ") else { return nil }
+        guard let workspace = workspaces.first(where: { squadQuestion(in: $0)?.question.questionID == questionID }) else {
+            showToast("That question was already answered")
+            return false
+        }
+        if let reply = reply ?? (workspace.squad?.openQuestion == nil ? nil : "Yes.") {
+            return sayToSquad(reply, in: workspace)
+        }
+        letSquadGoOn(workspace)
+        return true
+    }
+
+    func letSquadGoOn(_ workspace: WorkspaceState) {
+        workspace.squad?.goOn()
+        carrySquadMail(in: workspace)
+    }
+
+    // MARK: Thread
+
+    func wireThread(of workspace: WorkspaceState) {
+        guard let thread = workspace.thread else { return }
+        thread.onOpen = { [weak self, weak workspace] agentUUID in
+            guard let index = workspace?.columns.firstIndex(where: { $0.agentUUID == agentUUID && !$0.isClosing }) else { return }
+            self?.focusColumnByIndex(index)
+        }
+        thread.onSay = { [weak self, weak workspace] text in workspace.flatMap { self?.sayToSquad(text, in: $0) } ?? false }
+        thread.onGoOn = { [weak self, weak workspace] in workspace.map { self?.letSquadGoOn($0) } }
+        thread.onPause = { [weak self, weak workspace] in
+            workspace?.squad?.pause()
+            // Takes back what a hook was about to get.
+            self?.typeMissionMessages()
+            self?.saveState()
+        }
+        thread.onFocus = { [weak self, weak workspace] in
+            if let workspace, workspace === self?.activeWorkspace { self?.focusThread() }
+        }
+        thread.onAddAgent = { [weak self, weak workspace] in workspace.map { self?.showAddAgentSheet(in: $0) } }
+    }
+
+    func focusThread() {
+        guard let workspace = activeWorkspace, workspace.thread != nil, !workspace.isThreadFocused else { return }
+        workspace.isThreadFocused = true
+        for each in workspaces { applyCardEdges(each, animated: true) }
+        focusActiveTerminal(in: window)
+    }
+
+    /// Who works, on the faces.
+    func showSquadAtWork(in workspace: WorkspaceState, columns: [ColumnInfo]) {
+        guard let thread = workspace.thread else { return }
+        thread.moves = agentLightsMayMove && workspace === activeWorkspace
+        thread.working = Set(columns.filter { $0.agentStatus == .working }.compactMap { workspace.columns[safe: $0.index]?.agentUUID })
+    }
+}

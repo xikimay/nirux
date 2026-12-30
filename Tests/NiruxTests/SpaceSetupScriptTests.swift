@@ -129,6 +129,35 @@ final class SpaceSetupScriptTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: dotfile, encoding: .utf8), "npm ci\n")
     }
 
+    /// A squad's other terminals wait until the script the first one runs has ended, or was stopped (a closed terminal's HUP).
+    func testAnotherTerminalWaitsForTheScript() throws {
+        func start(_ line: String, printing output: Any = FileHandle.nullDevice) throws -> Process {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = ["-fc", line]
+            process.standardOutput = output
+            try process.run()
+            return process
+        }
+        let go = stateDirectory.appendingPathComponent("go"), ran = stateDirectory.appendingPathComponent("ran").path.shellQuoted
+        for (name, end) in [("ends", "false"), ("closes", "kill -HUP $PPID"), ("quits", "kill -QUIT $PPID")] {
+            let pending = stateDirectory.appendingPathComponent("it's \(name)"), script = stateDirectory.appendingPathComponent("\(name).sh")
+            try "until [ -e \(go.path.shellQuoted) ]; do sleep 0.1; done\ntouch \(ran)\n\(end)\n".write(to: script, atomically: true, encoding: .utf8)
+            try Data().write(to: pending)
+            let waits = Pipe()
+            let other = try start(SpaceSetupScript.waiting(for: pending) + "; /bin/rm \(ran)", printing: waits)
+            XCTAssertFalse(waits.fileHandleForReading.availableData.isEmpty, "it says that it waits")
+            let line = SpaceSetupScript.command(script: script.path, executable: nil, workspaceID: "W-1", then: nil)
+            let first = try start(SpaceSetupScript.command(line, clearing: pending))
+            try Data().write(to: go)
+            other.waitUntilExit()
+            XCTAssertEqual(other.terminationStatus, 0, "\(name): it started once the script had run")
+            first.waitUntilExit()
+            XCTAssertEqual(first.terminationStatus, 1, "\(name): its failure is told")
+            try FileManager.default.removeItem(at: go)
+        }
+    }
+
     /// Spelled as a hook for a rollback (an older Nirux reads a Codex
     /// payload and exits); anything else isn't the signal.
     func testOnlyTheExactSignalIsRecognized() {

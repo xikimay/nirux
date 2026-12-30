@@ -86,7 +86,7 @@ extension NiruxShellView {
     private func swipe(at time: TimeInterval, over hit: NSView?) -> StripSwipe? {
         guard sideEffects.swipesBetweenPages(), let workspace = activeWorkspace, workspace.rowCount > 0, !workspace.isFrontShown,
               let hit, hit.isDescendant(of: workspace.containerView) else { return nil }
-        let viewport = workspace.containerView.bounds.width
+        let viewport = workspace.rowWidth(in: workspace.containerView.bounds.width)
         let widths = workspace.columnFrames.map(\.width)
         return StripSwipe(
             began: time, reach: Self.reach(under: hit, in: workspace.containerView), camera: workspace.shownCameraX,
@@ -104,7 +104,11 @@ extension NiruxShellView {
             workspace.holdCamera(at: camera)
         case .settle(let index, let camera, let velocity):
             workspace.heldCamera = nil
-            if index == workspace.focusedIndex { relayout(animated: true) } else { focusColumnByIndex(index) }
+            if workspace.isThreadFocused {
+                // The keyboard stays where the user writes.
+                (workspace.focusedIndex, workspace.isThreadFocused) = (index, true)
+                relayout(animated: true)
+            } else if index == workspace.focusedIndex { relayout(animated: true) } else { focusColumnByIndex(index) }
             // The layout's pass under the rail lasts as long as the glide.
             if let glide = workspace.glideStrip(fromCamera: camera, velocity: velocity, moves: agentLightsMayMove),
                passingUnderRail === workspace {

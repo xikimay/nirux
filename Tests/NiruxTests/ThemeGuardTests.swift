@@ -42,7 +42,7 @@ final class ThemeGuardTests: XCTestCase {
         "Views/CountBadge.swift", "Views/IconRail.swift", "Views/ProductRegisterView+Evidence.swift",
         "Views/SidebarCardLayout.swift", "Views/SidebarCatchUp.swift", "Views/SidebarFeatureDots.swift", "Views/SidebarPlanRowRenderer.swift",
         "Views/SessionAgentView.swift", "Views/SidebarHeader.swift", "Views/SidebarRenderer.swift",
-        "Views/SidebarWorkspaceCardRenderer.swift", "Views/StateIcon.swift",
+        "Views/SidebarWorkspaceCardRenderer.swift", "Views/SquadThreadView.swift", "Views/StateIcon.swift",
         "Views/WaitingTaskView.swift"
     ]
 

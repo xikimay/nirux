@@ -31,7 +31,9 @@ extension NiruxShellView {
                 }
                 // From where the viewport rests: passing under the rail, it
                 // reaches past its edge.
-                let rest = viewportRestFrame, inShell = convert(pointer, from: nil)
+                let viewportRest = viewportRestFrame, inShell = convert(pointer, from: nil)
+                let row = workspace.rowWidth(in: viewportRest.width)
+                let rest = NSRect(x: viewportRest.maxX - row, y: viewportRest.minY, width: row, height: viewportRest.height)
                 let outside = !rest.contains(inShell)
                 workspace.dragPan(outside ? 0 : WorkspaceState.edgePan(at: inShell.x - rest.minX, width: rest.width), isTick: isTick)
                 if workspace.dragColumn(to: workspace.stripPoint(fromWindow: pointer).x - grab, outside: outside) {

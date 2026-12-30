@@ -64,9 +64,9 @@ extension ColumnInfo {
             ))
         }
         // A child that asked its parent ended its turn to wait: not "done",
-        // nor asking the user.
-        let waitsOnParent = missionQuestion.map { $0.handOff == nil } ?? false
-        if let openDialog, !(waitsOnParent && openDialog.isTurnEnd) {
+        // nor asking the user. A squad's agents tell the user in its thread.
+        let endsTurnQuietly = isInSquad || missionQuestion.map { $0.handOff == nil } ?? false
+        if let openDialog, !(endsTurnQuietly && openDialog.isTurnEnd) {
             causes.append(AttentionCause(
                 signal: openDialog.signal, label: openDialog.chipLabel, toolTip: openDialog.toolTip,
                 sentence: openDialog.sentence, detail: openDialog.cleanDetailLine
@@ -78,7 +78,7 @@ extension ColumnInfo {
                 sentence: "Needs you · a question", detail: AgentText.clean(question.text, maxLength: 300)
             ))
         }
-        if agentStatus == .needsAttention, !(waitsOnParent && attentionReason?.isTurnEnd == true) {
+        if agentStatus == .needsAttention, !(endsTurnQuietly && attentionReason?.isTurnEnd == true) {
             let signal = AttentionSignal.of(attentionReason)
             causes.append(AttentionCause(
                 signal: signal, label: attentionReason?.chipLabel ?? (signal == .waiting ? "needs you" : "done"),

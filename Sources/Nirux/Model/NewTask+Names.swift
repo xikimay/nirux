@@ -62,6 +62,8 @@ extension NewTask {
         var goal: String?
         /// See `WorkspaceState.effort`.
         var effort: AgentEffort?
+        /// create_squad's agents.
+        var squad: [SquadSeat]?
     }
 
     /// A first line, read for the task's name.

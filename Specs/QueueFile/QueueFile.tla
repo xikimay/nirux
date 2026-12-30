@@ -9,7 +9,8 @@
 \* then deletes it; AgentHookCenter deletes it, then applies its lines. The
 \* reader's app can crash or be killed at any step and come back (Relaunch;
 \* a quit waits for the drain). A file that can't be read or deleted (kept
-\* for the next drain) isn't modeled.
+\* for the next drain) isn't modeled. Nor is what a line does once applied: a
+\* squad's turn ends quietly, with no status line, after the same drain.
 \*
 \* A file is an inode. open binds a descriptor to the inode bearing the
 \* queue's name and creates one when the name is free (O_CREAT); a line is

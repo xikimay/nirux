@@ -37,9 +37,11 @@ extension NiruxShellView {
                 return answerAgent(arguments, from: caller, agentUUID: request.agentUUID, cli: cli, thread: thread, answer: answer)
             }
         }
+        if request.tool == SquadTools.say { return say(arguments, from: request.agentUUID, in: caller, answer: answer) }
         let managesSpaces = LeadTools.isSpaceCall(request.tool, arguments)
         let notesProduct = ProductTools.taskNames.contains(request.tool)
-        guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || notesProduct || managesSpaces else {
+        let opensSquad = request.tool == SquadTools.createSquad
+        guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || notesProduct || managesSpaces || opensSquad else {
             return answer("Only a space's Lead can use \(request.tool).", true)
         }
         // Its agents act for whoever sent the link, not for the user: no
@@ -55,6 +57,20 @@ extension NiruxShellView {
         if PlanTools.taskNames.contains(request.tool) { return taskSteps(arguments, from: caller, answer: answer) }
         if notesProduct { return taskProductNote(arguments, from: caller, askedIn: request.spaceID, answer: answer) }
         if let problem = LeadTools.problem(tool: request.tool, arguments: arguments, subtask: true) { return answer(problem, true) }
+        if opensSquad {
+            guard caller.squad == nil else { return answer("You are in a squad already: tell the user which agent it misses, they add it.", true) }
+            guard let space = profiles.first(where: { $0.id == caller.profileID }), hasTeam(inSpace: space.id) else {
+                return answer("This space has its team off: the user starts a squad with New Squad….", true)
+            }
+            guard !isSubtask(caller) else {
+                return answer("This is a sub-task: it can't open a squad. Tell the agent that started it what else is needed.", true)
+            }
+            guard openSquads(askedBy: caller) + pendingSquadStarts[caller.id, default: 0] < SquadTools.maxPerTask else {
+                return answer("This task already opened \(SquadTools.maxPerTask) squads, the most it may: ask the user to close one.", true)
+            }
+            return createSquad(arguments, in: space, parent: .init(workspaceID: caller.id, agentUUID: request.agentUUID),
+                               answer: countingStart(of: caller.id, in: \.pendingSquadStarts, until: answer))
+        }
         let subtasks = subtasks(of: caller)
         let place = subtaskPlace(of: caller)
         if let refusal = subtaskRefusal(for: caller, place: place, subtasks: subtasks) { return answer(refusal, true) }
@@ -148,6 +164,20 @@ extension NiruxShellView {
 
     // MARK: start_task
 
+    /// `answer`, a start of `callerID`'s counted until it: by then its
+    /// workspace exists, or nothing was made.
+    private func countingStart(
+        of callerID: String, in starts: ReferenceWritableKeyPath<NiruxShellView, [String: Int]>, until answer: @escaping LeadAnswer
+    ) -> LeadAnswer {
+        self[keyPath: starts][callerID, default: 0] += 1
+        return { [weak self] text, isError in
+            if let self, let pending = self[keyPath: starts][callerID] {
+                self[keyPath: starts][callerID] = pending > 1 ? pending - 1 : nil
+            }
+            answer(text, isError)
+        }
+    }
+
     private func taskStartSubtask(
         _ arguments: [String: Any], selection: TaskAgentSelection, from caller: WorkspaceState, place: NewTaskPanel.ParentTask.Place?,
         subtasks: [WorkspaceState], parent: NewTask.MissionParent, answer: @escaping LeadAnswer
@@ -183,16 +213,7 @@ extension NiruxShellView {
             }
         }
         let callerID = caller.id
-        // Counted until it answers: by then its workspace exists, or
-        // nothing was made.
-        pendingSubtaskStarts[callerID, default: 0] += 1
-        let answerOnce = answer
-        let answer: LeadAnswer = { [weak self] text, isError in
-            if let self, let pending = self.pendingSubtaskStarts[callerID] {
-                self.pendingSubtaskStarts[callerID] = pending > 1 ? pending - 1 : nil
-            }
-            answerOnce(text, isError)
-        }
+        let answer = countingStart(of: callerID, in: \.pendingSubtaskStarts, until: answer)
         Self.readNewTaskInfo(
             spaceID: space.id, folder: repository?.folder, anchors: space.anchors, stateDirectory: Persistence.stateDirectory
         ) { [weak self] info in

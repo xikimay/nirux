@@ -161,6 +161,7 @@ extension NiruxShellView {
                 askedAt: question.timestamp, kind: question.questionKind, recommendation: question.recommendation
             )
         }
+        for case let (column, question)? in workspaces.map(squadQuestion) { result[ObjectIdentifier(column)] = question }
         return result
     }
 
@@ -247,7 +248,8 @@ extension NiruxShellView {
                 sideEffects.notifyMissionQuestion(workspace.id, workspace.title, columnIndex, body)
             }
         }
-        for (questionID, workspaceID) in missionQuestionsHandedToUser where handedOff[questionID] == nil {
+        // Another question of the same task may have taken its place.
+        for (questionID, workspaceID) in missionQuestionsHandedToUser where handedOff[questionID] == nil && !handedOff.values.contains(workspaceID) {
             guard let workspace = workspaces.first(where: { $0.id == workspaceID }), workspace.notification == .waiting
             else { continue }
             workspace.notification = nil
@@ -323,6 +325,10 @@ extension NiruxShellView {
     }
 
     func replyToThreadQuestion(_ id: String, in workspaceID: String, text: String) -> TaskThreadContentView.ReplyResult {
+        if let isAnswered = answerSquad(id, reply: text) {
+            let isOpen = workspaces.contains { squadQuestion(in: $0)?.question.questionID == id }
+            return isAnswered ? .sent : isOpen ? .retry : .noLongerOpen
+        }
         let store = MissionStore.shared
         guard store.ensureLoaded() else {
             showToast("Couldn’t read the Mission. Try again.", tone: .error)
@@ -346,6 +352,7 @@ extension NiruxShellView {
             showToast("Type an answer first")
             return false
         }
+        if let isAnswered = answerSquad(questionID, reply: reply) { return isAnswered }
         guard MissionEventCLI.fits(reply, limit: MissionEventCLI.maxMessageLength) else {
             showToast(reply.count > MissionEventCLI.maxMessageLength
                 ? "Answers are limited to \(MissionEventCLI.maxMessageLength) characters"
@@ -358,6 +365,7 @@ extension NiruxShellView {
     /// Accept, in the popover or on the row: the question's recommendation
     /// goes to the child as the user's answer.
     func acceptMissionRecommendation(_ questionID: String) -> Bool {
+        if let isAnswered = answerSquad(questionID, reply: nil) { return isAnswered }
         guard let question = MissionStore.shared.missions.lazy.flatMap(\.events)
             .first(where: { $0.id == questionID && $0.kind == .question })
         else {

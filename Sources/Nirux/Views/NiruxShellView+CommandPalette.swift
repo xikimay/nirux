@@ -206,6 +206,12 @@ extension NiruxShellView {
                 self?.showNewPanel()
             },
             PaletteAction(
+                icon: .symbol("bubble.left.and.bubble.right"), title: Self.newSquadTitle,
+                subtitle: "Agents with a role each, who talk to each other", shortcut: nil, aliases: ["Team of agents", "Group of agents"]
+            ) { [weak self] in
+                self?.showNewSquadSheet()
+            },
+            PaletteAction(
                 icon: .symbol("folder"), title: "Open Worktree",
                 subtitle: "Open an existing worktree or its workspace", shortcut: nil
             ) { [weak self] in
