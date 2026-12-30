@@ -1235,7 +1235,8 @@ refusals, sheet, trains.
   line says so. One a rider kept out hears it only once the queue ends: a train
   that turns red takes it back. The Lead hears of the end of a queue tasks
   started or joined as of its own, and of an ask refused before its train when
-  its agent isn't running: a line waits an hour at most.
+  its agent isn't running: a line waits an hour at most, and is lost when Nirux
+  quits, as all of Nirux's lines are.
 - **Who may.** The agent of an open task on this Mac, sub-tasks included: they
   own a branch like any other, and the tool says to wait for the go of the
   agent that started them. Not the Lead (`queue_merge`), a workspace a link
@@ -1245,9 +1246,11 @@ refusals, sheet, trains.
   before its train takes its asks with it, and the Lead hears of them.
 - **A squad** ([Squads](squads.md)) is one task: any of its agents asks for all,
   once the user said yes, as for anything a squad sends out. The line goes to the
-  agent that asked, whatever its column; to the first one when two did, while it
-  runs, so that two don't put the pull request right at once. An agent still
-  working in any column holds the train, as for every task.
+  agent that asked, whatever its column; to the first one when two did, so that
+  two don't put the pull request right at once; to another that runs once that
+  one has left. It comes while the squad is paused, as a CI result does: a pause
+  holds what its agents say. An agent still working in any column holds the
+  train, as for every task.
 - **Written down.** The journal says "Started for the tasks that asked", the
   saved queue who started it (`startedBy`; `startedByLead` is still written
   for an older Nirux), and the agreements log that a task queued the merge,

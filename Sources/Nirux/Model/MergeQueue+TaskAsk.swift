@@ -126,7 +126,7 @@ extension MergeQueue.TaskAsk {
                 : "\(pullRequest) is merged: nothing more to do for it."
         case .left(let kind):
             let next = switch kind {
-            case .agentBusy: "an agent in its folder was still working when it was due. Once all have ended their turn, " + again
+            case .agentBusy: "an agent in its folder was still working when it was due. Now " + again
             case .conflict: "it conflicts with what the queue merges. Merge the base branch into yours once that landed, push, then " + again
             case .checks: "a check failed with it merged into the base branch, even if its own run is green. If your change is the "
                 + "cause, push a fix, then " + again + " If not, say so and queue nothing."

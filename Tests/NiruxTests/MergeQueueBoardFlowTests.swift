@@ -742,10 +742,22 @@ final class MergeQueueBoardFlowTests: XCTestCase {
                 waitUntil("its agent") { pty.runningAgent(snapshot: shell.shownReading()) == .claude }
                 try take(columns[index], [.sessionStart, .userPromptSubmit])
             }
+            let fail = { (minutes: Double, times: Int) in
+                client.update { $0.checks[$0.pullRequests[12]?.headOid ?? ""] = MQ.checks(MQ.checkRun(id: 12, conclusion: "FAILURE")) }
+                self.passTaskQueues(shell, in: minutes)
+                waitUntil("the line in its prompt") {
+                    shell.typeMissionMessages()
+                    return agents[1].input.components(separatedBy: "#12 of acme/widgets couldn’t join the train").count == times + 1
+                }
+                client.update { $0.checks[$0.pullRequests[12]?.headOid ?? ""] = MQ.checks(MQ.checkRun(id: 12)) }
+            }
             try start(1)
+            try take(columns[1], [.stop])
+            fail(11, 1)
+
+            _ = try queueOwn("login", by: uuids[0], shell: shell)
             let asked = try queueOwn("login", by: uuids[1], shell: shell)
             XCTAssertTrue(asked.text.contains(" A line comes when it is merged"), asked.text)
-            try take(columns[1], [.stop])
             try start(0)
             let second = try queueOwn("login", by: uuids[0], shell: shell)
             XCTAssertTrue(second.text.contains("Critic asked first, and gets a line when"), second.text)
@@ -755,12 +767,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             try take(columns[0], [.stop])
             XCTAssertEqual(shell.mergeQueueBusyAgents(in: [squad.cwd.comparablePath], allWorktrees: []), [])
 
-            client.update { $0.checks[$0.pullRequests[12]?.headOid ?? ""] = MQ.checks(MQ.checkRun(id: 12, conclusion: "FAILURE")) }
-            passTaskQueues(shell, in: 11)
-            waitUntil("the line in its prompt") {
-                shell.typeMissionMessages()
-                return agents[1].input.contains("#12 of acme/widgets couldn’t join the train")
-            }
+            try take(columns[1], [.userPromptSubmit, .stop])
+            fail(11, 2)
             XCTAssertEqual(agents[0].input, "")
         }
     }

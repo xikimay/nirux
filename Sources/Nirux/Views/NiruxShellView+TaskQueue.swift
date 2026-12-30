@@ -158,7 +158,8 @@ extension NiruxShellView {
     private func keep(_ asked: MergeQueue.TaskAsk, _ stage: MergeQueue.TaskAsk.Stage, in controller: MergeQueueController) {
         var ask = asked
         ask.stage = stage
-        if let first = controller.taskAsks.first(where: { $0.number == ask.number && $0.workspaceID == ask.workspaceID }), isRunning(first) {
+        if let first = controller.taskAsks.first(where: { $0.number == ask.number && $0.workspaceID == ask.workspaceID }),
+           isRunning(first.agentUUID, in: workspace(of: first)) {
             ask.agentUUID = first.agentUUID
         }
         controller.ask(ask)
@@ -167,9 +168,8 @@ extension NiruxShellView {
 
     private func workspace(of ask: MergeQueue.TaskAsk) -> WorkspaceState? { workspaces.first { $0.id == ask.workspaceID } }
 
-    private func isRunning(_ asker: MergeQueue.TaskAsk) -> Bool {
-        workspace(of: asker)?.columns.first { $0.agentUUID == asker.agentUUID }?.pty?
-            .foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent != nil
+    private func isRunning(_ agentUUID: String, in task: WorkspaceState?) -> Bool {
+        task?.columns.first { $0.agentUUID == agentUUID }?.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent != nil
     }
 
     /// Beside what the Lead proposed, whose queue it stays once the user starts both.
@@ -226,14 +226,16 @@ extension NiruxShellView {
             + (task?.squad == nil ? "in your result. " : "to everyone in your squad. ") + taskQueueEnding(ask, in: controller), false)
     }
 
-    /// The line its agent gets. An agent that isn't running gets none past an
-    /// hour, so the Lead hears of a pull request nobody would put right.
+    /// The line the agent that asked gets, or another of its squad once that one
+    /// has left. An agent that isn't running gets none past an hour, so the Lead
+    /// hears of a pull request nobody would put right.
     func tellTaskOutcome(_ outcome: MergeQueue.TaskAsk.Outcome, of ask: MergeQueue.TaskAsk, in controller: MergeQueueController) {
         guard let task = workspace(of: ask), isTaskQueueing(task.id),
               let line = ask.line(on: outcome, repository: controller.queueRepository.ownerAndName, isDryRun: controller.isDryRun)
         else { return }
-        tellProposer(NewTask.MissionParent(workspaceID: task.id, agentUUID: ask.agentUUID), line)
-        guard outcome == .refused, !isRunning(ask), let lead = leadMissionParent(inSpace: controller.projectID) else { return }
+        let running = ([ask.agentUUID] + (task.squad?.present.map(\.agentUUID) ?? [])).first { isRunning($0, in: task) }
+        tellProposer(NewTask.MissionParent(workspaceID: task.id, agentUUID: running ?? ask.agentUUID), line)
+        guard outcome == .refused, running == nil, let lead = leadMissionParent(inSpace: controller.projectID) else { return }
         tellProposer(lead, "The agent of “\(MissionPromptText.quoted(task.title))” isn’t running to read this: " + line)
     }
 
