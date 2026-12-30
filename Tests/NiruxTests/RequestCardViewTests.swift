@@ -97,6 +97,42 @@ final class RequestCardViewTests: XCTestCase {
         XCTAssertEqual(trust.textLabel.accessibilityLabel(), "The terminal asks: Trust this folder?")
     }
 
+    /// Nirux's own card: a box for each of several lines, none for one that
+    /// came ticked; a tick changes neither the boxes nor their place.
+    func testAnAsksLinesHaveTheirTicks() throws {
+        @MainActor func ask(_ lines: [AskCard.Line]) -> AskCard {
+            AskCard(subject: .init(kind: "lamp", scope: "hall"), verb: "wants to change", question: "Change it?", text: "In the hall.",
+                    warnings: ["It is late."], lines: lines, yes: "Change", review: "Look…")
+        }
+        let dim = AskCard.Line(id: "dim@1", thing: "dim", title: "Dim it", detail: "now")
+        let one = card(.ask(id: "1", ask([dim])))
+        XCTAssertEqual(one.askLines.boxes.count, 0)
+        XCTAssertEqual(answers(one), ["Look…", "Not Now", "Change"])
+        XCTAssertEqual(one.verbLabel.stringValue, "wants to change")
+        XCTAssertEqual(card(.ask(id: "1", ask([AskCard.Line(id: "dim@1", thing: "dim", title: "Dim it", startsTicked: false)]))).askLines.boxes.count, 1,
+                       "a line that came unticked needs its box")
+
+        var several = ask([dim, AskCard.Line(id: "paint@1", thing: "paint", title: "Paint it", warnings: ["For good."])])
+        let two = card(.ask(id: "2", several), width: 280)
+        XCTAssertEqual(two.askLines.boxes.keys.sorted(), ["dim@1", "paint@1"])
+        XCTAssertTrue(two.askLines.subviews.allSatisfy { two.askLines.bounds.contains($0.frame) }, "inside their place")
+        XCTAssertEqual(two.askLines.subviews.map(\.frame.minY), two.askLines.subviews.map(\.frame.minY).sorted(), "top down")
+        let box = try XCTUnwrap(two.askLines.boxes["dim@1"])
+        XCTAssertEqual(box.accessibilityHelp(), "now")
+        several.lines[0].isTicked = false
+        two.show(Self.request(.ask(id: "2", several)))
+        XCTAssertTrue(two.askLines.boxes["dim@1"] === box)
+        XCTAssertEqual(box.state, .off)
+        XCTAssertEqual(two.answerButtons[.ask(.yes)]?.cell?.accessibilityLabel(), "Change Paint it")
+
+        several.lines.removeLast()
+        let left = card(.ask(id: "3", several))
+        XCTAssertEqual(left.askLines.boxes.count, 1, "alone since, its tick off: the box puts it back")
+        several.lines[0].isTicked = true
+        left.show(Self.request(.ask(id: "3", several)))
+        XCTAssertEqual(left.askLines.boxes["dim@1"]?.state, .on, "not taken from under the pointer")
+    }
+
     /// An answer takes a single click on a button its container armed, and
     /// says which; the buttons stay while the wait ticks; "Open task"
     /// ignores a double-click's second press too.

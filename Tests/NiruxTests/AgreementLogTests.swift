@@ -213,8 +213,12 @@ final class AgreementLogTests: XCTestCase {
         starts(text([answer("hello there")]), "You wrote to the Lead at \(time)")
         starts(text([answer("no")]), "You said no at \(time)")
         starts(text([]), "No agreement found")
-        func click(_ word: Agreement.Word) -> Agreement.Note { Agreement.Note(queueAt: at, word, [.init(Self.lamp, head: "h1")]) }
+        func click(_ word: Agreement.Word, onCard: Bool = false) -> Agreement.Note {
+            Agreement.Note(queueAt: at, word, [.init(Self.lamp, head: "h1")], onCard: onCard)
+        }
         starts(text([click(.yes)]), "You agreed \(time) in the merge queue’s sheet")
+        starts(text([click(.yes, onCard: true)]), "You agreed \(time) on Nirux’s card")
+        starts(text([click(.no, onCard: true)]), "You said no at \(time)")
         starts(text([click(.no)]), "You stopped the merge queue at \(time)")
         let queued = Agreement.Intent(at: at, pullRequest: Self.lamp, heads: ["h1"], isRefused: false, isAskedByTask: true)
         var log = Agreement.Log([.began(at: at - 20), .intent(queued)])

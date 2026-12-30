@@ -13,12 +13,15 @@ struct WaitingRequest: Equatable {
         /// A prompt only the terminal answers: a folder's trust, a resumed
         /// session's choice.
         case terminal(String)
+        /// Nirux asks for the agent (`NiruxShellView.openAsk`).
+        case ask(id: String, AskCard)
     }
 
     /// The task to go to.
     var taskID: String
-    /// The column whose agent asks: the receivers find it there.
-    var columnID: UUID
+    /// The column whose agent asks: the receivers find it there. Nil: Nirux
+    /// asks, for an agent that is gone.
+    var columnID: UUID?
     var taskTitle: String
     var icon: StateIcon
     /// How long it has waited ("4m"), worded by the caller.
@@ -31,11 +34,15 @@ struct WaitingRequest: Equatable {
         switch kind {
         case .permission(let approval): return "permission \(approval.requestID)"
         case .question(let question): return "question \(question.columnID) \(question.turnEndedAt)"
-        case let .dialog(question, _): return "dialog \(columnID) \(question)"
+        case let .dialog(question, _): return "dialog \(columnID?.uuidString ?? "") \(question)"
         case .mission(let question): return "mission \(question.questionID)"
-        case .terminal(let prompt): return "terminal \(columnID) \(prompt)"
+        case .terminal(let prompt): return "terminal \(columnID?.uuidString ?? "") \(prompt)"
+        case .ask(let id, _): return "ask \(id)"
         }
     }
+
+    /// Nirux's own card: answered on it alone, wherever the user is.
+    var isAsk: Bool { if case .ask = kind { true } else { false } }
 
     var prompt: String {
         switch kind {
@@ -44,6 +51,7 @@ struct WaitingRequest: Equatable {
         case .mission(let question): question.text
         case .terminal(let prompt): prompt
         case .permission(let approval): approval.text
+        case .ask(_, let card): card.question
         }
     }
 
@@ -53,6 +61,7 @@ struct WaitingRequest: Equatable {
         case .question, .dialog: return "Claude asks"
         case .mission: return "The agent asks"
         case .permission, .terminal: return "The terminal asks"
+        case .ask: return "Nirux asks"
         }
     }
 
@@ -61,14 +70,17 @@ struct WaitingRequest: Equatable {
         switch kind {
         case .dialog, .terminal: return true
         case .permission(let approval): return approval.display == .undelivered
-        case .question, .mission: return false
+        case .question, .mission, .ask: return false
         }
     }
 
     /// What the agent does, after the task's title.
     var verb: String {
-        if case .permission(let approval) = kind { return RequestChoices.permissionVerb(toolName: approval.toolName) }
-        return "asks"
+        switch kind {
+        case .permission(let approval): RequestChoices.permissionVerb(toolName: approval.toolName)
+        case .ask(_, let card): card.verb
+        default: "asks"
+        }
     }
 }
 
@@ -122,9 +134,16 @@ final class RequestCardView: NSView {
     private var choices = SidebarQuestionText.choices([])
     /// The width the choices' labels were made for.
     private var choicesWidth: CGFloat?
+    /// What an ask is about, line by line.
+    let askLines = AskLinesView()
     /// Where to answer, or the decision on its way.
     let noteLabel = NSTextField(labelWithString: "")
     private(set) var answerButtons: [RequestChoice: NiruxButton] = [:]
+    /// What its container arms: the answers, and an ask's boxes.
+    var armedViews: [RequestChoice: NSView] {
+        let boxes = askLines.isHidden ? [:] : askLines.boxes
+        return boxes.reduce(into: answerButtons as [RequestChoice: NSView]) { $0[.ask(.tick(line: $1.key))] = $1.value }
+    }
     /// The answers in their order, left to right; a quiet one stands apart
     /// on the left.
     private var buttonOrder: [RequestChoice] = []
@@ -172,10 +191,12 @@ final class RequestCardView: NSView {
         box.addSubview(commandLabel)
         noteLabel.font = Theme.Font.caption
         noteLabel.lineBreakMode = .byTruncatingTail
-        let views: [NSView] = [iconView, titleLabel, verbLabel, waitedLabel, openButton, box, choicesView, textLabel, noteLabel, terminalButton]
+        let views: [NSView] = [iconView, titleLabel, verbLabel, waitedLabel, openButton, box, choicesView, textLabel, askLines, noteLabel, terminalButton]
         for view in views {
             addSubview(view)
         }
+        askLines.onTick = { [weak self] line, box in self?.onAnswer?(.ask(.tick(line: line)), box) }
+        askLines.canTick = { [weak self] line in self?.canAnswer?(.ask(.tick(line: line))) == true }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -202,6 +223,7 @@ final class RequestCardView: NSView {
         let text = requestText
         var choices: [TurnEndChoice] = [], note: (String, NSColor)?, buttons: [RequestButton] = []
         box.isHidden = true
+        askLines.isHidden = !request.isAsk
         switch request.kind {
         case .permission(let approval):
             box.isHidden = false
@@ -220,6 +242,9 @@ final class RequestCardView: NSView {
             buttons = [RequestChoices.missionReply(question)]
         case .terminal:
             note = (SidebarDialogLayout.hint(more: 0), Theme.Color.textSecondary)
+        case .ask(_, let card):
+            askLines.show(card)
+            buttons = RequestChoices.ask(card)
         }
         textLabel.attributedStringValue = SidebarWrappedText.wrapping(
             SidebarQuestionText.question(text ?? ""), lineHeight: Metrics.questionLineHeight
@@ -258,6 +283,7 @@ final class RequestCardView: NSView {
             let button = NiruxButton(title: answer.title, kind: kind, size: .small, target: self, action: #selector(answered(_:)))
             button.setAccessibilityLabel(answer.accessibilityLabel)
             button.toolTip = answer.toolTip
+            button.isEnabled = answer.isEnabled
             let choice = answer.choice
             // A single click, on a button its container armed; its release
             // answers the request it pressed.
@@ -379,13 +405,20 @@ final class RequestCardView: NSView {
             set(textLabel, NSRect(x: padding, y: y, width: inner, height: height), apply)
             y += height + Self.gap
         }
+        if !askLines.isHidden {
+            let height = askLines.place(width: inner, apply: apply)
+            set(askLines, NSRect(x: padding, y: y, width: inner, height: height), apply)
+            y += height + Self.gap
+        }
         return y
     }
 
     /// The question, the dialog's or the prompt's text.
     private var requestText: String? {
-        if case .permission = request?.kind { return nil }
-        return request?.prompt
+        switch request?.kind {
+        case .permission, .ask: nil
+        default: request?.prompt
+        }
     }
 
     /// The answers on the right, a quiet one on the left; or the note.

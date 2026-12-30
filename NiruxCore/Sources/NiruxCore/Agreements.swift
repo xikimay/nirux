@@ -152,6 +152,8 @@ public enum Agreement {
         /// The `toAct` of its question, or the act the user clicked for. Nil
         /// in a log from before those were noted.
         public private(set) var acts: NamedActs?
+        /// The click was on Nirux's card, not in the queue's sheet.
+        public private(set) var isOnCard: Bool?
 
         /// `message`: nil when nothing proves the user typed all of it.
         public init(at time: TimeInterval, message: String?, place: Place, question: Question) {
@@ -163,9 +165,9 @@ public enum Agreement {
             acts = if case .toAct(let named) = question, !Self.refusesMerge(message) { named } else { nil }
         }
 
-        /// The merge queue's Start (yes) or Stop (no).
-        public init(queueAt time: TimeInterval, _ word: Word, _ versions: [Version]) {
-            (at, self.word, words, place, asked, acts) = (time, word, nil, nil, versions, nil)
+        /// The merge queue's Start (yes) or Stop (no), or the answer to its card.
+        public init(queueAt time: TimeInterval, _ word: Word, _ versions: [Version], onCard: Bool = false) {
+            (at, self.word, words, place, asked, acts, isOnCard) = (time, word, nil, nil, versions, nil, onCard ? true : nil)
         }
 
         /// The user's click that decided `act`, and no other of the same name.

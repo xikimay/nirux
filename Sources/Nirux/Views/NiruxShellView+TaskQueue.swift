@@ -18,7 +18,10 @@ extension NiruxShellView {
         let driver = controller.driver
         let folders = Set(controller.local.folders())
         controller.readConfirmation(settings: settings, numbers: numbers, cadence: cadence) { [self] reading in
-            defer { pendingQueuePreflights.remove(key) }
+            defer {
+                pendingQueuePreflights.remove(key)
+                mergeAsks.afterRead.removeValue(forKey: key)?.forEach { $0() }
+            }
             let isSameBoard = projectBoardLocation(projectID: key.projectID)?.board === board
                 && board.section(id: section.id)?.slot == section.slot
                 && BoardConfigStore(spaceID: key.projectID)?.load().view(for: section.slot).queueSettings == settings
@@ -182,7 +185,7 @@ extension NiruxShellView {
     /// Beside what the Lead proposed, whose queue it stays once the user starts both.
     private func listTaskAsks(_ controller: MergeQueueController) {
         controller.listTaskAsks()
-        let proposalKey = controller.projectID + " " + controller.queueRepository.ownerAndName
+        let proposalKey = Self.queueProposalKey(controller.key)
         leadQueueProposals[proposalKey] = leadQueueProposals[proposalKey].map { Array(Set($0).union(controller.taskAsks.map(\.number))) }
     }
 

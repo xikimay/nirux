@@ -54,7 +54,7 @@ struct SpaceDefaultsStore: Sendable {
               let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         else { return }
         for name in names where name == fileName || name.hasPrefix("defaults.corrupt.") || name == SpaceSetupScript.folderName
-            || [RuleProposalStore.fileName, LoopLog.lines.fileName, ReviewFindings.lines.fileName, ReviewChecklist.reaches.fileName,
+            || [RuleProposalStore.fileName, AskStore.fileName, LoopLog.lines.fileName, ReviewFindings.lines.fileName, ReviewChecklist.reaches.fileName,
                 DailyPassState.fileName, Plan.Store.fileName, Plan.Store.historyFileName, AgreementLog.shared.lines.fileName].contains(name) {
             do {
                 try FileManager.default.removeItem(at: folder.appendingPathComponent(name))

@@ -424,12 +424,13 @@ New flow, built on the guarded typing `tell` already uses
     (amber row at once, the popover saying why). The answer is typed into the
     task, and a line into the Lead ("[Nirux Mission] The user answered …").
     The question is the task's own: the Lead asks its own in its conversation.
-  - `queue_merge(prs, repo?, cadence?, replace?)` proposes open pull requests in merge order
+  - `queue_merge(prs, repo?, cadence?, replace?, ask_again?)` proposes open pull requests in merge order
     for one repository. It checks them against the Board's open pull requests,
     read again first when that list no longer stands or lacks one (the Board
     off screen reads nothing on its own); a failed read says so, with when a
     rate limit resets, and Board Settings changed during the read stop the
-    call. By default the user confirms in the sheet. **Allow Lead
+    call. By default the user is asked on a card and the call returns at once
+    ([Agreements](agreements.md#the-card)). **Allow Lead
     to start the merge queue** in Space Settings › Lead enables direct starts
     after a clean preflight of every requested PR. A warning or an incomplete
     read requires manual review. Enabling **Allow without local code review**
@@ -437,7 +438,8 @@ New flow, built on the guarded typing `tell` already uses
     pass (`No code review yet`), while continuing to enforce GitHub checks,
     mergeability, workflow safety, local worktree cleanliness and post-merge
     health (the Board and manual confirmation sheets still show the warning).
-    Dry runs and the developer live override always use the confirmation sheet.
+    With that switch on, dry runs and the developer live override use the
+    confirmation sheet.
     `cadence` accepts `standard` (default), `batch_post_merge`,
     `express_disjoint` or `train`. The Lead's instructions ask for `train`
     and never to have a task merge the base branch unless its pull request
@@ -449,8 +451,8 @@ New flow, built on the guarded typing `tell` already uses
     user requests a replacement, an opted-in Lead can pass `replace: true`.
     The same preflight checks the requested order and cadence. In a train, a
     pull request's own head needs none of the required checks, only none red:
-    the train runs them on its code. A proposal that
-    needs manual review opens the confirmation sheet. An open sheet, a running
+    the train runs them on its code. With the switch
+    on, a proposal that needs manual review opens the confirmation sheet. An open sheet, a running
     queue or a selection changed during preflight prevents replacement.
   - `queue_pull_request()` is a task's, not the Lead's: its own branch's pull
     request, for the next train where **Allow tasks to queue their own pull

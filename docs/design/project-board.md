@@ -1018,8 +1018,9 @@ A queue that runs a train takes them, for a train after it:
 
 - **Confirmed like a Start.** `queue_merge` with the cadence `train` while a
   train runs reads the same things and passes the same checks as a Lead's
-  Start (permission, reviews, paths, checks, the base's last run), or opens
-  the sheet where the Lead can't start a queue. On the Board, the Merge
+  Start (permission, reviews, paths, checks, the base's last run), or asks
+  the user on [a card](agreements.md#the-card) where the Lead can't start a
+  queue. On the Board, the Merge
   station of a pull request the queue doesn't hold stays open: it joins the
   list, the queue's line counts what waits ("2 to add to the next train"),
   and the repository's menu opens the same sheet (Add 2 to the Next Train…),
@@ -1276,6 +1277,9 @@ refusals, sheet, trains.
   ([stacked pull requests](pr-stacks.md)). The queue runs after Start
   and a confirmation. Resume, Clean Up and Ask Agent to Resolve each require
   a click. Ask Agent to Resolve leaves submission to the user.
+- **A Lead's proposal is a card** where the space keeps the Start for the user
+  ([Agreements](agreements.md#the-card)): the sheet's checks and warnings, and
+  the sheet itself behind Review….
 - **The confirmation sheet** lists, in order, each PR with its head SHA and
   checks, and what will happen:
   - update if behind;

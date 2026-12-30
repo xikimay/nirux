@@ -87,6 +87,7 @@ extension NiruxShellView {
         if let texts = newTaskDrafts.removeValue(forKey: profileID) { newTaskDrafts[WorkspaceProfile.defaultID, default: []] += texts }
         projectStore.markDeleted(profileID)
         AgreementLog.shared.forget(spaceID: profileID, heir: WorkspaceProfile.defaultID)
+        asks.books[profileID] = nil
         SpaceDefaultsStore.removeFiles(ofSpace: profileID)
         refreshAfterWorkspaceMutation(refocusing: refocusing)
         // Opened while the confirmation was up: its space is gone.

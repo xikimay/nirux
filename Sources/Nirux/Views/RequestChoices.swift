@@ -11,6 +11,8 @@ enum RequestChoice: Hashable {
     case turn(SidebarTurnAnswer)
     /// A task agent's question (Missions): the reply panel.
     case missionReply
+    /// Nirux's own card.
+    case ask(AskAnswer)
 
     /// Names the answer in arming keys.
     var key: String {
@@ -18,8 +20,14 @@ enum RequestChoice: Hashable {
         case .permission(let behavior): return "permission.\(behavior.rawValue)"
         case .turn(let answer): return "turn.\(answer.rawValue)"
         case .missionReply: return "missionReply"
+        case .ask(let answer): return "ask.\(answer)"
         }
     }
+}
+
+enum AskAnswer: Hashable {
+    case yes, no, review
+    case tick(line: String)
 }
 
 /// One answer's button.
@@ -34,6 +42,7 @@ struct RequestButton: Equatable {
     let accessibilityLabel: String
     let role: Role
     var toolTip: String?
+    var isEnabled = true
 }
 
 enum RequestChoices {
@@ -95,6 +104,21 @@ enum RequestChoices {
             choice: .turn(.dismiss), title: "Dismiss", accessibilityLabel: "Dismiss this question without answering it",
             role: .quiet, toolTip: "Take this question off the row without answering it. Claude still waits at its prompt."
         )
+    }
+
+    /// Review… apart, then Not Now and the yes, which needs a tick.
+    static func ask(_ card: AskCard) -> [RequestButton] {
+        let ticked = card.ticked.lines
+        let review = card.review.map {
+            RequestButton(choice: .ask(.review), title: $0, accessibilityLabel: "\($0) \(card.question)", role: .quiet)
+        }
+        return [review].compactMap { $0 } + [
+            RequestButton(choice: .ask(.no), title: "Not Now", accessibilityLabel: "Not Now: \(card.question)", role: .secondary),
+            RequestButton(
+                choice: .ask(.yes), title: card.yes, accessibilityLabel: "\(card.yes) \(ticked.map(\.title).joined(separator: ", "))",
+                role: .primary, isEnabled: !ticked.isEmpty
+            ),
+        ]
     }
 
     static func missionReply(_ question: SidebarMissionQuestion) -> RequestButton {

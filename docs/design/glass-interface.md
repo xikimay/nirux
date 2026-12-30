@@ -381,6 +381,11 @@ question read on screen stands after the waits not seen yet; the inbox's
 choice and "Open task" go through `WaitingAgentQueue.next`, ⌘J's own rule;
 the callout is capped as the inbox is, its card scrolling past the cap.
 
+Since 2026-12-30 a request can be Nirux's own, for an agent: a card with
+lines to tick ([Agreements](agreements.md#the-card)). No terminal answers it,
+so it shows with its agent on screen too. With the sidebar unfolded, its row,
+the header's list and, once no agent waits, ⌘J open the inbox on these alone.
+
 ![The inbox with three requests: Opaque exact, Glass approximated](../images/request-inbox.png)
 
 ![The rail's callout: Opaque exact, Glass approximated](../images/request-callout.png)
