@@ -206,6 +206,13 @@ public enum Agreement {
         func isNear(_ act: Act) -> Bool {
             place.map { $0.isLead || $0.workspaceID == act.askedBy || $0.workspaceID == act.workspaceID } == true
         }
+
+        func isNear(_ subject: Judged.Subject) -> Bool {
+            switch subject {
+            case .merge(let merge, _, _): isNear(merge.pullRequest)
+            case .act(let act): isNear(act)
+            }
+        }
     }
 
     /// A merge the queue is about to ask GitHub for, or one it was refused.
@@ -270,6 +277,13 @@ public enum Agreement {
         public enum Subject: Equatable, Sendable {
             case merge(Merge, isByQueue: Bool, isAskedByTask: Bool?)
             case act(Act)
+
+            var id: String {
+                switch self {
+                case .merge(let merge, _, _): "\(merge.pullRequest.repository)#\(merge.pullRequest.number)"
+                case .act(let act): act.id
+                }
+            }
 
             /// When it was merged, started or cleaned up.
             public var at: TimeInterval {
@@ -424,44 +438,30 @@ extension Agreement {
             began.map { max($0, (reads[repository.lowercased()] ?? $0) - Self.overlap) }
         }
 
-        /// The verdicts on those of `merges` that have none yet, oldest
-        /// first: a yes one of them takes is no other's.
-        public mutating func judge(_ merges: [Merge], at now: TimeInterval) -> [Judged] {
-            var done = Set(judged.compactMap { if case .merge(let merge, _, _) = $0.subject { merge.pullRequest } else { nil } })
-            let new = merges.filter { $0.mergedAt >= began ?? .infinity }.sorted { $0.mergedAt < $1.mergedAt }
-                .filter { done.insert($0.pullRequest).inserted }
-            return new.map { merge in
+        /// The verdicts on those of `merges`, and of Nirux's own acts, that have
+        /// none yet, oldest first: a yes one of them takes is no other's. Not on
+        /// an act that failed, or is still `underway` in this Nirux.
+        public mutating func judge(_ merges: [Merge], underway: Set<String> = [], at now: TimeInterval) -> [Judged] {
+            var done = Set(judged.map(\.subject.id))
+            let merged = merges.filter { $0.mergedAt >= began ?? .infinity }.map { merge in
                 let call = calls.last { $0.made(merge) }
-                return add(verdict(on: merge), on: .merge(merge, isByQueue: call != nil, isAskedByTask: call?.isAskedByTask), at: now) {
-                    $0.isNear(merge.pullRequest)
-                }
+                return Judged.Subject.merge(merge, isByQueue: call != nil, isAskedByTask: call?.isAskedByTask)
+            }
+            let over = acts.filter { $0.state == .done || $0.state == .underway && !underway.contains($0.id) }.map(Judged.Subject.act)
+            return (merged + over).sorted { $0.at < $1.at }.filter { done.insert($0.id).inserted }.map { subject in
+                let (verdict, note) = verdict(on: subject)
+                let last = notes.last { $0.isNear(subject) && $0.at < subject.at }
+                let line = Judged(at: now, subject, verdict, note: note, later: last.flatMap { last in note.map { $0.at < last.at } == true ? last : nil })
+                judged.append(line)
+                return line
             }
         }
 
-        /// The same for Nirux's own acts, but those that failed and those
-        /// still `underway` in this Nirux.
-        public mutating func judgeActs(underway: Set<String>, at now: TimeInterval) -> [Judged] {
-            let done = Set(judged.compactMap { if case .act(let act) = $0.subject { act.id } else { nil } })
-            let new = acts.filter { act in
-                guard !done.contains(act.id) else { return false }
-                return switch act.state {
-                case .done: true
-                case .underway: !underway.contains(act.id)
-                case .failed: false
-                }
-            }.sorted { $0.at < $1.at }
-            return new.map { act in add(verdict(on: act), on: .act(act), at: now) { $0.isNear(act) } }
-        }
-
-        private mutating func add(
-            _ verdict: (Verdict, Note?), on subject: Judged.Subject, at now: TimeInterval, isNear: (Note) -> Bool
-        ) -> Judged {
-            let later = notes.last { isNear($0) && $0.at < subject.at }.flatMap { last in
-                verdict.1.map { $0.at < last.at } == true ? last : nil
+        private func verdict(on subject: Judged.Subject) -> (Verdict, Note?) {
+            switch subject {
+            case .merge(let merge, _, _): verdict(on: merge)
+            case .act(let act): verdict(on: act)
             }
-            let line = Judged(at: now, subject, verdict.0, note: verdict.1, later: later)
-            judged.append(line)
-            return line
         }
 
         /// See OwnActs.tla. An answer to a question that names the act counts
@@ -470,16 +470,20 @@ extension Agreement {
             let before = notes.filter { $0.at <= act.at }
             let answers = before.filter { !$0.names(of: act).isEmpty }
             let (yeses, no) = (answers.filter { $0.word == .yes }, answers.last { $0.word == .no })
-            if let yes = yeses.last(where: { $0.at <= act.decidedAt && !isSpent($0, for: act) }), no.map({ $0.at < yes.at }) != false {
-                let stop = before.last { $0.isBareNo && !$0.isAboutAMerge && $0.isNear(act) && $0.at > yes.at }
-                return stop.map { (.unclear, $0) } ?? (.agreed, yes)
-            }
-            if let no, yeses.last.map({ $0.at < no.at }) != false { return (.refused, no) }
             let since = since(of: act)
             let words = before.filter { note in
                 note.place != nil && (note.at >= (since ?? -.infinity) - Self.clockSlack || !note.names(of: act).isEmpty)
             }
             let open = words.filter { !isSpent($0, for: act) }
+            if let yes = yeses.last(where: { $0.at <= act.decidedAt && !isSpent($0, for: act) }), no.map({ $0.at < yes.at }) != false {
+                let stop = before.last { $0.isBareNo && !$0.isAboutAMerge && $0.isNear(act) && $0.at > yes.at }
+                return stop.map { (.unclear, $0) } ?? (.agreed, yes)
+            }
+            if let no, yeses.last.map({ $0.at < no.at }) != false {
+                let isRecent = since.map { no.at >= $0 - Self.clockSlack } == true
+                // The user may have changed their mind since an old one.
+                if isRecent || !open.contains(where: { $0.at > no.at && $0.isNear(act) }) { return (.refused, no) }
+            }
             if let word = open.last(where: { $0.isNear(act) }) ?? open.last { return (.unclear, word) }
             // Nirux doesn't know since when a word counts, or may have missed one.
             guard let since, let isWholeSince, isWholeSince <= since else { return (.unclear, nil) }

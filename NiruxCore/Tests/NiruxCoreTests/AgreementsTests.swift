@@ -295,7 +295,7 @@ struct OwnActAgreementsTests {
         _ notes: [Agreement.Note], _ acts: [Agreement.Act], began: TimeInterval = 1, others: [Agreement.Line?] = [], underway: Set<String> = []
     ) -> [Agreement.Judged] {
         var log = Agreement.Log([.began(at: began)] + notes.map(Agreement.Line.note) + acts.map(Agreement.Line.act), others: [others])
-        return log.judgeActs(underway: underway, at: 9 * Self.day)
+        return log.judge([], underway: underway, at: 9 * Self.day)
     }
 
     private func verdict(
@@ -388,6 +388,27 @@ struct OwnActAgreementsTests {
         }
     }
 
+    /// OldNoStands
+    @Test func aNoIsOldOnceItsWindowIsPast() {
+        let old = note("not yet", at: Self.call - Self.day - 100, toStart("dim the lamp"))
+        #expect(verdict([old], on: act()) == .refused)
+        #expect(verdict([old, note("ok now do the lamp", at: Self.call - 10)], on: act()) == .unclear)
+        #expect(verdict([old, note("go on", at: Self.call - 10, workspaceID: "other", isLead: false)], on: act()) == .refused)
+        let recent = note("not yet", at: Self.call - 20, toStart("dim the lamp"))
+        #expect(verdict([recent, note("ok now do the lamp", at: Self.call - 10)], on: act()) == .refused)
+    }
+
+    @Test func aYesAMergeTookIsNoOthers() {
+        let lamp = Agreement.PullRequest(repository: "acme/lamp", number: 12)
+        let merge = Agreement.Merge(
+            pullRequest: lamp, title: "", url: "", head: "h1", openedAt: Self.call - 100, mergedAt: Self.call - 5
+        )
+        var log = Agreement.Log([
+            .began(at: 1), .note(note("yes", at: Self.call - 10, .toMerge([.init(lamp, head: "h1")]))), .act(act()),
+        ])
+        #expect(log.judge([merge], at: 9 * Self.day).map(\.verdict) == [.agreed, .reused])
+    }
+
     /// UsedYesIgnored
     @Test func aNoIsAnsweredByTheYesAfterItWhateverTookThatYes() {
         let answers = [note("no", at: Self.call - 20, toStart("dim the lamp")), note("yes", at: Self.call - 10, toStart("dim the lamp"))]
@@ -428,11 +449,11 @@ struct OwnActAgreementsTests {
 
     @Test func anActIsJudgedOnce() {
         var log = Agreement.Log([.began(at: 1), .act(act())])
-        let first = log.judgeActs(underway: [], at: 9 * Self.day)
+        let first = log.judge([], at: 9 * Self.day)
         #expect(first.count == 1)
-        #expect(log.judgeActs(underway: [], at: 9 * Self.day).isEmpty)
+        #expect(log.judge([], at: 9 * Self.day).isEmpty)
         var readAgain = Agreement.Log([.began(at: 1), .act(act())] + first.map(Agreement.Line.judged))
-        #expect(readAgain.judgeActs(underway: [], at: 9 * Self.day).isEmpty)
+        #expect(readAgain.judge([], at: 9 * Self.day).isEmpty)
     }
 
     /// Two spaces may each have a task of that name.

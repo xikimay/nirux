@@ -75,17 +75,20 @@ final class AgreementLog: Sendable {
     }
 
     /// The log with the verdicts on Nirux's own acts and on `merges` added, and
-    /// that `repositories` were read whole, as of `now`. `others`: the other
-    /// spaces. Off the main thread.
+    /// that `repositories` were read whole, as of `now`. `isWhole`: no merge is
+    /// missing. Until then one may have taken an act's yes: the act's verdict
+    /// is shown, not kept. `others`: the other spaces. Off the main thread.
     func judge(
-        _ merges: [Agreement.Merge], read repositories: [String], spaceID: String, others: [String], at now: TimeInterval,
+        _ merges: [Agreement.Merge], read repositories: [String], isWhole: Bool, spaceID: String, others: [String], at now: TimeInterval,
         stateDirectory: URL = Persistence.stateDirectory
     ) -> Agreement.Log {
         lines.queue.sync {
             var log = load(spaceID: spaceID, others: others, stateDirectory: stateDirectory)
-            let verdicts = log.judgeActs(underway: underway.withLock { $0 }, at: now) + log.judge(merges, at: now)
-            let new = verdicts.filter { $0.subject.at <= now - Self.settling }.map(Agreement.Line.judged)
-                + repositories.map { .read(at: now, repository: $0.lowercased()) }
+            let kept = log.judge(merges, underway: underway.withLock { $0 }, at: now).filter { verdict in
+                guard verdict.subject.at <= now - Self.settling else { return false }
+                return if case .act = verdict.subject { isWhole } else { true }
+            }
+            let new = kept.map(Agreement.Line.judged) + repositories.map { .read(at: now, repository: $0.lowercased()) }
             for line in new { lines.append(line, spaceID: spaceID, stateDirectory: stateDirectory, trims: false) }
             return log
         }

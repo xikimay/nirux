@@ -24,7 +24,8 @@
 \* Assumed: a question's name is the act's (the code compares title and
 \* branch), every message is noted in the end, and one clock. Not modeled: words the disk
 \* refused and those of a task in Nirux Cloud (they read unclear), the spaces
-\* (an answer in another one names no task here), two Macs, and general goes
+\* (an answer in another one names no task here), a yes that a merge took (the
+\* code judges both in time order, once GitHub's merges are read), two Macs, and general goes
 \* older than the window, which rules will cover.
 EXTENDS Naturals, FiniteSets
 
@@ -203,9 +204,12 @@ Reads(a) ==
            Words == {k \in Before : note[k].id = 0 /\ (note[k].at > since \/ k \in Named)}
            Spent == {k \in Words : note[k].kind = "yes" /\ IF k \in Named THEN k \notin Free ELSE Took(k)}
            After(S, k) == \E j \in S : j > k
+           \* An old no, and words since: the user may have changed their mind.
+           Doubtful(k) == note[k].at <= since /\ After(Words \ Spent, k)
            v == IF Good # {} /\ ~After(No, Max(Good))
                 THEN IF After(Stops, Max(Good)) /\ Flaw # "StopIgnored" THEN "unclear" ELSE "agreed"
-                ELSE IF No # {} /\ ~After(IF Flaw = "UsedYesIgnored" THEN Free ELSE Yes, Max(No)) THEN "refused"
+                ELSE IF No # {} /\ ~After(IF Flaw = "UsedYesIgnored" THEN Free ELSE Yes, Max(No))
+                     /\ (~Doubtful(Max(No)) \/ Flaw = "OldNoStands") THEN "refused"
                 ELSE IF Flaw = "StopRefuses" /\ Stops \cap Words # {} THEN "refused"
                 ELSE IF Words \ Spent # {} THEN "unclear"
                 ELSE IF Spent # {} THEN "reused"
@@ -245,12 +249,15 @@ AgreedIsTrue ==
         /\ k # 0 /\ note[k].kind = "yes" /\ IsAbout(k, a) /\ note[k].at <= act[a].call
         /\ \A j \in Notes : j > k /\ Before(j, a) /\ note[j].kind = "no" => ~IsAbout(j, a) /\ note[j].named # {}
 
-\* "You said no": to this act, and no yes to it came after.
+\* "You said no": to this act, and no yes to it came after. Nor any other word
+\* when the no is older than the window.
 RefusedIsTrue ==
     \A a \in Acts : act[a].verdict = "refused" =>
         \E k \in Notes :
             /\ Before(k, a) /\ note[k].kind = "no" /\ IsAbout(k, a)
-            /\ \A j \in Notes : j > k /\ Before(j, a) /\ note[j].kind = "yes" => ~IsAbout(j, a)
+            /\ \A j \in Notes : j > k /\ Before(j, a) =>
+                  IF note[j].kind = "yes" THEN ~IsAbout(j, a)
+                  ELSE note[k].at > act[a].since \/ note[j].at <= act[a].since
 
 \* "No agreement found": no answer about it, ever, and no word to an agent
 \* while it could have been about it.

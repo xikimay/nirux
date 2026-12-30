@@ -289,7 +289,7 @@ final class AgreementsFlowTests: XCTestCase {
                     pullRequest: .init(repository: "acme/widgets", number: Int(openedAt)), title: "", url: "", head: "h1",
                     openedAt: openedAt, mergedAt: openedAt + 10
                 )
-                return log.judge([merge], read: [], spaceID: general, others: [], at: openedAt).judged.last?.verdict
+                return log.judge([merge], read: [], isWhole: true, spaceID: general, others: [], at: openedAt).judged.last?.verdict
             }
             let opened = Date().timeIntervalSince1970
             XCTAssertEqual(verdict(openedAt: opened + 100), Agreement.Verdict.none)

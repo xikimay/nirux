@@ -26,11 +26,12 @@ extension NiruxShellView {
 
     /// What a yes to `question` would merge, start or clean up.
     private func asked(in question: AgentStatusMachine.AskedQuestion, of workspace: WorkspaceState) -> Agreement.Question {
-        guard question.isYesNo, let text = question.text else { return .somethingElse }
+        guard let text = question.text else { return .somethingElse }
         let repository = workspace.gitHubRepository?.ownerAndName
-        let merges = mergesAsked(in: text, repository: repository, since: question.since)
-        guard merges.isEmpty else { return .toMerge(merges) }
-        return Agreement.actsAsked(in: text, repository: repository).map(Agreement.Question.toAct) ?? .somethingElse
+        // Before `isYesNo`: a task's title may hold an open question's word.
+        if let acts = Agreement.actsAsked(in: text, repository: repository) { return .toAct(acts) }
+        let merges = question.isYesNo ? mergesAsked(in: text, repository: repository, since: question.since) : []
+        return merges.isEmpty ? .somethingElse : .toMerge(merges)
     }
 
     private func mergesAsked(in question: String, repository: String?, since: TimeInterval) -> [Agreement.Version] {
@@ -81,7 +82,7 @@ extension NiruxShellView {
         AgreementLog.shared.begin(spaceIDs: [spaceID])
         Set(workspaces.filter { $0.cloudTask != nil }.map(\.profileID)).forEach(Self.noteOnlineTask)
         MergeQueueDriver.runOffMain({
-            AgreementLog.shared.judge([], read: [], spaceID: spaceID, others: others, at: Date().timeIntervalSince1970)
+            AgreementLog.shared.judge([], read: [], isWhole: false, spaceID: spaceID, others: others, at: Date().timeIntervalSince1970)
         }, then: { [weak self] noted in
             guard let self, let window else { return }
             makeCommandPaletteIfNeeded()
@@ -90,9 +91,9 @@ extension NiruxShellView {
             palette.show(relativeTo: window, placement: commandPalettePlacement)
             let showing = palette.showings
             MergeQueueDriver.runOffMain({
-                Self.readAgreements(noted, folders: folders, readMerges: readMerges) { merges, repositories in
+                Self.readAgreements(noted, folders: folders, readMerges: readMerges) { merges, repositories, isWhole in
                     AgreementLog.shared.judge(
-                        merges, read: repositories, spaceID: spaceID, others: others, at: Date().timeIntervalSince1970
+                        merges, read: repositories, isWhole: isWhole, spaceID: spaceID, others: others, at: Date().timeIntervalSince1970
                     )
                 }
             }, then: { [weak self, weak palette] log, status in
@@ -106,14 +107,14 @@ extension NiruxShellView {
     nonisolated private static func readAgreements(
         _ noted: Agreement.Log, folders: [String],
         readMerges: (String, TimeInterval) -> (merges: [Agreement.Merge], failure: GitHub.CLI.Failure?),
-        judge: ([Agreement.Merge], _ repositories: [String]) -> Agreement.Log
+        judge: ([Agreement.Merge], _ repositories: [String], _ isWhole: Bool) -> Agreement.Log
     ) -> (Agreement.Log, String?) {
         let repositories = DailyPass.repositories(from: folders.map { ($0, GitHubBaseRemote.read(at: $0)) })
         let answers = repositories.gitHub.compactMap { name, _ in
             noted.readsMerges(of: name).map { (name: name, read: readMerges(name, $0)) }
         }
         let failures = repositories.unread.flatMap(\.problems) + answers.compactMap(\.read.failure?.message)
-        let log = judge(answers.flatMap(\.read.merges), answers.filter { $0.read.failure == nil }.map(\.name))
+        let log = judge(answers.flatMap(\.read.merges), answers.filter { $0.read.failure == nil }.map(\.name), failures.isEmpty)
         if let failure = failures.first { return (log, "Couldn’t read every merge: \(failure)") }
         if repositories.gitHub.isEmpty { return (log, "No GitHub repository in this space: no merge to list") }
         return (log, log.judged.isEmpty ? "Nothing merged, started or cleaned up since Nirux began noting your answers" : nil)

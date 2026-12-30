@@ -16,7 +16,8 @@ final class OwnActsFlowTests: XCTestCase {
     private func sayYes(to question: String, lead: UIFlowHarness.Lead, in harness: UIFlowHarness) {
         let now = Date().timeIntervalSince1970
         harness.shell.noteUserMessage(
-            .init(at: now, text: "yes", question: .init(text: question, since: now, isYesNo: true)), toAgent: lead.agentUUID, in: lead.workspace
+            .init(at: now, text: "yes", question: .init(text: question, since: now, isYesNo: TurnEndText.isYesNoQuestion(question))),
+            toAgent: lead.agentUUID, in: lead.workspace
         )
     }
 
@@ -63,7 +64,8 @@ final class OwnActsFlowTests: XCTestCase {
             _ = try call(LeadTools.startTask, ["description": "Dim the lamp", "branch": "feat/lamp"], lead: lead, in: harness)
             XCTAssertTrue(try subtitle(of: "Started “Dim the lamp”", in: harness).hasPrefix("You agreed "))
 
-            let long = "Dim every lamp of the house once the last guest has gone to sleep"
+            // "when": no yes or no question to the Yes button.
+            let long = "Dim every lamp of the house when the last guest has gone to sleep"
             sayYes(to: "Shall I start “\(long)”?", lead: lead, in: harness)
             _ = try call(LeadTools.startTask, ["description": long, "repo": "none"], lead: lead, in: harness)
             let title = try XCTUnwrap(NewTask.workspaceTitle(description: long))
@@ -176,7 +178,7 @@ final class OwnActsFlowTests: XCTestCase {
                 OwnAct(kind: .cleanup, title: title, names: [], workspaceID: nil, spaceID: space, call: nil)
             }
             func titles() -> [String] {
-                AgreementLog.shared.judge([], read: [], spaceID: space, others: [], at: Date().timeIntervalSince1970).judged.map(\.title)
+                AgreementLog.shared.judge([], read: [], isWhole: true, spaceID: space, others: [], at: Date().timeIntervalSince1970).judged.map(\.title)
             }
             cleanup("Lamp").noting({ XCTAssertEqual(titles(), []) }, isDone: { _ in true })
             XCTAssertEqual(titles(), ["Cleaned up “Lamp”"])
