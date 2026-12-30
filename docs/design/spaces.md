@@ -143,6 +143,21 @@ A sheet titled "New in <space>":
   placeholder says that Return opens a shell. Options opens by itself when
   something needs the user: the first task's repository, one no task can
   start from, a new one's space, a branch to name, a proposal to read.
+- **To the Lead first.** In a space whose Lead runs, or rests, the same field
+  is for the Lead: the heading reads "To the Lead of <space>", Return sends
+  the text and the user stays where they are. The Lead starts a task for it or
+  passes it on. **About “<task>”**, checked, adds the name of the workspace on
+  screen: the Lead reads "(From ⌘N, with “<task>” on screen.)" under the text.
+  **Start Directly** brings the sheet below back, for that opening. It is that
+  sheet at once with the Lead on screen, for a sub-task, a proposal, a plan
+  line, a product or a repository picked from outside, and without a Lead.
+- **What is sent waits, and is never dropped.** It is typed at the Lead's
+  prompt as the user's own words, one message a turn, once that prompt is
+  free: no hook carries it, a dialog holds it, and the record of the user's
+  agreements never counts it as a yes. It is saved with the Lead's workspace until then; the row says
+  "Working · your message waits". A Lead at rest is resumed. A Lead that
+  closes, or an agent that ends as the text goes in, gives it back to the
+  space's next sheet.
 - **The text is kept.** Cancel, Escape and Existing Branch… leave what the user
   typed to the space's next sheet, until it is started or cleared, or Nirux
   quits. A proposal's text, a plan line's, a product's or a sub-task's is not

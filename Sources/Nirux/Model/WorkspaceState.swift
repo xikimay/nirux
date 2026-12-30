@@ -45,6 +45,8 @@ final class WorkspaceState {
             onFocusedColumnChanged?()
         }
     }
+    /// A Lead's, oldest first (`LeadWords`).
+    var wordsToGive: [LeadWords] = []
     /// The squad its columns' agents are (docs/design/squads.md).
     var squad: Squad? { didSet { if squad != oldValue { showSquad() } } }
     /// Its thread, at the left of the row, which scrolls beside it.

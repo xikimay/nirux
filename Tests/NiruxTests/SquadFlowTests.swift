@@ -36,23 +36,10 @@ final class SquadFlowTests: XCTestCase {
                 column.onAgentAttention = { _ in }
                 let pty = try XCTUnwrap(column.pty)
                 harness.waitUntil("its agent") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
-                try takeTurn(column, [.sessionStart, .userPromptSubmit, .stop])
+                try column.takeTurn([.sessionStart, .userPromptSubmit, .stop])
             }
         }
         return (squad, lead, Dictionary(uniqueKeysWithValues: zip(agents.compactMap { $0["name"] }, claudes)))
-    }
-
-    private func takeTurn(_ column: ColumnState, _ names: [AgentHookEvent.Name]) throws {
-        let pty = try XCTUnwrap(column.pty), agentUUID = try XCTUnwrap(column.agentUUID)
-        let snapshot = ProcessSnapshot(), process = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
-        for name in names {
-            let event = AgentHookEvent(
-                kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: process.instance,
-                source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
-            )
-            if name == .sessionStart { _ = column.admitClaudeHook(event, foregroundProcess: process, snapshot: snapshot) }
-            _ = pty.applyAgentHook(event, isUserFocused: false)
-        }
     }
 
     private func say(_ text: String, to: String, from name: String, in squad: WorkspaceState, _ harness: UIFlowHarness, yesNo: Bool = false) throws -> (text: String, isError: Bool) {
@@ -124,7 +111,7 @@ final class SquadFlowTests: XCTestCase {
             XCTAssertEqual(claudes["Maker"]?.input, "")
             XCTAssertEqual(try info(of: squad, harness).rowSummary.status.text, "Maker: The cart page is up. Break it?")
             // The end of its turn is no news: the row still tells what was said.
-            try takeTurn(try XCTUnwrap(squad.columns.last), [.userPromptSubmit, .stop])
+            try XCTUnwrap(squad.columns.last).takeTurn([.userPromptSubmit, .stop])
             let row = try info(of: squad, harness)
             XCTAssertEqual(row.rowSummary.status.text, "Maker: The cart page is up. Break it?")
             XCTAssertNil(row.columns.last?.attention)
@@ -421,7 +408,7 @@ final class SquadFlowTests: XCTestCase {
             let (squad, _, claudes) = try openSquad(harness, standIns: true)
             let thread = try XCTUnwrap(squad.thread)
             // Critic works: what is said waits for its turn's end, though Maker's went.
-            try takeTurn(squad.columns[1], [.userPromptSubmit])
+            try squad.columns[1].takeTurn([.userPromptSubmit])
             harness.shell.sayToSquad("Stop", in: squad)
             harness.waitUntil("the message in Maker's prompt") {
                 harness.shell.typeMissionMessages()
@@ -431,7 +418,7 @@ final class SquadFlowTests: XCTestCase {
             XCTAssertEqual(try say("Look", to: "Critic", from: "Maker", in: squad, harness).text, "Said.")
             thread.onPause()
             XCTAssertTrue(try say("Hm", to: "Critic", from: "Maker", in: squad, harness).text.contains("once the user lets"))
-            try takeTurn(squad.columns[1], [.stop])
+            try squad.columns[1].takeTurn([.stop])
             harness.shell.typeMissionMessages()
             XCTAssertEqual(claudes["Critic"]?.input, "")
             XCTAssertNotNil(squad.squad?.member(named: "Critic")?.mail, "on its way still")
@@ -440,7 +427,7 @@ final class SquadFlowTests: XCTestCase {
                 harness.shell.typeMissionMessages()
                 return claudes["Critic"]?.input.contains("the user → everyone: Stop") == true
             }
-            try takeTurn(squad.columns[1], [.userPromptSubmit, .stop])
+            try squad.columns[1].takeTurn([.userPromptSubmit, .stop])
             harness.waitUntil("what was said since") {
                 harness.shell.typeMissionMessages()
                 return claudes["Critic"]?.input.contains("Maker → you: “Look”") == true

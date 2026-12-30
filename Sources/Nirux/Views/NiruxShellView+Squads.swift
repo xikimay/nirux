@@ -251,7 +251,8 @@ extension NiruxShellView {
 
     /// Read, and saved at once: a relaunch sends again what still waits.
     func noteTaken(_ notice: LeadNotice) {
-        guard let workspace = workspaces.first(where: { $0.id == notice.workspaceID && $0.squad != nil }) else { return }
+        guard let workspace = workspaces.first(where: { $0.id == notice.workspaceID }), notice.isFromUser || workspace.squad != nil else { return }
+        workspace.wordsToGive.removeAll { $0.id == notice.id }
         workspace.squad?.noteTaken { $0 == notice.id }
         saveState()
     }

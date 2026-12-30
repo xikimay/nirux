@@ -884,6 +884,8 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.squad`. One this build can't read is dropped,
     /// never the workspace.
     var squad: Squad?
+    /// See `WorkspaceState.wordsToGive`. Those this build can't read are dropped, never the workspace.
+    var wordsToGive: [LeadWords]?
 
     init(
         id: String? = nil,
@@ -941,7 +943,8 @@ struct PersistedWorkspace: Codable {
         cloudTask: CloudTask? = nil,
         cloudJournal: CloudJournal? = nil,
         cloudAside: CloudAside? = nil,
-        squad: Squad? = nil
+        squad: Squad? = nil,
+        wordsToGive: [LeadWords]? = nil
     ) {
         self.id = id
         self.title = title
@@ -999,6 +1002,7 @@ struct PersistedWorkspace: Codable {
         self.cloudJournal = cloudJournal
         self.cloudAside = cloudAside
         self.squad = squad
+        self.wordsToGive = wordsToGive
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1009,7 +1013,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt, sessionPulls
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal, cloudAside, squad
+        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal, cloudAside, squad, wordsToGive
     }
 
     init(from decoder: Decoder) throws {
@@ -1078,6 +1082,7 @@ struct PersistedWorkspace: Codable {
         readOnly = (try? container.decodeIfPresent(Bool.self, forKey: .readOnly)) ?? false
         effort = try? container.decodeIfPresent(AgentEffort.self, forKey: .effort)
         squad = try? container.decodeIfPresent(Squad.self, forKey: .squad)
+        wordsToGive = try? container.decodeIfPresent([LeadWords].self, forKey: .wordsToGive)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1140,6 +1145,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
         try container.encodeIfPresent(cloudAside, forKey: .cloudAside)
         try container.encodeIfPresent(squad, forKey: .squad)
+        try container.encodeIfPresent(wordsToGive, forKey: .wordsToGive)
     }
 }
 

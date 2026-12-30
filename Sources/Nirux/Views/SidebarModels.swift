@@ -487,6 +487,8 @@ struct WorkspaceInfo: Hashable {
     var shipping: ChangelogStore.Shipping?
     /// The space's Lead: first, never moved, dragged or parked.
     var isLead = false
+    /// The user's words from ⌘N wait for its prompt (`WorkspaceState.wordsToGive`).
+    var wordsWait = false
     /// A task kept as an agent (`WorkspaceState.isResident`): under the
     /// Lead; moved among the others only, never dragged or parked.
     var isResident = false

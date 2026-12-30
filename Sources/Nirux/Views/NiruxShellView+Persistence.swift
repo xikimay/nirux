@@ -200,6 +200,7 @@ extension NiruxShellView {
         }
         workspace.focusedIndex = min(persistedWS.focusedColumnIndex, max(workspace.columns.count - 1, 0))
         workspace.squad = persistedWS.squad
+        workspace.wordsToGive = persistedWS.wordsToGive ?? []
         workspace.isThreadFocused = workspace.squad != nil
         wireWorkspace(workspace)
         sendSquadMailAgain(in: workspace)
@@ -552,7 +553,8 @@ extension NiruxShellView {
             cloudTask: workspace.cloudTask,
             cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal,
             cloudAside: workspace.cloudAside.isEmpty ? nil : workspace.cloudAside,
-            squad: workspace.squad)
+            squad: workspace.squad,
+            wordsToGive: workspace.wordsToGive.isEmpty ? nil : workspace.wordsToGive)
     }
 
     private func persistedColumns(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> [PersistedColumn] {

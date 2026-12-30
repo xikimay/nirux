@@ -120,6 +120,12 @@ extension NiruxShellView {
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
+        // In front of the Lead, its own prompt is there.
+        let onScreen = activeWorkspace.flatMap { $0.profileID == spaceID ? $0 : nil }
+        if parentTask == nil, onScreen?.isLead != true, leadTakingWords(inSpace: spaceID) != nil {
+            panel.taskOnScreen = onScreen.map { MissionPromptText.quoted($0.title) }
+            panel.onTellLead = { [weak self] in self?.tellLead($0, onScreen: $1, inSpace: spaceID) ?? false }
+        }
         panel.keptDraft = parentTask == nil ? newTaskDrafts[spaceID] : nil
         panel.onDraft = { [weak self, weak panel] text in
             guard let self, let panel else { return }

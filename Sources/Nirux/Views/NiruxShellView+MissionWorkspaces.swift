@@ -288,6 +288,7 @@ extension NiruxShellView {
     func typeMissionMessages(seenAtPrompt: UUID? = nil) -> TypedOnSight? {
         typeAgainOnceOffersDrew()
         queueSquadMail()
+        queueLeadWords()
         var onSight = typeLeadNotices(seenAtPrompt: seenAtPrompt)
         typeRuleDecisions()
         let handoffsEnabled = Self.currentMissionHandoffsEnabled()
@@ -811,7 +812,7 @@ extension NiruxShellView {
             let isHeld = workspace.squad?.holds(notice.id) == true
             if leaveToHook(
                 notice.waitID, sentTo: notice.forSessionID, in: column, foreground: process, places: places, now: now,
-                enabled: hooksOn && !isHeld, text: { notice.text }
+                enabled: hooksOn && !isHeld && !notice.isFromUser, text: { notice.text }
             ) {
                 pendingLeadNotices.append(notice)
                 if column.id == seenAtPrompt, onSight == nil { onSight = .typed }
@@ -840,14 +841,17 @@ extension NiruxShellView {
             }
             let lead = MissionPromptText.quoted(workspace.title)
             missionWaits.typing.insert(notice.id)
-            typeMissionPrompt(paste, into: pty, keepingInFront: process.instance) { [weak self] typed in
+            typeMissionPrompt(paste, into: pty, keepingInFront: process.instance, typedByNirux: !notice.isFromUser) { [weak self] typed in
                 guard let self else { return }
                 self.missionWaits.typing.remove(notice.id)
+                if notice.isFromUser, [.cut, .endedBeforeEnter].contains(typed) {
+                    self.giveBackWords(of: workspace) { $0.id == notice.id }
+                }
                 if typed == .left { self.pendingLeadNotices.append(notice) } else {
                     self.noteTaken(notice)
                     self.letterTyped(notice.waitID)
                 }
-                self.reportUnsent(typed, what: "a message", for: lead, telling: nil)
+                self.reportUnsent(typed, what: notice.isFromUser ? "your message" : "a message", for: lead, telling: nil)
                 if typed == .sent, agent == .agy {
                     self.checkStarted(process.instance, in: pty, since: now) { shell in
                         shell.showToast("Antigravity in “\(lead)” hasn't started the notice typed into it.")
@@ -979,6 +983,8 @@ struct LeadNotice: Equatable {
     var forSessionID: String?
     /// How long it waits for a free prompt.
     var lifetime = MissionEventCLI.parentMessageLifetime
+    /// The user's words (`LeadWords`): typed as theirs, never handed to a hook.
+    var isFromUser = false
 
     /// Whether the agent started at `agentStartedAt` (nil: not known)
     /// takes it.
