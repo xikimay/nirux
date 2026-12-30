@@ -817,7 +817,7 @@ extension NiruxShellView {
             }
             let now = Date().timeIntervalSince1970
             let isStuck = unanswered >= PtySession.readWrittenTries
-            guard now < limit, enteredAt != nil || !isStuck, !pty.hasExited else { return end }
+            guard now < limit, enteredAt != nil || isClaudeAtRest || !isStuck, !pty.hasExited else { return end }
             let isShown = pty.promptShows(text, of: front)
             wasShown = wasShown || isShown
             let isLate = isClaudeAtRest && now - (enteredAt ?? pastedAt) >= pty.enterPatience

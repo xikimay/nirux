@@ -6118,25 +6118,40 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
-    /// A terminal that stops answering once the Enter is in has the same time to say so.
-    func testABusyTerminalAfterTheEnterIsWaitedFor() throws {
-        try withClaudeAtWork { turn in
-            let isFree = DispatchSemaphore(value: 0)
-            defer { isFree.signal() }
-            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
-            turn.cloud.directText = Self.text
-            enters(turn)
-            turn.pty.readQueue.async { isFree.wait() }
-            var (seenAt, stalls) = (ProcessInfo.processInfo.systemUptime, 0)
-            turn.harness.waitUntil("more looks than before an Enter, each holding the main thread 50 ms") {
-                let now = ProcessInfo.processInfo.systemUptime
-                if now - seenAt >= 0.05 { stalls += 1 }
-                seenAt = now
-                return stalls > PtySession.readWrittenTries
+    /// A terminal that stops answering, once the Enter is in or before it at rest, is waited for.
+    func testABusyTerminalIsWaitedFor() throws {
+        for isEntered in [true, false] {
+            try withClaudeAtWork { turn in
+                if !isEntered { try rest(turn) }
+                let isFree = DispatchSemaphore(value: 0)
+                defer { isFree.signal() }
+                let paste = turn.shell.sideEffects.pasteCloudAnswer
+                turn.shell.sideEffects.pasteCloudAnswer = { pty, text, process, done in
+                    paste(pty, text, process) { result, at in
+                        if !isEntered { pty.readQueue.async { isFree.wait() } }
+                        done(result, at)
+                    }
+                }
+                try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
+                turn.cloud.directText = Self.text
+                if isEntered {
+                    enters(turn)
+                    turn.pty.readQueue.async { isFree.wait() }
+                } else {
+                    poll(turn, until: "pasted") { turn.received.hasSuffix("\u{1B}[201~") }
+                }
+                var (seenAt, stalls) = (ProcessInfo.processInfo.systemUptime, 0)
+                turn.harness.waitUntil("more looks than an agent at work gets, each holding the main thread 50 ms") {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if now - seenAt >= 0.05 { stalls += 1 }
+                    seenAt = now
+                    return stalls > PtySession.readWrittenTries
+                }
+                isFree.signal()
+                if !isEntered { enters(turn) }
+                try submit(turn)
+                poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
             }
-            isFree.signal()
-            try submit(turn)
-            poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
         }
     }
 
