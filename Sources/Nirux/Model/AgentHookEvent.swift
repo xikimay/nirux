@@ -203,7 +203,7 @@ struct AgentHookEvent: Codable, Equatable {
     /// focused column. Nothing out of a repository. No `git status`: the agent waits.
     mutating func readReviewedCommit() {
         guard reviewPasses != nil, let cwd,
-              let names = GitCommand.output(["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], cwd: cwd, timeout: 5)?.split(separator: "\n"),
+              let names = GitCommand.output(["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], cwd: cwd, timeout: 30)?.split(separator: "\n"),
               names.count == 2 else { return }
         let heads = "refs/heads/"
         reviewedCommit = ReviewedCommit(head: String(names[0]), branch: names[1].hasPrefix(heads) ? String(names[1].dropFirst(heads.count)) : nil)
