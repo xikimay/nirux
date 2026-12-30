@@ -234,6 +234,7 @@ final class ReviewBadgesTests: XCTestCase {
             ([("aaa", 10, nil), ("aaa", 11, "a1"), ("aaa", 11.1, "a1")], "a1", true, "typed or called"),
             ([("aaa", 11.1, "a1"), ("aaa", 11, "a1")], "a1", true, "the other order"),
             ([("aaa", 11, "a1"), ("aaa", 12, nil)], "a1", true, "recorded again meanwhile"),
+            ([("aaa", 11, "a1"), ("aaa", 12, "a2")], "a1", true, "another started meanwhile"),
             ([("aaa", 11, "a1"), ("bbb", 12, nil)], "a1", false, "of another commit since"),
             ([("aaa", 11, "a1")], "a2", false, "another subagent’s end"),
             ([("aaa", 11, nil)], "a1", false, "run by its own turn")

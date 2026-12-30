@@ -74,14 +74,13 @@ extension MergeQueue {
         guard !fresh.contains(where: { $0.runs[.codeReview]?.finishedAt != nil }) else { return nil }
         let last = tasks.compactMap { $0.runs[.codeReview] }.filter { $0.counts(onBranch: branch) }.max { $0.at < $1.at }
         let short = Engine.short(head)
-        let why = if !fresh.isEmpty {
-            "Nirux saw no end of the code review of its head \(short): if it was cut short, run /code-review again."
-        } else if let last {
-            "its code review ran on \(Engine.short(last.head)), and its head is now \(short): run /code-review again."
-        } else {
-            "no code review ran on its branch: run /code-review on its head \(short)."
+        guard fresh.isEmpty else {
+            return "Nirux saw no end of the code review of its head \(short): run /code-review again if it was cut short. If it ended, the Lead can "
+                + "record it with its commit (record_review)."
         }
-        return why + " One Nirux can’t see, Codex’s say, counts once the Lead records it with its commit (record_review)."
+        let why = last.map { "its code review ran on \(Engine.short($0.head)), and its head is now \(short): run /code-review again there." }
+            ?? "no code review ran on its branch: run /code-review on its head \(short)."
+        return why + " Nirux doesn’t see Codex’s own: the Lead can record one with its commit (record_review)."
     }
 }
 

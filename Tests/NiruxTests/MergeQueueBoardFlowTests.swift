@@ -794,13 +794,15 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let login = try XCTUnwrap(shell.workspaces.first { $0.title == "login" }), runs = login.reviewRuns
             login.reviewRuns = [:]
             let asked = queue.taskAsks, head = try XCTUnwrap(runs[.codeReview]).head
-            let torn = try queueOwn("login", shell: shell)
-            XCTAssertFalse(torn.isError, "its review is judged on a head read whole: \(torn.text)")
+            let unreviewed = try queueOwn("login", shell: shell)
+            XCTAssertTrue(unreviewed.text.hasPrefix("#12: no code review ran on its branch"), "its head is known: \(unreviewed.text)")
+            login.reviewRuns = runs
+            let again = try queueOwn("login", shell: shell)
+            XCTAssertFalse(again.isError, again.text)
             XCTAssertEqual(queue.taskAsks, asked, "the same ask, in its place")
             queue.dropTaskAsks { _ in true }
             _ = try queueOwn("login", shell: shell)
             XCTAssertEqual(queue.taskAsks.map(\.head), [head], "a push since would need another call")
-            login.reviewRuns = runs
             passTaskQueues(shell, in: 11)
             XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
             client.update { $0.mainTip = tip }
@@ -919,7 +921,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             for title in ["login", "api"] { _ = try queueOwn(title, shell: shell) }
             let head = try push("login", number: 12, in: shell, to: client)
             let short = { MergeQueue.Engine.short($0) }
-            let stale = "its code review ran on \(short(reviewed)), and its head is now \(short(head)): run /code-review again."
+            let stale = "its code review ran on \(short(reviewed)), and its head is now \(short(head)): run /code-review again there."
             let told = { self.notices(to: "login", in: shell).filter { $0.contains("#12 of acme/widgets couldn’t join the train: " + stale) }.count }
 
             // A red nightly holds both: a review now may not be the last one it needs.

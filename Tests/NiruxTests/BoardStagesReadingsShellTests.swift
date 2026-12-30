@@ -84,7 +84,7 @@ final class BoardStagesReadingsShellTests: XCTestCase {
                                           reviewPasses: name == .subagentStart ? ["codeReview"] : nil, timestamp: now)
                 fork.reviewFork = name == .subagentStart ? "a1" : nil
                 shell.applyAgentHookEvents([AgentHookCenter.AppliedEvent(event: fork, resolution: resolution)])
-                harness.waitUntil("git gave its run a HEAD") { task.reviewRuns[.codeReview]?.fork == "a1" }
+                harness.waitUntil("git gave its run a HEAD") { task.reviewRuns[.codeReview]?.forks == ["a1"] }
                 XCTAssertEqual(task.reviewRuns[.codeReview]?.finishedAt, name == .subagentStop ? now : nil)
             }
             shell.applyAgentHookEvents([event(.userPromptSubmit, ["codeReview"])])

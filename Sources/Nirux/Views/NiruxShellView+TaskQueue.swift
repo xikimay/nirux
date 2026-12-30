@@ -119,8 +119,7 @@ extension NiruxShellView {
                                         cadence: .train) { [self] reading, _ in
             let isUnsettled = reading.candidates.first?.isUnsettled(settings: settings) != false
             var ask = ask
-            // After a push between two reads, the last one has it.
-            ask.head = reading.candidates.first.flatMap { $0.details?.head ?? $0.pullRequest?.headOid }
+            ask.head = reading.candidates.first.flatMap(Self.head)
             guard isTaskQueueing(ask.workspaceID) else { return answer("This task was closed: nothing was queued.", true) }
             if controller.isRunning, controller.engine?.keeps(ask.number, at: reading.candidates.first?.pullRequest?.headOid) == true {
                 keep(ask, .queued, in: controller)
@@ -138,7 +137,7 @@ extension NiruxShellView {
                 return answer("\(blocking) Nothing was queued: fix it, push, then call again. If only the user can settle it, tell them: "
                     + "they can still queue \(pullRequest) on the Board.", true)
             }
-            if proposal == nil, !isUnsettled, let gap = reviewGap(of: reading.candidates.first, in: controller) {
+            if proposal == nil, let gap = reviewGap(of: reading.candidates.first, in: controller) {
                 return answer("\(pullRequest): \(gap) Nothing was queued: once nothing is left to fix, call again with nothing pushed since that "
                     + "review. If only the user can settle it, tell them: they can still queue \(pullRequest) on the Board.", true)
             }
@@ -289,13 +288,19 @@ extension NiruxShellView {
         }.first
     }
 
+    /// After a push between two reads, the last one has it.
+    private static func head(of candidate: MergeQueue.ConfirmationReading.Candidate) -> String? {
+        candidate.details?.head ?? candidate.pullRequest?.headOid
+    }
+
     private func reviewGap(of candidate: MergeQueue.ConfirmationReading.Candidate?, in controller: MergeQueueController) -> String? {
-        (candidate?.pullRequest).flatMap { MergeQueue.reviewGap(branch: $0.headRefName, head: $0.headOid, tasks: controller.local.reviewTasks()) }
+        guard let candidate, let branch = candidate.pullRequest?.headRefName, let head = Self.head(of: candidate) else { return nil }
+        return MergeQueue.reviewGap(branch: branch, head: head, tasks: controller.local.reviewTasks())
     }
 
     /// Its agent said yes to another commit, maybe before it read what the review of this one found.
     private func pushSince(_ candidate: MergeQueue.ConfirmationReading.Candidate, in controller: MergeQueueController) -> String? {
-        guard let head = candidate.pullRequest?.headOid,
+        guard let head = Self.head(of: candidate),
               let asked = controller.taskAsks.first(where: { $0.number == candidate.number })?.head, asked != head else { return nil }
         return "it was pushed to since you asked, and its head is now \(MergeQueue.Engine.short(head))."
     }

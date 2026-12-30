@@ -78,7 +78,7 @@ final class MergeQueueTaskAskTests: XCTestCase {
         XCTAssertTrue(gap([]).hasPrefix("no code review ran on its branch: run /code-review on its head bbbbbbb."), gap([]))
         XCTAssertTrue(gap([run(MQ.sha("a"), 3, 4, "feat/y")]).hasPrefix("no code review ran on its branch"))
         let stale = gap([run(MQ.sha("c"), 0, 1, "feat/x"), earlier])
-        XCTAssertTrue(stale.hasPrefix("its code review ran on aaaaaaa, and its head is now bbbbbbb: run /code-review again."), stale)
+        XCTAssertTrue(stale.hasPrefix("its code review ran on aaaaaaa, and its head is now bbbbbbb: run /code-review again there."), stale)
         XCTAssertTrue(gap([earlier, cut]).hasPrefix("Nirux saw no end of the code review of its head bbbbbbb"), gap([earlier, cut]))
     }
 

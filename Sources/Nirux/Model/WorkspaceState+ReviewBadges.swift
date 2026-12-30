@@ -13,7 +13,8 @@ extension WorkspaceState {
         var changed = false
         for pass in passes where reviewRuns[pass].map({ timestamp >= $0.at }) ?? true {
             let last = reviewRuns[pass].flatMap { $0.head == head ? $0 : nil }
-            reviewRuns[pass] = ReviewRun(head: head, at: timestamp, branch: branch, fork: fork ?? last?.fork, finishedAt: finishedAt ?? last?.finishedAt)
+            reviewRuns[pass] = ReviewRun(head: head, at: timestamp, branch: branch, forks: fork.map { (last?.forks ?? []).union([$0]) } ?? last?.forks,
+                                         finishedAt: finishedAt ?? last?.finishedAt)
             changed = true
         }
         return changed
@@ -23,7 +24,7 @@ extension WorkspaceState {
     /// nothing. True when a run is finished.
     func finishReviews(of event: AgentHookEvent) -> Bool {
         guard event.name == .subagentStop, let agent = event.agentID else { return false }
-        let finished = reviewRuns.filter { $0.value.fork == agent }.keys
+        let finished = reviewRuns.filter { $0.value.forks?.contains(agent) == true }.keys
         for pass in finished { reviewRuns[pass]?.finishedAt = event.timestamp }
         return !finished.isEmpty
     }

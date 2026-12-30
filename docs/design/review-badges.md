@@ -87,7 +87,7 @@ Codex has no prompt hook: its reviews aren't seen.
   queue ([Project Board](project-board.md), section 3.12). Claude Code runs
   `/code-review` as a background subagent (351 of 353 calls in two weeks; the
   other two in the foreground), named by its SubagentStart and by the call's
-  PostToolUse, in either order. The run keeps its id (`fork`), and only that
+  PostToolUse, in either order. The run keeps its id (`forks`), and only that
   subagent's SubagentStop finishes it: one killed sends none, and a turn's Stop
   can't tell a review's end from an Esc before it, or from a command still
   queued. A review in the foreground, one its own turn runs (a project's own
