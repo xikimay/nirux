@@ -19,16 +19,16 @@ extension NiruxShellView {
 
     /// `TaskSuggestion.setUpNirux` in a workspace of its own, in `folder`, else
     /// the space's. Pressed again, goes back to it while its agent starts, runs
-    /// or waits to resume.
+    /// or waits to resume; renamed, it is a task like another.
     func setUpNirux(with agent: CodingAgent, inSpace spaceID: String, folder: String? = nil) {
         let setUp = TaskSuggestion.setUpNirux
         let snapshot = ProcessSnapshot()
-        if let session = workspaces.first(where: { workspace in
-            !workspace.isClosing && workspace.profileID == spaceID && workspace.title == setUp.title
-                && workspace.columns.contains { ($0.runningOrDeferredAgent(snapshot: snapshot) ?? $0.startingAgent) != nil }
-        }) {
+        for session in workspaces where !session.isClosing && session.profileID == spaceID && session.title == setUp.title {
+            guard let index = session.columns.firstIndex(where: {
+                !$0.isClosing && ($0.runningOrDeferredAgent(snapshot: snapshot) ?? $0.startingAgent) != nil
+            }) else { continue }
             openWorkspace(id: session.id)
-            return
+            return focusColumnByIndex(index)
         }
         addWorkspace(title: setUp.title, cwd: folder, profileID: spaceID)
         guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex],

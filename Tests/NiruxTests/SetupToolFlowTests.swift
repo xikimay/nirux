@@ -80,9 +80,11 @@ final class SetupToolFlowTests: XCTestCase {
 
             shell.sideEffects.runAgentLaunch = { _, _, _, _, _, _ in }
             let session = try XCTUnwrap(shell.activeWorkspace), column = try XCTUnwrap(session.columns.first)
+            shell.addColumn()
             shell.addWorkspace(title: "Elsewhere", profileID: space)
             shell.setUpNirux(with: .grok, inSpace: space)
             XCTAssertIdentical(shell.activeWorkspace, session, "back to it")
+            XCTAssertIdentical(session.columns[safe: session.focusedIndex], column)
             shell.setUpNirux(with: .grok, inSpace: WorkspaceProfile.defaultID)
             XCTAssertEqual(shell.activeWorkspace?.profileID, WorkspaceProfile.defaultID, "each space has its own")
             column.pty?.sendRaw(String(UnicodeScalar(4)))
