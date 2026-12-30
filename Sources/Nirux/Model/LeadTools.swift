@@ -416,12 +416,18 @@ enum LeadTools {
                     Record what your review of a task found, once you send it: one call per review, with all its \
                     findings, each with its kind, a short class name you reuse whenever a finding is of the same class, \
                     in any task ("animation-end-deadline", "test-waits-on-sleep"). Pass an empty findings list ([]) for \
-                    a clean review: Nirux marks the local code review pass on the task's current HEAD and branch. Any \
-                    task of this space. Nirux keeps them 30 days: the answer lists the kinds the space uses, and says \
-                    when one shows up in a second task, where propose_rule comes in. The daily pass reads them.
+                    a clean review: Nirux marks the local code review pass on the task's branch, at commit, else at its \
+                    current HEAD. Any task of this space. Nirux keeps them 30 days: the answer lists the kinds the \
+                    space uses, and says when one shows up in a second task, where propose_rule comes in. The daily \
+                    pass reads them.
                     """,
                 properties: [
                     "task": ["type": "string", "description": taskDescription],
+                    "commit": [
+                        "type": "string",
+                        "description": "The full SHA of the commit you reviewed. Without it, a clean review doesn't let the task queue its own "
+                            + "pull request."
+                    ],
                     "findings": [
                         "type": "array", "minItems": 0, "maxItems": ReviewFindings.maxFindings,
                         "items": [

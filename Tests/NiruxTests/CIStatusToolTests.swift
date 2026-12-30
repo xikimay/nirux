@@ -63,11 +63,19 @@ final class CIStatusToolTests: XCTestCase {
             }
         }
 
+        /// Run at each wait.
+        let onSleep: @Sendable () -> Void
+
+        init(onSleep: @escaping @Sendable () -> Void = {}) {
+            self.onSleep = onSleep
+        }
+
         func sleep(_ seconds: TimeInterval) {
             state.withLock { state in
                 state.sleeps.append(seconds)
                 state.clock += seconds
             }
+            onSleep()
         }
 
         var now: TimeInterval { state.withLock { $0.clock } }
@@ -257,16 +265,20 @@ final class CIStatusToolTests: XCTestCase {
     // MARK: - A wait Nirux takes over
 
     /// The running app as the tool sees it: what it was asked, each request
-    /// answered "Noted." or refused, until the test ends.
-    private func startApp(refusing: Bool = false) throws -> (context: NiruxMCPServer.Context, asked: OSAllocatedUnfairLock<[LeadChannel.Request]>) {
+    /// given `answer`, until the test ends. Without one, it takes none.
+    private func startApp(
+        answer: @escaping @Sendable () -> (text: String, isError: Bool)? = { ("Noted.", false) }
+    ) throws -> (context: NiruxMCPServer.Context, asked: OSAllocatedUnfairLock<[LeadChannel.Request]>) {
         let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ci-status-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         let asked = OSAllocatedUnfairLock(initialState: [LeadChannel.Request]())
         let answerRequests: @Sendable () -> Void = {
             while !Thread.current.isCancelled {
-                for request in LeadChannel.takeRequests(stateDirectory: state) {
-                    asked.withLock { $0.append(request) }
-                    LeadChannel.respond(.init(id: request.id, text: "Noted.", isError: refusing), stateDirectory: state)
+                if let answer = answer() {
+                    for request in LeadChannel.takeRequests(stateDirectory: state) {
+                        asked.withLock { $0.append(request) }
+                        LeadChannel.respond(.init(id: request.id, text: answer.text, isError: answer.isError), stateDirectory: state)
+                    }
                 }
                 Thread.sleep(forTimeInterval: 0.01)
             }
@@ -299,7 +311,7 @@ final class CIStatusToolTests: XCTestCase {
         let request = try XCTUnwrap(app.asked.withLock { $0 }.first)
         XCTAssertEqual(request.tool, CIStatusTool.name)
         XCTAssertEqual(request.argumentObject as NSDictionary, [
-            "url": "\(Self.repository)/pull/52", "head": Self.head, "shownHead": Self.head, "branch": Self.branch
+            "url": "\(Self.repository)/pull/52", "head": Self.head, "shownHead": Self.head
         ])
 
         // Just pushed: the checks to come are the pushed commit's.
@@ -312,18 +324,54 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(last?["head"] as? String, Self.pushed)
         XCTAssertEqual(last?["shownHead"] as? String, Self.head)
 
+        // The first read took longer than the wait.
+        let slow = World(pullRequests: [], runViews: [7: Self.run("in_progress", [("test", "in_progress", "", 1)])], runReadTime: 5)
+        XCTAssertTrue(call(["run": 7, "wait": 1], slow, context: app.context).text.contains("\nNoted.\n"))
+
         // Read once, and with nothing pending: nothing to take over.
         _ = call([:], running, context: app.context)
         _ = call(["wait": 45], World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, conclusion: "SUCCESS")])]), context: app.context)
-        XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
+        XCTAssertEqual(app.asked.withLock { $0 }.count, 3)
     }
 
-    func testTheCallWaitsWhereNiruxCantTellTheAgent() throws {
-        let app = try startApp(refusing: true)
+    /// The Lead or a task's agent, a pull request or a run: the call never
+    /// waits in Nirux's place.
+    func testAWaitNiruxRefusesSaysWhyAtOnce() throws {
+        let app = try startApp { ("No prompt here.", true) }
+        let world = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])],
+                          runViews: [7: String(decoding: RunRead.view("in_progress", [("core", "in_progress", "", 1)]), as: UTF8.self)])
         let calls = Calls()
-        let world = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
-        XCTAssertTrue(call(["wait": 45], world, calls, context: app.context).text.contains("Still pending after 45 s"))
-        XCTAssertEqual(calls.sleeps, [30, 15])
+        let refusal = "Nirux didn't take the wait over, so no line will come: No prompt here. Don't wait awake: go on with other work "
+            + "and read them once later, or end your turn and say what is pending."
+        var lead = app.context
+        lead.environment[LeadChannel.environmentKey] = "1"
+        for context in [app.context, lead] {
+            XCTAssertEqual(call(["wait": CIStatusTool.maxWait], world, calls, context: context).text, """
+                PR #52 (open) at aaaaaaa: 1 running.
+                \(refusal)
+                Running: Tests / core
+                """)
+            let run = call(["run": "\(Self.repository)/actions/runs/7", "wait": CIStatusTool.maxWait], world, calls, context: context).text
+            XCTAssertTrue(run.contains("\n\(refusal)\n"), run)
+        }
+        XCTAssertEqual(calls.sleeps, [])
+    }
+
+    /// Closed, or starting: the call waits in its place until it takes the wait.
+    func testAWaitNiruxCantTakeYetIsHandedOverOnceItCan() throws {
+        for early in [nil, LeadChannel.Passing.writtenBefore, .notReady] {
+            let isReady = OSAllocatedUnfairLock(initialState: false)
+            var context = try startApp { isReady.withLock { $0 } ? ("Noted.", false) : early.map { ($0.rawValue, true) } }.context
+            context.leadTimeout = 0.5
+            let running = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
+            let waiting = Calls()
+            XCTAssertTrue(call(["wait": 45], running, waiting, context: context).text.hasSuffix("call ci_status again with wait to keep waiting."))
+            XCTAssertEqual(waiting.sleeps, [30, 15])
+
+            let taken = Calls { isReady.withLock { $0 = true } }
+            XCTAssertTrue(call(["wait": CIStatusTool.maxWait], running, taken, context: context).text.contains("\nNoted.\n"))
+            XCTAssertFalse(taken.sleeps.isEmpty)
+        }
     }
 
     // MARK: - A run
@@ -381,10 +429,12 @@ final class CIStatusToolTests: XCTestCase {
         let calls = Calls()
         let refusal = "github.com/acme/secrets is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
             + "the user's account, so it opens no other repository for an agent."
-        let named = call(["run": elsewhere + "/actions/runs/7"], world, calls)
-        XCTAssertEqual(named.text, refusal)
-        XCTAssertTrue(named.isError)
-        XCTAssertEqual(calls.gh.map(\.first), ["api"], "only whether its remote was renamed")
+        for arguments in [["run": elsewhere + "/actions/runs/7"], ["pull_request": elsewhere + "/pull/52"]] {
+            let named = call(arguments, world, calls)
+            XCTAssertEqual(named.text, refusal)
+            XCTAssertTrue(named.isError)
+        }
+        XCTAssertEqual(calls.gh.map(\.first), ["api", "api"], "only whether its remote was renamed")
         XCTAssertEqual(call(["run": 7], world).text, refusal)
 
         for arguments: [String: Any] in [["run": 0], ["run": true], ["run": 1.5], ["run": "nightly.yml"], ["run": "\(Self.repository)/pull/52"],
@@ -403,15 +453,15 @@ final class CIStatusToolTests: XCTestCase {
         }
     }
 
-    /// The remotes of the agent's folder and of its space's repositories,
-    /// whatever another space holds.
+    /// The remotes of the agent's folder and of its space's repositories, and
+    /// what `gh repo set-default` chose, whatever another space holds.
     func testASpacesRepositoriesAreThoseItsRemotesName() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ci-space-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         func repository(_ name: String, remote: String) throws -> URL {
             let folder = root.appendingPathComponent(name)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for arguments in [["init", "-q"], ["remote", "add", "origin", remote]] {
+            for arguments in [["init", "-q"], ["remote", "add", "origin", remote], ["config", "remote.origin.gh-resolved", "acme/" + name]] {
                 XCTAssertEqual(WorktreeCleanup.git(arguments, in: folder.path, tools: .installed).status, 0)
             }
             return folder
@@ -427,7 +477,8 @@ final class CIStatusToolTests: XCTestCase {
             workingDirectory: own.path, environment: ["NIRUX_PROFILE_ID": "space"], stateDirectory: root, claudeProjects: root
         )
         XCTAssertEqual(Set(CIStatusTool.spaceRemotes(context)), [
-            GitHubRepository(host: "github.example.com", owner: "acme", name: "widgets"), GitHubRepository(owner: "acme", name: "gears")
+            GitHubRepository(host: "github.example.com", owner: "acme", name: "widgets"), GitHubRepository(owner: "acme", name: "gears"),
+            GitHubRepository(owner: "acme", name: "sibling")
         ])
     }
 
@@ -444,9 +495,6 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(app.asked.withLock { $0 }.map { $0.argumentObject as NSDictionary }, [
             ["run": "\(Self.repository)/actions/runs/7", "head": Self.head]
         ])
-        let refused = Calls()
-        XCTAssertTrue(call(["run": 7, "wait": 45], world, refused, context: try startApp(refusing: true).context).text.contains("Still pending after 45 s"))
-        XCTAssertEqual(refused.sleeps, [30, 15])
     }
 
     /// No runner took it a moment ago: its rerun has the same id. Read as
@@ -755,20 +803,27 @@ final class CIStatusToolTests: XCTestCase {
 
     /// Named, your own pull request still says when GitHub doesn't have your
     /// HEAD yet; another one's head isn't your checkout's.
-    func testANamedPullRequestIsReadByItsNumberAndBadArgumentsAreRefused() {
+    func testANamedPullRequestIsReadAndBadArgumentsAreRefused() {
         var world = World(pullRequests: [Self.pullRequest([Self.check("lint", run: 10, conclusion: "SUCCESS")], number: 53, branch: "feature/other")])
         world.checkout = Self.checkout(head: Self.pushed)
         world.ancestors = [Self.head]
         let calls = Calls()
         XCTAssertEqual(call(["pull_request": 53], world, calls).text, "PR #53 (open) at aaaaaaa: 1 passed.\nPassed: Tests / lint")
         XCTAssertEqual(calls.gh.first, ["pr", "view", "53", "--json", CIStatusTool.fields])
+        // Another repository of the space: by its url.
+        let gadgets = "https://github.com/acme/gadgets/pull/53"
+        world.remotes.append(GitHubRepository(owner: "acme", name: "gadgets"))
+        let elsewhere = Calls()
+        XCTAssertFalse(call(["pull_request": gadgets], world, elsewhere).isError)
+        XCTAssertEqual(elsewhere.gh, [["pr", "view", gadgets, "--json", CIStatusTool.fields]])
         world.pullRequests = [Self.passing]
         XCTAssertEqual(call(["pull_request": 52], world).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
             Your checkout's HEAD bbbbbbb is past the pull request's head: push it.
             Passed: Tests / lint
             """)
-        for arguments: [String: Any] in [["wait": CIStatusTool.maxWait + 1], ["wait": -1], ["wait": true], ["wait": 1.5], ["pull_request": 0], ["pull_request": "52"], ["since": 1]] {
+        for arguments: [String: Any] in [["wait": CIStatusTool.maxWait + 1], ["wait": -1], ["wait": true], ["wait": 1.5], ["pull_request": 0], ["pull_request": true],
+                                         ["pull_request": "main"], ["pull_request": "\(Self.repository)/actions/runs/7"], ["since": 1]] {
             let refused = call(arguments, world)
             XCTAssertTrue(refused.isError, "\(arguments)")
         }

@@ -794,7 +794,8 @@ The Board's column (`BoardColumnView`) is its header, then the stages.
   closing the workspace that ran the review loses it; and a second run of a
   pass puts the line back at Reviews until its turn ends.
 - **A review that died** (its turn stopped on an error) still counts once a
-  later turn ends: nothing records that a review finished.
+  later turn ends: whether it finished counts only for a pull request its own
+  task queues ([project-board.md](project-board.md), section 3.12).
 - **Checks and reviews are about two commits**: the rollup is of the pull
   request's head on GitHub, the badges of the local HEAD.
 - **A queue's stop stays** on its pull request until the next Start; one a

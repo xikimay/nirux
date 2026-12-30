@@ -180,7 +180,7 @@ final class LeadChannelTests: XCTestCase {
         defer { center.stop() }
         XCTAssertEqual(handled, [], "an earlier launch's request")
         XCTAssertEqual(
-            LeadChannel.take(LeadChannel.Response.self, id: left.id, from: LeadChannel.responsesFolder(stateDirectory: stateDirectory))?.isError,
+            LeadChannel.take(LeadChannel.Response.self, id: left.id, from: LeadChannel.responsesFolder(stateDirectory: stateDirectory))?.isPassing,
             true, "refused, not left waiting"
         )
         let mine = request(createdAt: Date().timeIntervalSince1970 + 1)

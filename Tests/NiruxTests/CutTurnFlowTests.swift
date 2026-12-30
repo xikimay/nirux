@@ -3,7 +3,7 @@ import NiruxCore
 import XCTest
 @testable import Nirux
 
-/// Turns the Mac's sleep cut go on by themselves
+/// Turns the Mac's sleep or a lost connection cut go on by themselves
 /// (NiruxShellView+CutTurns), their Claudes stand-ins, the wake and the
 /// network made up.
 @MainActor
@@ -22,19 +22,25 @@ final class CutTurnFlowTests: XCTestCase {
 
         @MainActor func endTurn() { hear(.stop) }
 
+        @MainActor func callTool() { hear(.postToolUse) }
+
+        @MainActor func askPermission() { hear(.permissionRequest) }
+
         /// A turn starts, then fails on a server error.
-        @MainActor func failTurn(bySleep: Bool = true) {
+        @MainActor func failTurn(by cut: TurnCut? = .sleep) {
             startTurn()
-            fail(bySleep: bySleep)
+            fail(by: cut)
         }
 
-        @MainActor func fail(bySleep: Bool) { hear(.stopFailure, error: "server_error", cutBySleep: bySleep) }
+        @MainActor func fail(by cut: TurnCut? = .sleep) { hear(.stopFailure, error: "server_error", cut: cut) }
 
-        @MainActor private func hear(_ name: AgentHookEvent.Name, error: String? = nil, cutBySleep: Bool? = nil) {
+        @MainActor var continues: Int { claude.input.components(separatedBy: "continue").count - 1 }
+
+        @MainActor private func hear(_ name: AgentHookEvent.Name, error: String? = nil, cut: TurnCut? = nil) {
             var event = AgentHookEvent(
                 kind: .claude, name: name, sessionID: "s", emitterProcess: process, errorKind: error, timestamp: Date().timeIntervalSince1970
             )
-            event.cutBySleep = cutBySleep
+            (event.cutBySleep, event.lostConnection) = (cut == .sleep, cut == .lostConnection)
             _ = pty.applyAgentHook(event, isUserFocused: false)
         }
     }
@@ -61,7 +67,7 @@ final class CutTurnFlowTests: XCTestCase {
         }
     }
 
-    private func cut(_ title: String, bySleep: Bool = true, in harness: UIFlowHarness) throws -> Cut {
+    private func cut(_ title: String, by cause: TurnCut? = .sleep, in harness: UIFlowHarness) throws -> Cut {
         let folder = harness.home + "/Nirux Tasks/" + title
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         harness.shell.addWorkspace(title: title, cwd: folder, profileID: WorkspaceProfile.defaultID, taskFolder: folder)
@@ -78,7 +84,7 @@ final class CutTurnFlowTests: XCTestCase {
         harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
         let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
         let cut = Cut(task: task, pty: pty, claude: claude, process: process)
-        cut.failTurn(bySleep: bySleep)
+        cut.failTurn(by: cause)
         return cut
     }
 
@@ -95,7 +101,7 @@ final class CutTurnFlowTests: XCTestCase {
             let shell = harness.shell
             let mac = Mac(shell)
             let first = try cut("Taxes", in: harness), second = try cut("Moving", in: harness)
-            let failed = try cut("Garden", bySleep: false, in: harness)
+            let failed = try cut("Garden", by: nil, in: harness)
             let start = Date().timeIntervalSince1970
 
             mac.isScreenOn = false
@@ -126,6 +132,139 @@ final class CutTurnFlowTests: XCTestCase {
             first.failTurn()
             check(101, since: start, harness)
             XCTAssertTrue(first.wentOn, "cut again, it goes on again")
+        }
+    }
+
+    private func row(_ cut: Cut, _ harness: UIFlowHarness) throws -> String {
+        harness.shell.updateSidebar(snapshot: harness.shownReading())
+        return try shownRow(cut, harness)
+    }
+
+    private func shownRow(_ cut: Cut, _ harness: UIFlowHarness) throws -> String {
+        try XCTUnwrap(harness.shell.sidebar.lastInfos.first { $0.id == cut.task.id }).rowSummary.status.text
+    }
+
+    func testALostConnectionsTurnGoesOnOnceWhenTheNetworkIsBackAndItsRowSaysSo() throws {
+        try UIFlowHarness.run { harness in
+            let mac = Mac(harness.shell)
+            let cut = try cut("Taxes", by: .lostConnection, in: harness), slept = try self.cut("Moving", in: harness)
+            let start = Date().timeIntervalSince1970
+            mac.sleptAt = start - 3600
+            mac.network = .offline
+            check(1, since: start, harness)
+            XCTAssertEqual(try shownRow(cut, harness), "Stopped · API error · Goes on once the network is back")
+            mac.network = .connected
+            for nth in 2...5 { check(Double(nth), since: start, harness) }
+            XCTAssertEqual(try row(cut, harness), "Stopped · API error · Goes on once api.anthropic.com resolves", "a router cut off from the Internet")
+            XCTAssertTrue(slept.wentOn, "which holds no other")
+
+            // At night, the Mac still awake.
+            slept.failTurn()
+            mac.isScreenOn = false
+            mac.network = .answers
+            check(6, since: start, harness)
+            XCTAssertTrue(cut.wentOn)
+            check(100, since: start, harness)
+            XCTAssertEqual(slept.hold, .screenOff)
+            harness.waitUntil("continue typed") { cut.continues == 1 }
+            cut.startTurn()
+            XCTAssertEqual(try row(cut, harness), "Working · went on after a lost connection")
+            cut.endTurn()
+            check(101, since: start, harness)
+            XCTAssertEqual(cut.continues, 1, "it finished")
+            cut.startTurn()
+            XCTAssertEqual(try row(cut, harness), "Working", "a turn Claude started by itself")
+            cut.fail(by: .lostConnection)
+            check(102, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "a turn Claude started by itself")
+        }
+    }
+
+    func testALostConnectionWaitsForAScreenOnceTheMacSlept() throws {
+        try UIFlowHarness.run { harness in
+            let mac = Mac(harness.shell)
+            let cut = try cut("Taxes", by: .lostConnection, in: harness), start = Date().timeIntervalSince1970
+            (mac.sleptAt, mac.network) = (start - 3600, .offline)
+            check(1, since: start, harness)
+            // Its turn fails in a dark wake.
+            (mac.sleptAt, mac.isScreenOn, mac.network) = (start + 1.5 * Self.step, false, .answers)
+            cut.failTurn(by: .lostConnection)
+            check(2, since: start, harness)
+            XCTAssertEqual(cut.hold, .screenOff)
+            mac.isScreenOn = true
+            check(3, since: start, harness)
+            XCTAssertTrue(cut.wentOn)
+        }
+    }
+
+    func testATurnThatLosesItsConnectionAgainGoesOnOnlyForANewReason() throws {
+        try UIFlowHarness.run { harness in
+            let mac = Mac(harness.shell)
+            let cut = try cut("Taxes", in: harness), start = Date().timeIntervalSince1970
+            mac.sleptAt = start - 3600
+            check(0, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "after a sleep")
+            cut.failTurn(by: .lostConnection)
+            check(1, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "the first connection it loses")
+
+            mac.network = .offline
+            cut.failTurn(by: .lostConnection)
+            let queue = open(AgentHookCenter.eventsURL.path, O_RDWR | O_CREAT, 0o600)
+            XCTAssertEqual(flock(queue, LOCK_EX), 0)
+            check(2, since: start, harness)
+            close(queue)
+            mac.network = .answers
+            check(3, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "another outage, seen while a hook was being written")
+
+            cut.startTurn()
+            cut.callTool()
+            cut.fail(by: .lostConnection)
+            check(4, since: start, harness)
+            XCTAssertEqual(cut.hold, .cutAgain)
+            XCTAssertEqual(try shownRow(cut, harness), "Stopped · API error · Went on once, then stopped again")
+            mac.network = .offline
+            check(5, since: start, harness)
+            mac.network = .answers
+            check(6, since: start, harness)
+            XCTAssertFalse(cut.wentOn, "the user's for good")
+
+            cut.failTurn(by: .lostConnection)
+            check(7, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "a turn Nirux hadn't sent on")
+            mac.sleptAt = Date().timeIntervalSince1970
+            cut.failTurn(by: .lostConnection)
+            check(8, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "the Mac slept since")
+
+            cut.startTurn()
+            cut.pty.sendRaw("go\r")
+            cut.startTurn()
+            XCTAssertEqual(try row(cut, harness), "Working", "the user's own turn")
+            cut.fail(by: .lostConnection)
+            check(9, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "the user's own turn")
+        }
+    }
+
+    func testALostConnectionLeavesTheUsersAgentsAlone() throws {
+        try UIFlowHarness.run { harness in
+            let mac = Mac(harness.shell)
+            let stopped = try cut("Taxes", by: .lostConnection, in: harness), typing = try cut("Moving", by: .lostConnection, in: harness)
+            let asking = try cut("Garden", by: .lostConnection, in: harness), done = try cut("Health", by: .lostConnection, in: harness)
+            stopped.pty.sendRaw("\u{1B}")
+            typing.pty.sendRaw("wait")
+            asking.askPermission()
+            done.startTurn()
+            done.endTurn()
+            check(1, since: Date().timeIntervalSince1970, harness)
+            XCTAssertEqual(mac.lookups, 0)
+            XCTAssertEqual([stopped, typing, asking, done].map(\.hold), [.interrupted, .refused(.userTyped), nil, nil])
+            XCTAssertFalse([asking, done].contains(where: \.pty.waitsToGoOn))
+            for cut in [stopped, typing] {
+                XCTAssertEqual(try row(cut, harness), "Stopped · API error · Typed in its prompt: go on from the terminal")
+            }
         }
     }
 
@@ -163,7 +302,7 @@ final class CutTurnFlowTests: XCTestCase {
             check(3, since: start, harness)
             XCTAssertEqual(mac.lookups, 3)
             XCTAssertFalse(cut.wentOn, "its space's switch")
-            XCTAssertEqual(cut.hold, .taskStays)
+            XCTAssertEqual(cut.hold, .spaceStays)
         }
     }
 
@@ -173,6 +312,7 @@ final class CutTurnFlowTests: XCTestCase {
             let mac = Mac(harness.shell)
             let cut = try cut("Taxes", in: harness)
             let start = Date().timeIntervalSince1970
+            mac.sleptAt = start - 60
             mac.network = .connected
             check(1, since: start, harness)
             check(2, since: start, harness)
@@ -186,11 +326,11 @@ final class CutTurnFlowTests: XCTestCase {
             mac.isScreenOn = true
             check(7, since: start, harness)
             check(8, since: start, harness)
-            // It slept in between.
-            check(1000, since: start, harness)
-            check(1001, since: start, harness)
+            mac.sleptAt = Date().timeIntervalSince1970
+            check(9, since: start, harness)
+            check(10, since: start, harness)
             XCTAssertFalse(cut.wentOn, "never three in a row")
-            check(1002, since: start, harness)
+            check(11, since: start, harness)
             XCTAssertTrue(cut.wentOn)
         }
     }
@@ -217,7 +357,7 @@ final class CutTurnFlowTests: XCTestCase {
             mac.sleptAt = nil
             cut.startTurn()
             cut.endTurn()
-            cut.fail(bySleep: true)
+            cut.fail()
             check(4, since: start, harness)
             XCTAssertTrue(cut.wentOn)
         }
@@ -236,7 +376,7 @@ final class CutTurnFlowTests: XCTestCase {
             cut.pty.sendRaw("\r")
             cut.startTurn()
             cut.pty.sendRaw("\u{1B}")
-            cut.fail(bySleep: true)
+            cut.fail()
             check(2, since: start, harness)
             XCTAssertFalse(cut.wentOn, "before it")
 
@@ -289,7 +429,7 @@ final class CutTurnFlowTests: XCTestCase {
             shell.changeSpaceDefaults(spaceID: cut.task.profileID) { $0.resumeWorkOnRelaunch = nil }
             check(2, since: start, harness)
             XCTAssertFalse(cut.wentOn, "its space's switch was off")
-            XCTAssertNotNil(cut.pty.agentTurnFailure, "Resume is still offered")
+            XCTAssertEqual(try row(cut, harness), "Stopped · API error · “Resume work on relaunch” was off")
 
             cut.failTurn()
             cut.task.isInactive = true
@@ -297,6 +437,7 @@ final class CutTurnFlowTests: XCTestCase {
             cut.task.isInactive = false
             check(4, since: start, harness)
             XCTAssertFalse(cut.wentOn, "it was archived")
+            XCTAssertEqual(try row(cut, harness), "Stopped · API error · Was archived or on Nirux Cloud")
 
             cut.failTurn()
             check(5, since: start, harness)
@@ -385,7 +526,7 @@ final class CutTurnFlowTests: XCTestCase {
             cut.pty.sendRaw("go\r")
             try takePrompt("go")
             let sent = try XCTUnwrap(cut.pty.userPromptRead(by: .infinity)).sentAt
-            cut.fail(bySleep: true)
+            cut.fail()
             check(1, since: start, harness)
             XCTAssertTrue(cut.wentOn)
             let typedAt = cut.pty.lastInputAt
@@ -399,36 +540,41 @@ final class CutTurnFlowTests: XCTestCase {
     }
 
     func testASessionThatMayHaveGoneOnOnAMachineWaitsForTheServersWord() throws {
-        try UIFlowHarness.run { harness in
-            let shell = harness.shell
-            let mac = Mac(shell)
-            let cut = try cut("Taxes", in: harness), other = try self.cut("Moving", in: harness)
-            let start = Date().timeIntervalSince1970
-            let server = try XCTUnwrap(URL(string: "https://nirux.example.com")), key = UUID()
-            var journal = CloudJournal(server: server, title: "Taxes", agent: .claude,
-                                       line: .init(key: key).after(.launched(keys: UUID())).after(.started(taskID: "task_taxes")))
-            journal.copy = .init(number: 1, left: .init(
-                held: .init(session: "s", bytes: 1, digest: Data()), code: .init(commit: nil, head: nil, content: ""), notes: [:]
-            ))
-            cut.task.cloudJournal = journal
-            let copies = shell.cloudJournalCenter.copies
+        for cause in [TurnCut.sleep, .lostConnection] {
+            try UIFlowHarness.run { harness in
+                let shell = harness.shell
+                let mac = Mac(shell)
+                let cut = try cut("Taxes", by: cause, in: harness), other = try self.cut("Moving", in: harness)
+                let start = Date().timeIntervalSince1970
+                let server = try XCTUnwrap(URL(string: "https://nirux.example.com")), key = UUID()
+                var journal = CloudJournal(server: server, title: "Taxes", agent: .claude,
+                                           line: .init(key: key).after(.launched(keys: UUID())).after(.started(taskID: "task_taxes")))
+                journal.copy = .init(number: 1, left: .init(
+                    held: .init(session: "s", bytes: 1, digest: Data()), code: .init(commit: nil, head: nil, content: ""), notes: [:]
+                ))
+                cut.task.cloudJournal = journal
+                let copies = shell.cloudJournalCenter.copies
 
-            copies.heardHere[key] = start - 3600
-            check(1, since: start, harness)
-            XCTAssertFalse(cut.wentOn, "heard before the Mac slept")
-            XCTAssertEqual(cut.hold, .cloudSilent)
-            XCTAssertTrue(other.wentOn, "it holds no other")
-            check(2, since: start, harness)
-            XCTAssertEqual(mac.lookups, 1, "nothing to ask the network for")
-            copies.heardHere[key] = start
-            check(3, since: start, harness)
-            XCTAssertTrue(cut.wentOn, "still here")
+                copies.heardHere[key] = start - 3600
+                check(1, since: start, harness)
+                XCTAssertFalse(cut.wentOn, "heard before the Mac slept")
+                XCTAssertEqual(cut.hold, .cloudSilent)
+                XCTAssertTrue(other.wentOn, "it holds no other")
+                mac.network = .offline
+                check(2, since: start, harness)
+                XCTAssertEqual(mac.lookups, cause == .sleep ? 1 : 2, "nothing to ask the network for after a sleep")
+                XCTAssertEqual(cut.hold, cause == .sleep ? .cloudSilent : .noNetwork)
+                mac.network = .answers
+                copies.heardHere[key] = start
+                check(3, since: start, harness)
+                XCTAssertTrue(cut.wentOn, "still here")
 
-            cut.failTurn()
-            shell.hearDeparture(of: key)
-            check(4, since: start, harness)
-            XCTAssertFalse(cut.wentOn)
-            XCTAssertFalse(cut.pty.waitsToGoOn, "it goes on there")
+                cut.failTurn(by: cause)
+                shell.hearDeparture(of: key)
+                check(4, since: start, harness)
+                XCTAssertFalse(cut.wentOn)
+                XCTAssertFalse(cut.pty.waitsToGoOn, "it goes on there")
+            }
         }
     }
 
@@ -450,28 +596,30 @@ final class CutTurnFlowTests: XCTestCase {
     }
 
     func testTheWeekBudgetHoldsACutTurnUntilTheUserLetsItGo() throws {
-        try UIFlowHarness.run { harness in
-            let shell = harness.shell
-            _ = Mac(shell)
-            let cut = try cut("Taxes", in: harness)
-            let start = Date().timeIntervalSince1970
-            shell.taskBudgets = [WorkspaceProfile.defaultID: SpaceDefaults.defaultTaskBudget]
-            check(1, since: start, harness)
-            XCTAssertFalse(cut.wentOn, "the week's usage isn't read yet")
+        for cause in [TurnCut.sleep, .lostConnection] {
+            try UIFlowHarness.run { harness in
+                let shell = harness.shell
+                _ = Mac(shell)
+                let cut = try cut("Taxes", by: cause, in: harness)
+                let start = Date().timeIntervalSince1970
+                shell.taskBudgets = [WorkspaceProfile.defaultID: SpaceDefaults.defaultTaskBudget]
+                check(1, since: start, harness)
+                XCTAssertFalse(cut.wentOn, "the week's usage isn't read yet")
 
-            let monitor = UsageMonitor(sources: UsageSources(home: harness.home), catalog: { UsageCatalog() })
-            monitor.report = UsageReport(sessions: [UsageSession(
-                key: UsageSessionKey(.claude, "spent"),
-                attribution: UsageAttribution(spaceID: WorkspaceProfile.defaultID, taskID: cut.task.id),
-                events: [UsageEvent(timestamp: start - 60, model: "claude-opus-5-5", counts: TokenCounts(input: 30_000_000))]
-            )], now: start)
-            shell.usageMonitor = monitor
-            check(2, since: start, harness)
-            XCTAssertFalse(cut.wentOn, "over budget")
-            XCTAssertEqual(cut.hold, .budget)
-            shell.takeBudgetChoice(.keepGoing, workspaceID: cut.task.id)
-            check(3, since: start, harness)
-            XCTAssertTrue(cut.wentOn)
+                let monitor = UsageMonitor(sources: UsageSources(home: harness.home), catalog: { UsageCatalog() })
+                monitor.report = UsageReport(sessions: [UsageSession(
+                    key: UsageSessionKey(.claude, "spent"),
+                    attribution: UsageAttribution(spaceID: WorkspaceProfile.defaultID, taskID: cut.task.id),
+                    events: [UsageEvent(timestamp: start - 60, model: "claude-opus-5-5", counts: TokenCounts(input: 30_000_000))]
+                )], now: start)
+                shell.usageMonitor = monitor
+                check(2, since: start, harness)
+                XCTAssertFalse(cut.wentOn, "over budget")
+                XCTAssertEqual(cut.hold, .budget)
+                shell.takeBudgetChoice(.keepGoing, workspaceID: cut.task.id)
+                check(3, since: start, harness)
+                XCTAssertTrue(cut.wentOn)
+            }
         }
     }
 

@@ -27,6 +27,24 @@ struct ChecksAsk: Codable, Equatable, Sendable {
     /// Without a check by then, the repository may run none.
     static let emptyLimit: TimeInterval = 5 * 60
 
+    /// What GitHub says of what an agent waits for.
+    enum Read: Equatable, Sendable {
+        case pullRequest(PRInfo)
+        case run(RunRead)
+
+        /// Runs gh: off the main thread.
+        init?(at url: String, gh: GitHub.CLI.Runner = GitHub.CLI.installed) {
+            if let run = CIFailure.run(checkURL: url) {
+                guard let read = RunRead.read(run, gh: gh) else { return nil }
+                self = .run(read)
+            } else {
+                guard CIFailure.pullRequest(url: url) != nil,
+                      let info = PRDetect.candidate(at: url, gh: gh).flatMap({ PRDetect.pullRequestInfo(from: $0) }) else { return nil }
+                self = .pullRequest(info)
+            }
+        }
+    }
+
     /// What an agent waits for, as its row and list_tasks name it.
     enum Awaited: Hashable, Comparable, Sendable {
         case checks(pullRequest: Int)
@@ -57,6 +75,13 @@ struct ChecksAsk: Codable, Equatable, Sendable {
         return standings.contains(.cancelled) && !standings.contains(.failed) && pullRequest.mergeable != "CONFLICTING"
     }
 
+    func line(_ read: Read, readAt: TimeInterval) -> String? {
+        switch read {
+        case .pullRequest(let pullRequest): line(pullRequest, readAt: readAt)
+        case .run(let run): line(run, readAt: readAt)
+        }
+    }
+
     /// What a read of its pull request started at `readAt` has to tell it;
     /// nil: nothing yet. A head that moved since is waited for in turn.
     func line(_ pullRequest: PRInfo, readAt: TimeInterval) -> String? {
@@ -74,7 +99,7 @@ struct ChecksAsk: Codable, Equatable, Sendable {
         let settle = Self.mayRunAgain(pullRequest) ? Self.cancelledSettle : Self.settle
         guard standings.isDisjoint(with: CIStatusTool.Standing.awaited), readAt - max(askedAt, ends.max() ?? 0) >= settle else { return nil }
         return "The checks you waited for ended. " + summary
-            + (standings.isSubset(of: [.passed, .skipped]) ? "" : " ci_status says why.")
+            + (standings.isSubset(of: [.passed, .skipped]) ? "" : " ci_status with pull_request \(pullRequest.url) says why.")
     }
 
     /// As for a pull request, of the run it waits for: a new attempt is

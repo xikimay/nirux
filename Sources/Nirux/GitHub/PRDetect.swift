@@ -157,6 +157,13 @@ enum PRDetect {
         return output.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }
     }
 
+    /// A pull request by its url, as GitHub's JSON (`CIStatusTool.fields`).
+    /// Runs gh: off the main thread.
+    static func candidate(at url: String, gh: GitHub.CLI.Runner) -> [String: Any]? {
+        let output = try? gh(.init(["pr", "view", url, "--json", CIStatusTool.fields])).flatMap(\.result).get()
+        return output.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
     private static func pullRequestNumberDescending(
         _ lhs: [String: Any],
         _ rhs: [String: Any]

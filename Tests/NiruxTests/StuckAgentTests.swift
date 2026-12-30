@@ -536,6 +536,7 @@ final class StuckAgentTests: XCTestCase {
         for words in ["mid-response. The response above may be incomplete.", "before a response was produced. Try again."] {
             XCTAssertEqual(cutBySleep("server_error", "API Error: Your computer went to sleep " + words), true)
         }
+        XCTAssertEqual(cutBySleep("server_error", "API Error: Connection lost while your computer was asleep"), true)
         XCTAssertEqual(cutBySleep("server_error", "API Error: The response stopped arriving."), false)
         XCTAssertEqual(cutBySleep("rate_limit", "Your computer went to sleep"), false)
         XCTAssertNil(cutBySleep("", "Your computer went to sleep", hook: "Stop"))
@@ -545,6 +546,49 @@ final class StuckAgentTests: XCTestCase {
         startTurn()
         _ = apply(event)
         XCTAssertEqual(machine.turnFailure?.cutBySleep, true)
+    }
+
+    func testATurnSentOnIsNotTheNextAgentsNorTheOneAfterAnEsc() {
+        startTurn()
+        var event = event(.stopFailure, errorKind: "server_error")
+        event.lostConnection = true
+        _ = apply(event)
+        machine.noteResumeTyped(byItself: true)
+        for (agent, cut) in [("zsh", TurnCut.lostConnection), ("codex", nil)] {
+            _ = machine.tick(fgName: agent, isUserFocused: false, now: Date())
+            XCTAssertEqual(machine.wentOnAfter, cut, agent)
+        }
+        machine.noteResumeTyped(byItself: true)
+        machine.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 9), keys: Data("\u{1B}".utf8))
+        XCTAssertNil(machine.wentOnAfter, "the next prompt may come from elsewhere")
+    }
+
+    /// Claude Code 2.1.358's payloads against a server that drops the reply,
+    /// a host that doesn't resolve, one with no route and a closed port;
+    /// "Unable to connect" and "was asleep" are read in its code.
+    func testOnlyALostConnectionReadsAsOne() {
+        func lostConnection(_ words: String, error: String = "server_error", hook: String = "StopFailure") -> Bool? {
+            AgentHookEvent(
+                kind: .claude, payload: ["hook_event_name": hook, "error": error, "last_assistant_message": "API Error: " + words], env: [:], now: 5
+            )?.lostConnection
+        }
+        for words in [
+            "Connection lost mid-response. The response above may be incomplete.",
+            "Connection lost before a response was produced. Try again.",
+            "Connection to the API was lost (ECONNRESET). This is usually temporary — try again.",
+            "Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+            "No internet route — check your connection or VPN (EHOSTUNREACH)",
+            "Unable to connect to API. Check your internet connection"
+        ] { XCTAssertEqual(lostConnection(words), true, words) }
+        for words in [
+            "Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+            "The response stopped arriving. The response above may be incomplete.",
+            "Your computer went to sleep mid-response. The response above may be incomplete.",
+            "Connection lost while your computer was asleep",
+            "Unable to connect to API: SSL certificate has expired"
+        ] { XCTAssertEqual(lostConnection(words), false, words) }
+        XCTAssertEqual(lostConnection("Connection lost mid-response.", error: "invalid_request"), false)
+        XCTAssertNil(lostConnection("Connection lost mid-response.", hook: "Stop"))
     }
 
     func testStopFailureRoundTripsThroughTheQueue() throws {
