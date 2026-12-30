@@ -230,7 +230,11 @@ final class LeadWordsFlowTests: UIFlowTestCase {
             let shell = harness.shell
             shell.addWorkspace(title: "Checkout page", profileID: lead.space)
             var resumed: [String?] = []
-            shell.sideEffects.startRestoredAgent = { column, _, _ in resumed.append(column.agentUUID) }
+            // Its shell runs, not yet its claude.
+            shell.sideEffects.startRestoredAgent = { column, _, _ in
+                resumed.append(column.agentUUID)
+                column.launch("sleep 60", agent: .claude)
+            }
             @MainActor func rest(asked: String?) -> String {
                 let agentUUID = UUID().uuidString
                 lead.workspace.addColumn(
@@ -247,7 +251,8 @@ final class LeadWordsFlowTests: UIFlowTestCase {
             let agentUUID = rest(asked: nil)
             try send("Good morning", harness)
             XCTAssertEqual(resumed, [agentUUID])
-            XCTAssertEqual(lead.workspace.wordsToGive.map(\.text), ["Good morning"], "typed once it is at its prompt")
+            try send("Plan the week", harness)
+            XCTAssertEqual(lead.workspace.wordsToGive.map(\.text), ["Good morning", "Plan the week"], "typed once it is at its prompt")
         }
     }
 

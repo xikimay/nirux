@@ -448,7 +448,8 @@ final class LazyRestoreTests: XCTestCase {
             var lead = workspace("lead", [agent])
             (lead.isLead, lead.leadAgentUUID, lead.profileID) = (true, agent.agentUUID, "side")
             lead.wordsToGive = [LeadWords(id: "w1", text: "Plan the week", onScreen: nil, saidAt: 1)]
-            var state = PersistedState(workspaces: [workspace("shown", [Self.codex(Self.thread, cwd: root)]), lead], activeWorkspaceIndex: question == nil ? 0 : 1)
+            let shown = workspace("shown", [Self.codex(Self.thread, cwd: root)])
+            var state = PersistedState(workspaces: [shown, lead], activeWorkspaceIndex: question == nil ? 0 : 1)
             state.workspaceProfiles = [WorkspaceProfile.defaultProfile, WorkspaceProfile(id: "side", name: "side", colorHex: "#E0AF68")]
             state.activeProfileID = question == nil ? WorkspaceProfile.defaultID : "side"
             state.quitByUser = true

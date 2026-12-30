@@ -62,6 +62,9 @@ struct ShellLaunch {
 extension ColumnState {
     static let launchLog = Logger(subsystem: "com.xikimay.nirux", category: "launch")
 
+    /// Launched here, and not running yet.
+    var startingAgent: CodingAgent? { shellLaunch.flatMap { $0.didNotStart ? nil : $0.agent } }
+
     /// Runs `setup` then `command` as this column's shell's command and
     /// follows `agent`, the agent it starts, until its process runs. Nil:
     /// a command that starts none (an installer, a setup script).

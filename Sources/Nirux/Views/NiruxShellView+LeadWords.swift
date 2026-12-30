@@ -2,29 +2,15 @@ import AppKit
 
 // MARK: - ⌘N to the Lead (docs/design/spaces.md, "One door: ⌘N")
 
-/// What the user said to a Lead from ⌘N, until its prompt takes it.
-struct LeadWords: Codable, Equatable {
-    let id: String
-    let text: String
-    /// The task on screen it may be about.
-    let onScreen: String?
-    let saidAt: TimeInterval
-
-    /// As the Lead, whose last turn ended at `turnEndedAt`, reads it.
-    func signed(turnEndedAt: TimeInterval) -> String {
-        let source = ["From ⌘N", saidAt < turnEndedAt ? "sent before your last message" : nil, onScreen.map { "with “\($0)” on screen" }]
-        return text + "\n\n(" + source.compactMap(\.self).joined(separator: ", ") + ".)"
-    }
-}
-
 /// They wait for the Lead's prompt as a squad's mail does, saved, and are typed there as the user's.
 extension NiruxShellView {
-    /// The space's Lead and its column, if its agent, running or at rest, takes messages.
+    /// The space's Lead and its column, if its agent, running, starting or at rest, takes messages.
     /// Not one that asked something before a relaunch: resumed, it would read them as the answer.
     func leadTakingWords(inSpace spaceID: String) -> (workspace: WorkspaceState, column: ColumnState)? {
         let snapshot = ProcessSnapshot()
         guard let lead = leadWorkspace(inSpace: spaceID), let column = lead.leadTerminal, column.deferredAgent?.asked == nil,
-              column.runningOrDeferredAgent(snapshot: snapshot)?.receivesMissionMessages == true,
+              column.isRestartingShell || snapshot.isEmpty
+                || (column.runningOrDeferredAgent(snapshot: snapshot) ?? column.startingAgent)?.receivesMissionMessages == true,
               !column.runsUnprovableCodex(snapshot: snapshot) else { return nil }
         return (lead, column)
     }
