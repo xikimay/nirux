@@ -196,7 +196,8 @@ extension WorkspaceInfo {
             let rank = place.map { " · \($0 + 1)/\(planSteps.count)" } ?? ""
             let onStep: String? = step.map { $0 + rank }
             let onPullRequest: String? = prInfo.flatMap { $0.state == .open ? "Working" + $0.sentenceEnd : nil }
-            let words = problem.map { "Working · " + $0 } ?? activity ?? onStep ?? onPullRequest ?? "Working"
+            let said = columns.contains(where: \.isInSquad) ? statusLine : nil
+            let words = problem.map { "Working · " + $0 } ?? activity ?? onStep ?? said ?? onPullRequest ?? "Working"
             return SidebarRowSummary(
                 mark: .working,
                 status: SidebarStatusLine(text: words, tone: .neutral, detail: circling?.circling?.detail ?? followUp?.roundText),

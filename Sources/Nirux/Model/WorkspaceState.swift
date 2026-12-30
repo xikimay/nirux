@@ -30,11 +30,14 @@ enum GitContextObservationResult: Equatable {
 final class WorkspaceState {
     let id: String
     let containerView: NSView  // clips content, acts as viewport
+    /// What the columns scroll in: all of `containerView`, but for a squad's thread.
+    private let rowView = NSView()
     private let stripView: NSView  // holds all columns, slides horizontally
     var columns: [ColumnState] = []
     private var resizeHandles: [ColumnResizeHandle] = []
     var focusedIndex: Int = 0 {
         didSet {
+            isThreadFocused = false
             guard focusedIndex != oldValue else { return }
             // Focused, the front column is up; the focus moving in the row
             // brings the row forward.
@@ -42,6 +45,14 @@ final class WorkspaceState {
             onFocusedColumnChanged?()
         }
     }
+    /// The squad its columns' agents are (docs/design/squads.md).
+    var squad: Squad? { didSet { if squad != oldValue { showSquad() } } }
+    /// Its thread, at the left of the row, which scrolls beside it.
+    private(set) var thread: SquadThreadView?
+    /// The thread has the focus, not the focused column.
+    var isThreadFocused = false
+    /// The column the keyboard is in.
+    var keyboardIndex: Int? { isThreadFocused ? nil : focusedIndex }
     private(set) var lastCameraX: CGFloat = 0
     /// Where the camera stays while the pointer works on a card; nil: where
     /// the strip wants it.
@@ -461,8 +472,10 @@ final class WorkspaceState {
 
         stripView = NSView()
         stripView.wantsLayer = true
-        containerView.addSubview(stripView)
-        containerView.addSubview(frontHost)
+        rowView.wantsLayer = true
+        containerView.addSubview(rowView)
+        rowView.addSubview(stripView)
+        rowView.addSubview(frontHost)
 
         if let firstColumn {
             insertColumn(firstColumn)
@@ -969,6 +982,21 @@ extension WorkspaceState {
             || MissionStore.shared.pendingAnswer(childWorkspaceID: id, childAgentUUID: uuid) != nil
     }
 
+    /// Its turn's end is no news for the user: it waits on its parent, or
+    /// it is in a squad, whose agents tell them what they need to know.
+    func endsTurnQuietly(_ col: ColumnState) -> Bool {
+        isInSquad(col) || waitsOnParent(col)
+    }
+
+    func isInSquad(_ col: ColumnState) -> Bool {
+        col.agentUUID.flatMap { squad?.member($0) } != nil
+    }
+
+    /// In a squad, at its prompt after a turn.
+    func isBetweenSquadTurns(_ col: ColumnState) -> Bool {
+        isInSquad(col) && col.pty?.agentAttentionReason?.isTurnEnd == true
+    }
+
     private func setupAgentAttentionTracking(for col: ColumnState) {
         col.onLaunchFailure = { [weak self] column in self?.onLaunchFailure?(column) }
         col.onProgramTurnOver = { [weak self] in self?.onProgramTurnOver?() }
@@ -982,7 +1010,7 @@ extension WorkspaceState {
         col.onAgentAttention = { [weak self, weak col] reason in
             guard let self else { return }
             // A Mission child ends its turn after asking (even in prose).
-            if reason?.isTurnEnd == true, let col, self.waitsOnParent(col) {
+            if reason?.isTurnEnd == true, let col, self.endsTurnQuietly(col) {
                 self.onMetadataChanged?()
                 return
             }
@@ -1258,7 +1286,7 @@ extension WorkspaceState {
             guard let self, let handle, let edge = self.resizeHandles.firstIndex(of: handle),
                   edge == self.focusedIndex || edge == self.focusedIndex - 1 else { return nil }
             let widths = self.columns.prefix(self.rowCount).map(\.view.frame.width)
-            let centred = Self.centres(widths, focus: self.focusedIndex, viewport: self.containerView.bounds.width)
+            let centred = Self.centres(widths, focus: self.focusedIndex, viewport: self.rowWidth)
             return (widths, self.stripView.frame.width, self.lastCameraX, self.focusedIndex, centred)
         }
         handle.onDrag = { [weak self, weak handle] start, delta in
@@ -1275,7 +1303,7 @@ extension WorkspaceState {
         handle.onReset = { [weak self, weak handle] in
             guard let self, let handle, let edge = self.resizeHandles.firstIndex(of: handle),
                   edge == self.focusedIndex || edge == self.focusedIndex - 1 else { return }
-            let viewport = self.containerView.bounds.width, focus = self.focusedIndex
+            let viewport = self.rowWidth, focus = self.focusedIndex
             let widths = self.columns.prefix(self.rowCount).map(\.view.frame.width)
             let share = Self.share(
                 edge: edge, focus: focus, count: widths.count, centred: Self.centres(widths, focus: focus, viewport: viewport)
@@ -1357,7 +1385,7 @@ extension WorkspaceState {
     /// `draggedWidth` and `dragCamera` say. A focus moved since the drag
     /// began leaves it there.
     private func drag(edge: Int, from start: ColumnResizeHandle.Start, by delta: CGFloat) {
-        let viewport = containerView.bounds.width, focus = start.focus
+        let viewport = rowWidth, focus = start.focus
         guard focus == focusedIndex, start.widths.count == rowCount else { return }
         let share = Self.share(edge: edge, focus: focus, count: rowCount, centred: start.centred)
         let pull = edge == focus ? delta : -delta, width = start.widths[focus]
@@ -1510,7 +1538,7 @@ extension WorkspaceState {
         for (index, width) in widths.enumerated() where width != laidOut[index] {
             columns[index].widthFraction = min(Self.maxWidthFraction, max(Self.minWidthFraction, (width + Self.columnGap + 0.5) / max(Self.span(viewport), 1)))
         }
-        layoutAndScroll(viewportWidth: viewport, height: containerView.bounds.height, animated: false)
+        layoutAndScroll(viewportWidth: containerView.bounds.width, height: containerView.bounds.height, animated: false)
     }
 
     func addColumn(agentUUID: String = UUID().uuidString, cwd: String? = nil) {
@@ -1602,6 +1630,11 @@ extension WorkspaceState {
             frontPill = nil
         }
         let col = columns.remove(at: index)
+        if let agentUUID = col.agentUUID {
+            // The first one runs the setup script, or was to: nobody waits for it now.
+            if squad?.members.first?.agentUUID == agentUUID { try? FileManager.default.removeItem(at: SpaceSetupScript.pending(in: id)) }
+            squad?.leave(agentUUID: agentUUID)
+        }
         col.pty?.markClosed()
         col.view.removeFromSuperview()
         col.light?.removeFromSuperview()
@@ -1638,6 +1671,26 @@ extension WorkspaceState {
         guard (0..<rowCount).contains(from), (0..<rowCount).contains(to) else { return }
         columns.insert(columns.remove(at: from), at: to)
         focusedIndex = to
+    }
+
+    // MARK: - Squad
+
+    private func showSquad() {
+        for column in columns {
+            let member = column.agentUUID.flatMap { squad?.member($0) }
+            guard column.seat?.name != member?.name else { continue }
+            column.seat = member.map { ($0.name, $0.role, GlassFigure.agent($0.character).image(side: ColumnHeaderView.height)) }
+        }
+        guard let squad else {
+            thread?.removeFromSuperview()
+            thread = nil
+            isThreadFocused = false
+            return
+        }
+        if let thread { return thread.squad = squad }
+        let thread = SquadThreadView(squad: squad)
+        containerView.addSubview(thread)
+        self.thread = thread
     }
 
     // MARK: - Layout & Scroll
@@ -1680,12 +1733,31 @@ extension WorkspaceState {
         NSSize(width: Self.width(column.widthFraction, in: viewportWidth), height: max(0, height - Self.columnInset * 2))
     }
 
+    /// How wide the row is in a viewport `viewportWidth` wide.
+    func rowWidth(in viewportWidth: CGFloat) -> CGFloat {
+        thread == nil ? viewportWidth : max(0, viewportWidth - SquadThreadView.width(in: viewportWidth))
+    }
+
+    private var rowWidth: CGFloat { rowWidth(in: containerView.bounds.width) }
+
+    /// The thread, a card too, then the row.
+    private func layoutThread(viewportWidth: CGFloat, height: CGFloat) {
+        let row = rowWidth(in: viewportWidth)
+        rowView.frame = NSRect(x: viewportWidth - row, y: 0, width: row, height: height)
+        rowView.clipsToBounds = thread != nil
+        thread?.frame = NSRect(
+            x: Self.columnInset, y: Self.columnInset, width: max(0, viewportWidth - row - Self.columnInset), height: max(0, height - Self.columnInset * 2)
+        )
+    }
+
     /// `glides`: a card a neighbour pushed or let go glides to its place.
     func layoutAndScroll(
         viewportWidth: CGFloat, height: CGFloat, animated: Bool,
         fitAll: Bool = false, skipTerminalResize: Bool = false, glides: Bool = false
     ) {
         defer { onColumnsLaidOut?() }
+        layoutThread(viewportWidth: viewportWidth, height: height)
+        let viewportWidth = rowWidth(in: viewportWidth)
         layoutFront(viewportWidth: viewportWidth, height: height, skipTerminalResize: skipTerminalResize)
         let row = Array(columns.prefix(rowCount))
         guard !row.isEmpty else { return }
@@ -1838,7 +1910,7 @@ extension WorkspaceState {
         guard let column = columns[safe: index] else { return false }
         let frame = column.view.frame
         return NiruxShellView.showsColumn(
-            left: frame.minX, width: frame.width, cameraX: lastCameraX, viewportWidth: containerView.frame.width
+            left: frame.minX, width: frame.width, cameraX: lastCameraX, viewportWidth: rowWidth
         )
     }
 }
@@ -1934,7 +2006,7 @@ extension WorkspaceState {
     /// the viewport (from where it was, if outside it): the cards out of
     /// view come to the pointer.
     func panDragCamera(by dx: CGFloat) {
-        let viewport = containerView.bounds.width
+        let viewport = rowWidth
         guard draggedColumn != nil, var held = heldCamera, stripView.frame.width > viewport else { return }
         let x = min(max(held.x + dx, min(0, held.x)), max(stripView.frame.width - viewport, held.x))
         guard x != held.x else { return }

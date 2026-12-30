@@ -16,7 +16,7 @@ The states are modeled in `Specs/Agreements/`. Each `_Buggy` config there shows 
 - **An intent** for each merge the queue is about to ask GitHub for, written before the call, and again if GitHub refuses it. It says when the pull request's own task queued it.
 - **A verdict** for each merge, once.
 
-A message counts however it is sent: typed, pasted, clicked in Nirux, answered from the iPhone, a key that answers a dialog, the prompt a Claude is launched with in a shell, or sent from Remote Control. Those last two are noted once Nirux reads them in the conversation, a few seconds later. One Nirux types is not the user's: when it launched the agent, a first message within 30 seconds is taken for its own.
+A message counts however it is sent: typed, pasted, clicked in Nirux, answered from the iPhone, written in a squad's thread, a key that answers a dialog, the prompt a Claude is launched with in a shell, or sent from Remote Control. Those last two are noted once Nirux reads them in the conversation, a few seconds later. One Nirux types is not the user's: when it launched the agent, a first message within 30 seconds is taken for its own.
 
 ## What counts as a yes
 

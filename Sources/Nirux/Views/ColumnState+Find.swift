@@ -139,7 +139,7 @@ extension NiruxShellView {
     var findTargetColumn: ColumnState? {
         guard let workspace = activeWorkspace else { return nil }
         if let column = workspace.findFieldColumn { return column }
-        guard let column = workspace.columns[safe: workspace.focusedIndex], column.canFind else { return nil }
+        guard let column = workspace.keyboardIndex.flatMap({ workspace.columns[safe: $0] }), column.canFind else { return nil }
         return column
     }
 

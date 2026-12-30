@@ -33,7 +33,7 @@ extension NiruxShellView {
             let info = built[workspace.id] ?? {
                 let isActive = index == activeWSIndex
                 let columns = workspace.columns.enumerated().map { colIndex, col in
-                    let isUserFocused = colIndex == workspace.focusedIndex && isActive
+                    let isUserFocused = colIndex == workspace.keyboardIndex && isActive
                     return sidebarColumnInfo(
                         col, at: colIndex, in: workspace, isUserFocused: isUserFocused, agentStatus: col.pty?.cachedAgentState ?? .idle,
                         foregroundProcess: foregroundProcesses[ObjectIdentifier(col)], approvalHold: approvalHolds[ObjectIdentifier(col)],

@@ -62,6 +62,8 @@ struct ColumnInfo: Hashable {
     var contextOffer: ContextOffer?
     /// Its session's agents, the main one first; empty when that one is alone.
     var agents: [SidebarAgent] = []
+    /// Its agent is in its workspace's squad.
+    var isInSquad = false
 
     /// At its prompt, asking nothing: no turn, dialog, permission prompt,
     /// question or failed turn.
@@ -211,6 +213,8 @@ struct SidebarMissionQuestion: Hashable {
         /// The parent, a space's Lead or a task's agent, handed it over
         /// (`ask_user`), saying why.
         case handedOver(why: String)
+        /// A squad's, who asks nobody else.
+        case squad(String)
     }
 
     /// What the parent's column runs now.
@@ -315,6 +319,7 @@ struct SidebarMissionQuestion: Hashable {
             return "No answer from “\(parentTitle)” in \(minutes) minutes. You can reply."
         case .handedOver(let why):
             return "“\(parentTitle)” passed this one to you: \(why)"
+        case .squad(let why): return why
         case nil: return "Waiting for “\(parentTitle)”. You can answer instead."
         }
     }

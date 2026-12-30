@@ -99,7 +99,8 @@ extension NiruxShellView {
         let destination = target ?? (plan.workspaceID, activeWorkspace?.focusedIndex ?? 0)
         if let index = workspaces.firstIndex(where: { $0.id == destination.workspaceID }), workspaceStore.selectWorkspace(at: index),
            let workspace = activeWorkspace {
-            workspace.focusedIndex = max(0, min(destination.column, workspace.columns.count - 1))
+            // Going back, a squad's thread may have the focus: it keeps it.
+            if target != nil { workspace.focusedIndex = max(0, min(destination.column, workspace.columns.count - 1)) }
             // Kept through the layout: it dives into what it lays out.
             plan.isDiving = true
             refreshAfterWorkspaceSelection(animated: false, focusing: focusing)

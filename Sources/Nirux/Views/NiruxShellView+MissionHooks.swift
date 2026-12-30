@@ -141,8 +141,9 @@ extension NiruxShellView {
         missionWaits.handedToHooks[id] = nil
         if readAt == nil {
             typeMissionMessages()
-        } else if LeadNotice.isNotice(id) {
-            pendingLeadNotices.removeAll { $0.waitID == id }
+        } else if let notice = pendingLeadNotices.first(where: { $0.waitID == id }) {
+            pendingLeadNotices.removeAll { $0 == notice }
+            noteTaken(notice)
         }
     }
 
