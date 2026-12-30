@@ -204,21 +204,23 @@ extension OnboardingChecklistViewTests {
         let column = try XCTUnwrap(typed.first)
         waitUntil("the terminal's shell") { column.pty?.shellPID != nil }
         let shellPID = try XCTUnwrap(column.pty?.shellPID)
-        func notice(front: pid_t) {
-            shell.noticeInstalledAgent(snapshot: ProcessSnapshot(entries: [
+        func snapshot(front: pid_t) -> ProcessSnapshot {
+            ProcessSnapshot(entries: [
                 .init(pid: shellPID, parentPID: 1, processGroupID: shellPID, terminalForegroundProcessGroupID: front,
                       name: "zsh", startedAt: 0, arguments: ["-zsh"]),
                 .init(pid: 999_999, parentPID: shellPID, processGroupID: 999_999, terminalForegroundProcessGroupID: front,
                       name: "gh", startedAt: 0, arguments: ["gh"])
-            ]))
+            ])
         }
-        notice(front: shellPID)
-        notice(front: 999_999)
-        shell.install(.gitHub)
-        XCTAssertEqual(typed.count, 1, "it waits for the user there")
-        notice(front: shellPID)
-        shell.install(.gitHub)
+        shell.install(.gitHub, snapshot: snapshot(front: shellPID))
+        XCTAssertEqual(typed.count, 1, "its line may still wait for the shell")
+        shell.noticeInstalledAgent(snapshot: snapshot(front: 999_999))
+        shell.install(.gitHub, snapshot: snapshot(front: 999_999))
+        XCTAssertEqual(typed.count, 1, "gh waits for the user there")
+        shell.install(.gitHub, snapshot: snapshot(front: shellPID))
         XCTAssertEqual(typed.count, 2)
+        shell.install(.gitHub, snapshot: snapshot(front: shellPID))
+        XCTAssertEqual(typed.count, 2, "the new terminal hasn't run yet")
     }
 }
 

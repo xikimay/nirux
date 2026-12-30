@@ -109,12 +109,14 @@ extension NiruxShellView {
 
     /// Runs `installer` in a workspace of its own at the home folder, in
     /// General (no repository), in front. Pressed again, goes back to that
-    /// terminal without running it again. Closed, or seen back at its prompt,
-    /// the next press starts afresh (a failed download, a cancelled sign-in). An agent starts there once installed, to sign in, and
-    /// Getting Started looks again then (`noticeInstalledAgent`).
-    func install(_ installer: OnboardingInstaller) {
+    /// terminal without running it again. Closed, or back at its prompt after
+    /// it ran, the next press starts afresh (a failed download, a cancelled
+    /// sign-in). An agent starts there once installed, to sign in, and Getting
+    /// Started looks again then (`noticeInstalledAgent`).
+    func install(_ installer: OnboardingInstaller, snapshot: ProcessSnapshot = ProcessSnapshot()) {
         let key = installer.rawValue as NSString
         if let column = installTerminals.object(forKey: key), !column.isClosing,
+           !(startedInstalls.contains(column) && Self.isAtPrompt(column, snapshot: snapshot) == true),
            let workspace = workspaces.first(where: { !$0.isClosing && $0.columns.contains { $0 === column } }),
            let index = workspace.columns.firstIndex(where: { $0 === column }) {
             openWorkspace(id: workspace.id)
@@ -129,18 +131,15 @@ extension NiruxShellView {
         sideEffects.launchAgent(column, installer.command(environment: ProcessInfo.processInfo.environment), installer.agent, nil)
     }
 
+    /// Nil when `snapshot` doesn't hold its shell.
+    private static func isAtPrompt(_ column: ColumnState, snapshot: ProcessSnapshot) -> Bool? {
+        column.pty.flatMap { pty in pty.foregroundInstance(snapshot: snapshot).map { $0.pid == pty.shellPID } }
+    }
+
     /// An installer's terminal runs its agent: Getting Started looks again.
-    /// One back at its prompt after it ran something is done with.
     func noticeInstalledAgent(snapshot: ProcessSnapshot) {
-        for installer in OnboardingInstaller.allCases {
-            guard let pty = installTerminals.object(forKey: installer.rawValue as NSString)?.pty,
-                  let front = pty.foregroundInstance(snapshot: snapshot)?.pid else { continue }
-            if front != pty.shellPID {
-                runningInstalls.insert(installer)
-            } else if runningInstalls.remove(installer) != nil {
-                installTerminals.removeObject(forKey: installer.rawValue as NSString)
-            }
-        }
+        let terminals = OnboardingInstaller.allCases.compactMap { installTerminals.object(forKey: $0.rawValue as NSString) }
+        for column in terminals where Self.isAtPrompt(column, snapshot: snapshot) == false { startedInstalls.add(column) }
         let started = OnboardingInstaller.allCases.filter {
             $0.agent != nil && installTerminals.object(forKey: $0.rawValue as NSString)?.pty?.runningAgent(snapshot: snapshot) != nil
         }
