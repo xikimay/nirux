@@ -823,9 +823,11 @@ extension NiruxShellView {
             let isLate = isClaudeAtRest && now - (enteredAt ?? pastedAt) >= pty.enterPatience
             if enteredAt == nil || isShown && isLate && now + pty.enterPatience < limit {
                 let snapshot = readsProcesses()
-                guard isOpen(snapshot), !PtySession.sessionRecord(of: process).showsWait(of: process), pty.lastDraftInputAt <= enteredAt ?? typedAt,
-                      pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot) else { return end }
-                if hasHooks, isWhole == true, isShown || isLate {
+                let mayPress = isOpen(snapshot) && !PtySession.sessionRecord(of: process).showsWait(of: process)
+                    && pty.lastDraftInputAt <= enteredAt ?? typedAt && pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot)
+                // The Enter that went in may be what changed it.
+                guard mayPress || enteredAt != nil else { return end }
+                if mayPress, hasHooks, isWhole == true, isShown || isLate {
                     guard pty.submitPastedPrompt(keepingInFront: process, isAgain: enteredAt != nil) else { return end }
                     // At work, Codex says nothing of a message until it reads it (`directActivity`).
                     if isMidTurn, front.interactiveAgent == .codex { return .taken(at: pty.lastInputAt) }

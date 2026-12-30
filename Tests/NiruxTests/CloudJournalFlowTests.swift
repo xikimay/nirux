@@ -6118,6 +6118,28 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    /// Slow, it may tell of the prompt before it clears its box.
+    func testAMessageClaudeIsSlowToClearIsDelivered() throws {
+        try withClaudeAtWork { turn in
+            try rest(turn)
+            turn.pty.enterPatience = 60
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
+            turn.cloud.directText = Self.text
+            enters(turn)
+            try submit(turn)
+            let (read, looks) = (turn.shell.readsProcesses, OSAllocatedUnfairLock(initialState: 0))
+            turn.shell.readsProcesses = {
+                looks.withLock { $0 += 1 }
+                return read()
+            }
+            turn.pty.enterPatience = 0
+            turn.harness.waitUntil("looks at its old box") { looks.withLock { $0 } > 1 }
+            try say(WorkingClaude.working + WorkingClaude.screen(), turn)
+            poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
+            XCTAssertEqual(turn.received.count { $0 == "\n" }, 1)
+        }
+    }
+
     /// A terminal that stops answering, once the Enter is in or before it at rest, is waited for.
     func testABusyTerminalIsWaitedFor() throws {
         for isEntered in [true, false] {
