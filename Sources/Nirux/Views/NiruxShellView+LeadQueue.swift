@@ -83,11 +83,6 @@ extension NiruxShellView {
         if let board, let loaded = board.loaded { return respond(loaded, board.sections) }
         guard let store = BoardConfigStore(spaceID: space.id) else { return answer("Open Board Settings to configure a repository.", true) }
         let anchors = space.anchors
-        MergeQueueDriver.runOffMain({
-            let loaded = store.load()
-            let needsRemotes = loaded.entries.contains { $0.slot == .legacy } && BoardSections.repositoryAnchors(anchors).count > 1
-            let context = needsRemotes ? BoardSections.readContext(anchors: anchors) : BoardSections.Context(anchors: anchors)
-            return (loaded, BoardSections.sections(loaded.entries, context: context))
-        }, then: { respond($0.0, $0.1) })
+        MergeQueueDriver.runOffMain({ BoardSections.read(store, anchors: anchors) }, then: { respond($0.loaded, $0.sections) })
     }
 }

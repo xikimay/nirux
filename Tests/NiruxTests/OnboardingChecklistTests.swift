@@ -173,26 +173,44 @@ final class OnboardingChecklistTests: XCTestCase {
     }
 
     func testMissingCommandLineToolsAddAStep() {
-        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "Skills installed", "Status hooks installed"])
+        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "GitHub connected", "Skills installed", "Status hooks installed"])
         let missing = checklist(tools: InstallTools(commandLineTools: false))
         XCTAssertEqual(missing.rows[1].title, "Install Apple's command line tools")
         XCTAssertEqual(missing.rows[1].controls.first, .button("Install Tools", .install(.commandLineTools)))
         XCTAssertFalse(missing.isComplete, "no \"You're all set\" over an open step")
     }
 
+    /// A project may do without GitHub: its row offers, and holds nothing back.
+    func testGitHubIsOfferedAndOptional() {
+        let missing = checklist(tools: InstallTools(homebrew: true, gitHub: .missing))
+        XCTAssertEqual(missing.gitHubRow.controls, [.button("Connect", .install(.gitHub))])
+        XCTAssertEqual(
+            checklist(tools: InstallTools(gitHub: .missing)).gitHubRow.controls, [.link("Homebrew ↗", OnboardingChecklist.homebrewURL)],
+            "gh comes from Homebrew"
+        )
+        let signedOut = checklist(tools: InstallTools(gitHub: .signedOut))
+        XCTAssertEqual(signedOut.gitHubRow.controls, [.button("Sign In", .install(.gitHub))], "another account's Homebrew may have installed it")
+        XCTAssertEqual([missing, signedOut].map(\.gitHubRow.mark), [.off, .off])
+        XCTAssertEqual([missing, signedOut].map(\.isComplete), [true, true])
+    }
+
     func testInstallToolsAreReadFromTheFileSystem() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
         defer { try? FileManager.default.removeItem(atPath: root) }
-        func locate() -> InstallTools {
-            InstallTools.locate(home: root + "/home", path: root + "/bin", developerFolder: root + "/CommandLineTools")
+        func locate(gh: String? = nil, environment: [String: String] = [:]) -> InstallTools {
+            InstallTools.locate(
+                home: root + "/home", path: root + "/bin", developerFolder: root + "/CommandLineTools", gitHubCLI: gh, environment: environment
+            )
         }
-        XCTAssertEqual(locate(), InstallTools(commandLineTools: false, homebrew: false))
+        XCTAssertEqual(locate(), InstallTools(commandLineTools: false, homebrew: false, gitHub: .missing))
+        XCTAssertEqual(locate(gh: "/opt/homebrew/bin/gh").gitHub, .signedOut)
+        XCTAssertEqual(locate(gh: "/opt/homebrew/bin/gh", environment: ["GH_TOKEN": "token"]).gitHub, .signedIn)
         for file in ["/CommandLineTools/usr/bin/git", "/bin/brew"] {
             let path = root + file
             try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data(), attributes: [.posixPermissions: 0o755]))
         }
-        XCTAssertEqual(locate(), InstallTools(commandLineTools: true, homebrew: true))
+        XCTAssertEqual(locate(), InstallTools(commandLineTools: true, homebrew: true, gitHub: .missing))
     }
 
     func testFoundAgentsNameWhatWasFound() {

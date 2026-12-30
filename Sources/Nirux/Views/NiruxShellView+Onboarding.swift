@@ -155,7 +155,8 @@ extension InstallTools {
     /// for this one, even with its folders open to a group: its locks stay
     /// its owner's.
     static func locate(
-        home: String, path: String = Shell.effectivePath, developerFolder: String = selectedDeveloperFolder, files: FileManager = .default
+        home: String, path: String = Shell.effectivePath, developerFolder: String = selectedDeveloperFolder, files: FileManager = .default,
+        gitHubCLI: String? = GitHub.CLI.installedPath(), environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> InstallTools {
         let brew = AgentCLILocator.executable(named: "brew", in: AgentCLILocator.searchDirectories(path: path, home: home))
         let isOwnFolder = { (folder: String) in
@@ -164,7 +165,9 @@ extension InstallTools {
         }
         return InstallTools(
             commandLineTools: AgentCLILocator.isExecutableFile(developerFolder + "/usr/bin/git"),
-            homebrew: brew.map { isOwnFolder(($0 as NSString).deletingLastPathComponent) } ?? false
+            homebrew: brew.map { isOwnFolder(($0 as NSString).deletingLastPathComponent) } ?? false,
+            gitHub: gitHubCLI == nil ? .missing
+                : NiruxShellView.gitHubCLISignedIn(environment: environment, home: home) ? .signedIn : .signedOut
         )
     }
 }

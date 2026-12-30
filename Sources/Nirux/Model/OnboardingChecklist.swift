@@ -17,7 +17,10 @@ struct AgentCLIAvailability: Hashable, Sendable {
     var agyPath: String?
     var grokPath: String?
 
-    var anyFound: Bool { claudePath != nil || codexPath != nil || agyPath != nil || grokPath != nil }
+    var found: [CodingAgent] {
+        [(CodingAgent.claude, claudePath), (.codex, codexPath), (.agy, agyPath), (.grok, grokPath)].compactMap { $0.1 == nil ? nil : $0.0 }
+    }
+    var anyFound: Bool { !found.isEmpty }
 }
 
 /// The bundled agent skills compared with the copies on disk.
@@ -48,12 +51,18 @@ struct AgentHooksStatus: Hashable, Sendable {
     var anyInstalled: Bool { claude || codex }
 }
 
+/// The gh Nirux reads GitHub with.
+enum GitHubCLIStatus: Hashable, Sendable {
+    case missing, signedOut, signedIn
+}
+
 /// What the Install buttons depend on.
 struct InstallTools: Hashable, Sendable {
     /// Xcode or its command line tools: git works.
     var commandLineTools = true
     /// Homebrew, which installs Codex.
     var homebrew = false
+    var gitHub = GitHubCLIStatus.signedIn
 }
 
 /// What the first-launch checklist shows. Every field is read from disk, so
@@ -65,8 +74,9 @@ struct OnboardingChecklist: Hashable {
     var tools = InstallTools()
 
     /// The steps the user can act on from the checklist. Hooks install
-    /// themselves at launch (or can't be fixed from here) and shortcuts are
-    /// only for reading, so neither holds completion back.
+    /// themselves at launch (or can't be fixed from here), shortcuts are only
+    /// for reading, and a project may do without GitHub: none holds
+    /// completion back.
     var isComplete: Bool { agents.anyFound && skills == .installed && tools.commandLineTools }
 
     /// State recorded when the user closes the checklist.
