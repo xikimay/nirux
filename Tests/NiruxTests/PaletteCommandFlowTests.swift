@@ -1459,7 +1459,13 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let launch = try XCTUnwrap(harness.agentLaunches.last)
             XCTAssertTrue(launch.hasPrefix("command codex") && launch.hasSuffix(TaskSuggestion.setUpNirux.description.shellQuoted), launch)
 
-            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability() }
+            shell.sideEffects.installedAgents = { _ in AgentCLIAvailability(claudePath: "/bin/claude") }
+            let standings = PlanFixture.standings([.init(.claude, used: 100), .init(.codex, used: 10)], now: Date().timeIntervalSince1970)
+            shell.usageWindowQuota = { (standings, "") }
+            shell.changeSpaceDefaults(spaceID: space) { $0.continueAtPlanLimit = true }
+            harness.runPaletteCommand("Set Up Nirux")
+            XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).hasPrefix("command codex"), "Claude's limit is full")
+
             shell.changeSpaceDefaults(spaceID: space) { $0.agent = .agy }
             harness.runPaletteCommand("Set Up Nirux")
             XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).hasPrefix("command agy"), "the one the space names, found or not")

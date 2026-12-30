@@ -117,9 +117,12 @@ extension NiruxShellView {
         completion: @escaping @MainActor @Sendable (NewTaskPanel.Outcome) -> Void
     ) {
         if task == .setUpNirux {
-            setUpNirux(
-                with: project.agent, inSpace: openingSpace(of: project.repository, fromSpace: project.spaceID), folder: project.repository.folder
-            )
+            let repository = project.repository
+            guard NiruxURLRequest.directoryExists(repository.folder) else { return completion(.failed("“\(repository.name)” is gone.")) }
+            guard let space = openingSpace(of: repository, fromSpace: project.spaceID) else {
+                return completion(.failed(Self.anchorsLockedMessage))
+            }
+            setUpNirux(with: project.agent, inSpace: space, folder: repository.folder)
             return completion(.opened)
         }
         let suggested = NewTask.suggestedBranch(description: task.description, templateName: nil)

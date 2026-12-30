@@ -5,13 +5,15 @@ extension NiruxShellView {
     /// "Set Up Nirux", for the space on screen, with its agent for new tasks,
     /// else one this Mac has; without any, Getting Started, which installs one.
     func setUpNirux() {
+        let defaults = SpaceDefaultsStore.defaults(forSpace: activeProfileID)
+        let usual = agentForNewTasks(defaults)
+        // The space's choice, or its plan limit's: taken as it is, since the locator misses an agent
+        // only the shell's startup files find.
+        let isChosen = defaults.agent != nil || usual != defaults.taskAgent
         let snapshot = ProcessSnapshot()
-        // The locator misses those only the shell's startup files find: the space names one, or it runs here.
         let agents = sideEffects.installedAgents(sideEffects.homeDirectory()).found
-            + [SpaceDefaultsStore.defaults(forSpace: activeProfileID).agent].compactMap(\.self)
             + workspaces.flatMap(\.columns).compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }
-        let usual = defaultTaskAgent(forSpace: activeProfileID)
-        guard let agent = agents.contains(usual) ? usual : agents.first else { return showOnboardingChecklist() }
+        guard let agent = isChosen || agents.contains(usual) ? usual : agents.first else { return showOnboardingChecklist() }
         setUpNirux(with: agent, inSpace: activeProfileID)
     }
 

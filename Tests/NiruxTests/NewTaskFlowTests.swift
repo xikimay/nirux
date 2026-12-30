@@ -867,6 +867,12 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("its first tasks") { !hello.taskRows.isEmpty }
             for row in hello.taskRows where row.suggestion != .setUpNirux { row.checkbox.performClick(nil) }
             XCTAssertEqual(shell.profiles.map(\.id), spaces, "no new space before Launch")
+
+            try FileManager.default.moveItem(atPath: harness.repo, toPath: harness.repo + "-moved")
+            hello.launchButton.performClick(nil)
+            XCTAssertEqual(hello.message.stringValue, "“repo” is gone.")
+            XCTAssertEqual(harness.agentLaunches, [])
+            try FileManager.default.moveItem(atPath: harness.repo + "-moved", toPath: harness.repo)
             hello.launchButton.performClick(nil)
             harness.waitUntil("the screen gone") { shell.firstRunHello == nil }
             XCTAssertEqual(harness.agentLaunches.count, 1)
