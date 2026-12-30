@@ -306,10 +306,6 @@ final class NiruxShellView: NSView {
     ) -> Void = { PRDetect.fetchAsync(branch: $0, cwd: $1, startFolder: $2, knownContext: $3, completion: $4) }
     /// How a run an agent waits for, or a pull request no workspace is on, is read by its url; tests answer for it.
     var fetchAsked: @Sendable (_ url: String) -> ChecksAsk.Read? = { ChecksAsk.Read(at: $0) }
-    /// The repositories an agent in `folder` of a space may have read for it; tests answer for them.
-    var fetchSpaceRemotes: @Sendable (_ folder: String, _ space: String) -> [GitHubRepository] = {
-        CIStatusTool.spaceRemotes(folder: $0, space: $1, stateDirectory: Persistence.stateDirectory)
-    }
     /// A Lead's tasks waiting to be proposed in the New sheet, one sheet at
     /// a time, and the timer that shows the next once no sheet is up.
     var pendingLeadProposals: [LeadProposal] = []

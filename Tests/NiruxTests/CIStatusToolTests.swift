@@ -324,10 +324,14 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(last?["head"] as? String, Self.pushed)
         XCTAssertEqual(last?["shownHead"] as? String, Self.head)
 
+        // The first read took longer than the wait.
+        let slow = World(pullRequests: [], runViews: [7: Self.run("in_progress", [("test", "in_progress", "", 1)])], runReadTime: 5)
+        XCTAssertTrue(call(["run": 7, "wait": 1], slow, context: app.context).text.contains("\nNoted.\n"))
+
         // Read once, and with nothing pending: nothing to take over.
         _ = call([:], running, context: app.context)
         _ = call(["wait": 45], World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, conclusion: "SUCCESS")])]), context: app.context)
-        XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
+        XCTAssertEqual(app.asked.withLock { $0 }.count, 3)
     }
 
     /// The Lead or a task's agent, a pull request or a run: the call never
@@ -449,15 +453,15 @@ final class CIStatusToolTests: XCTestCase {
         }
     }
 
-    /// The remotes of the agent's folder and of its space's repositories,
-    /// whatever another space holds.
+    /// The remotes of the agent's folder and of its space's repositories, and
+    /// what `gh repo set-default` chose, whatever another space holds.
     func testASpacesRepositoriesAreThoseItsRemotesName() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ci-space-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         func repository(_ name: String, remote: String) throws -> URL {
             let folder = root.appendingPathComponent(name)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for arguments in [["init", "-q"], ["remote", "add", "origin", remote]] {
+            for arguments in [["init", "-q"], ["remote", "add", "origin", remote], ["config", "remote.origin.gh-resolved", "acme/" + name]] {
                 XCTAssertEqual(WorktreeCleanup.git(arguments, in: folder.path, tools: .installed).status, 0)
             }
             return folder
@@ -473,7 +477,8 @@ final class CIStatusToolTests: XCTestCase {
             workingDirectory: own.path, environment: ["NIRUX_PROFILE_ID": "space"], stateDirectory: root, claudeProjects: root
         )
         XCTAssertEqual(Set(CIStatusTool.spaceRemotes(context)), [
-            GitHubRepository(host: "github.example.com", owner: "acme", name: "widgets"), GitHubRepository(owner: "acme", name: "gears")
+            GitHubRepository(host: "github.example.com", owner: "acme", name: "widgets"), GitHubRepository(owner: "acme", name: "gears"),
+            GitHubRepository(owner: "acme", name: "sibling")
         ])
     }
 

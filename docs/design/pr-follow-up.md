@@ -133,8 +133,7 @@ to do.
 - **Which pull requests:** any `ci_status` reads. A workspace on it reads it.
   Without one (a merge train's own, one just opened, a task archived since),
   Nirux reads it by its url, and gives it up as it does a run
-  (`PRFollowUpCenter.reads`), once it checked itself that the repository is one
-  of the agent's folder or space. Until 2026-12-30 it refused those, and a Lead
+  (`PRFollowUpCenter.reads`). Until 2026-12-30 it refused those, and a Lead
   stayed awake for its trains.
 - **Every ask ends in one line:** how the checks ended, passed or failed; that
   none started after 5 minutes; that the pull request merged or closed; or,

@@ -58,7 +58,6 @@ final class ChecksAskFlowTests: XCTestCase {
             column.onAgentAttention = { _ in }
             harness.waitUntil("its claude") { column.pty?.runningAgent(snapshot: harness.shownReading()) == .claude }
             shell.fetchAsked = { _ in nil }
-            shell.fetchSpaceRemotes = { _, _ in [MQ.widgets] }
             shell.refreshGitContextNow(for: task)
             harness.waitUntil("its branch") { task.gitBranch != nil }
             // The pull request is of the worktree's branch: the Lead's checkout has none.
@@ -129,10 +128,6 @@ final class ChecksAskFlowTests: XCTestCase {
             try hook(.sessionStart)
             try hook(.userPromptSubmit)
             XCTAssertTrue(try asker.call(["url": "https://github.com/acme/widgets", "head": Self.first]).isError, "no pull request's")
-            for (key, path) in [("url", "pull/7"), ("run", "actions/runs/7")] {
-                let refused = try asker.call([key: "https://github.example.com/acme/secrets/" + path, "head": Self.first])
-                XCTAssertTrue(refused.isError && refused.text.hasPrefix("github.example.com/acme/secrets is no remote of"), refused.text)
-            }
             XCTAssertTrue(try ask(Self.first))
             XCTAssertTrue(shell.awaitedWorkspaceIDs.contains(task.id), "read at the hot cadence")
             read("the running check") { task.prInfo?.ciStatus == "PENDING" }
@@ -429,6 +424,27 @@ final class ChecksAskFlowTests: XCTestCase {
             }
             try waitForLine("PR #7 (open) at aaaaaaa: 1 failed. ci_status with pull_request \(Self.url) says why.")
             XCTAssertEqual(claude.input.components(separatedBy: "[Nirux Mission]").count - 1, 3)
+        }
+    }
+
+    /// Its own pull request, read by its url before its workspace shows it.
+    func testNoRoundFollowsAFailureItsAgentWasToldOf() throws {
+        try withAsker { asker in
+            let (harness, shell, task) = (asker.harness, asker.harness.shell, asker.task)
+            shell.fetchPullRequest = { _, _, _, _, done in done(.failure) }
+            let head = try XCTUnwrap(task.gitContext?.identity.head)
+            let failed = try XCTUnwrap(Self.pullRequest(7, conclusion: "FAILURE", head: head))
+            shell.fetchAsked = { _ in .pullRequest(failed) }
+            try asker.hook(.sessionStart)
+            try asker.hook(.userPromptSubmit)
+            XCTAssertFalse(try asker.call(["url": Self.url, "head": head]).isError)
+            try asker.hook(.stop)
+            harness.waitUntil("its line") {
+                shell.refreshAsked(now: Date().timeIntervalSince1970 + 600)
+                shell.tellAskers()
+                return asker.claude.input.contains("1 failed. ci_status with pull_request \(Self.url) says why.")
+            }
+            XCTAssertEqual(shell.prFollowUpCenter.file.value.pullRequests[Self.url]?.userFailures, [PRFollowUp.failureSignature(failed)])
         }
     }
 

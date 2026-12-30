@@ -36,7 +36,7 @@ enum CIStatusTool {
         /// The commit a branch was last pushed as.
         var pushed: @Sendable (_ folder: String, _ branch: String) -> String?
         /// The repositories the remotes of the agent's folder, and of its
-        /// space's repositories, name.
+        /// space's repositories, name, and those gh takes as their base.
         var remotes: @Sendable (NiruxMCPServer.Context) -> [GitHubRepository]
         var sleep: @Sendable (TimeInterval) -> Void
         var now: @Sendable () -> TimeInterval
@@ -93,16 +93,14 @@ enum CIStatusTool {
     }
 
     static func spaceRemotes(_ context: NiruxMCPServer.Context) -> [GitHubRepository] {
-        spaceRemotes(folder: context.workingDirectory, space: context.workspaceSpaceID, stateDirectory: context.stateDirectory)
-    }
-
-    /// Runs git: off the main thread.
-    static func spaceRemotes(folder: String, space: String?, stateDirectory: URL) -> [GitHubRepository] {
-        let anchors = space.map { ProjectStore.anchors(ofSpace: $0, stateDirectory: stateDirectory) } ?? []
-        let folders = [folder] + BoardSections.repositoryAnchors(anchors).compactMap(BoardSections.commonDir)
+        let anchors = context.workspaceSpaceID.map { ProjectStore.anchors(ofSpace: $0, stateDirectory: context.stateDirectory) } ?? []
+        let folders = [context.workingDirectory] + BoardSections.repositoryAnchors(anchors).compactMap(BoardSections.commonDir)
         return folders.flatMap { folder in
             let listing = WorktreeCleanup.git(["remote", "-v"], in: folder, tools: .installed, timeout: 10)
-            return listing.status == 0 ? ProjectBoard.parseRemotes(listing.stdout) : []
+            let base: GitHubRepository? = if case .gitHub(let repository, _) = GitHubBaseRemote.read(at: folder) {
+                GitHubRepository(remoteURL: "https://\(GitHub.host)/\(repository)")
+            } else { nil }
+            return (listing.status == 0 ? ProjectBoard.parseRemotes(listing.stdout) : []) + (base.map { [$0] } ?? [])
         }.map { SSHHostAlias.resolve($0.host) == true ? GitHubRepository(owner: $0.owner, name: $0.name) : $0 }
     }
 
@@ -171,7 +169,7 @@ enum CIStatusTool {
         }
         let named = given["pull_request"].flatMap { Named($0, url: CIFailure.pullRequest(url:)) }
         guard named != nil || given["pull_request"] == nil else { return refused("pull_request must be a pull request's url, or its number.") }
-        if let refusal = named?.repository.flatMap({ elsewhere($0, remotes: effects.remotes(context), gh: effects.gh) }) { return refused(refusal) }
+        if let refusal = named?.repository.flatMap({ elsewhere($0, context: context, effects: effects) }) { return refused(refusal.text) }
         let checkout = effects.checkout(folder)
         let first: Found
         switch named.map({ view($0, checkout: checkout, in: folder, gh: effects.gh) }) ?? own(checkout, in: folder, gh: effects.gh) {
@@ -229,16 +227,15 @@ enum CIStatusTool {
         while goesOn: (Read, _ elapsed: TimeInterval) -> Bool, handOver: (Read) -> String?, readAgain: (Read) -> Result<Read, Refusal>
     ) -> Waited<Read> {
         var elapsed: TimeInterval { effects.now() - start }
-        var (last, readAt, failure, said) = (first, TimeInterval(0), String?.none, String?.none)
-        while elapsed < TimeInterval(seconds), goesOn(last, elapsed) {
-            said = handOver(last)
-            let left = TimeInterval(seconds) - elapsed
-            guard said == nil, left > 0 else { break }
-            effects.sleep(min(pollInterval, left))
+        var (last, readAt, failure) = (first, TimeInterval(0), String?.none)
+        var said = seconds > 0 && goesOn(first, 0) ? handOver(first) : nil
+        while said == nil, elapsed < TimeInterval(seconds), goesOn(last, elapsed) {
+            effects.sleep(min(pollInterval, TimeInterval(seconds) - elapsed))
             switch readAgain(last) {
             case .success(let next): (last, readAt, failure) = (next, elapsed, nil)
             case .failure(let refusal): failure = refusal.text
             }
+            if elapsed < TimeInterval(seconds), goesOn(last, elapsed) { said = handOver(last) }
         }
         return Waited(
             last: last, said: said, seconds: seconds > 0 ? Int(elapsed.rounded()) : nil,
@@ -273,13 +270,14 @@ enum CIStatusTool {
 
     /// gh reads with the user's account, outside the agent's sandbox. A
     /// remote may still have the name its repository had before.
-    static func elsewhere(_ repository: String, remotes: [GitHubRepository], gh: GitHub.CLI.Runner) -> String? {
+    private static func elsewhere(_ repository: String, context: NiruxMCPServer.Context, effects: Effects) -> Refusal? {
+        let remotes = effects.remotes(context)
         if let named = GitHubRepository(remoteURL: "https://" + repository),
-           remotes.contains(named) || Set(remotes).contains(where: { $0.host == named.host && currentName(of: $0, gh: gh) == named }) {
+           remotes.contains(named) || Set(remotes).contains(where: { $0.host == named.host && currentName(of: $0, gh: effects.gh) == named }) {
             return nil
         }
-        return "\(repository) is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
-            + "the user's account, so it opens no other repository for an agent."
+        return Refusal(text: "\(repository) is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
+            + "the user's account, so it opens no other repository for an agent.")
     }
 
     // MARK: - A run
@@ -287,9 +285,7 @@ enum CIStatusTool {
     private static func callRun(
         _ named: Named, wait: Int, start: TimeInterval, context: NiruxMCPServer.Context, effects: Effects
     ) -> Result<String, Refusal> {
-        func elsewhere(_ repository: String) -> Refusal? {
-            Self.elsewhere(repository, remotes: effects.remotes(context), gh: effects.gh).map { Refusal(text: $0) }
-        }
+        func elsewhere(_ repository: String) -> Refusal? { Self.elsewhere(repository, context: context, effects: effects) }
         func read(_ id: Int, in repository: String?) -> Result<RunRead, Refusal> {
             output(RunRead.arguments(id: id, repository: repository), in: context.workingDirectory, gh: effects.gh)
                 .flatMap { RunRead(fromRunView: $0).map(Result.success) ?? .failure(unreadable) }
