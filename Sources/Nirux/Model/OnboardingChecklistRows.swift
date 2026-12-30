@@ -17,8 +17,12 @@ enum OnboardingInstaller: String, CaseIterable, Sendable {
     case claude
     case codex
     case commandLineTools
+    /// The GitHub CLI where Nirux looks for it (`GitHub.CLI.candidates`),
+    /// installed first when it isn't there.
+    case gitHub
 
-    var command: String {
+    /// `environment`: Nirux's own.
+    func command(environment: [String: String]) -> String {
         switch self {
         // Where the native installer puts it, before PATH has it; nothing
         // after a failed download.
@@ -26,6 +30,12 @@ enum OnboardingInstaller: String, CaseIterable, Sendable {
             "curl -fsSL https://claude.ai/install.sh | bash && [ -x ~/.local/bin/claude ] && ~/.local/bin/claude"
         case .codex: "brew install --cask codex && codex"
         case .commandLineTools: "xcode-select --install"
+        // A variable the shell's startup files alone set would sign in where
+        // Nirux doesn't look, or refuse to.
+        case .gitHub:
+            "[ -x /opt/homebrew/bin/gh ] || [ -x /usr/local/bin/gh ] || brew install gh && env "
+                + ["GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "XDG_CONFIG_HOME"].filter { environment[$0] == nil }.map { "-u \($0) " }.joined()
+                + "gh auth login --hostname github.com"
         }
     }
 
@@ -34,12 +44,18 @@ enum OnboardingInstaller: String, CaseIterable, Sendable {
         switch self {
         case .claude: .claude
         case .codex: .codex
-        case .commandLineTools: nil
+        case .commandLineTools, .gitHub: nil
         }
     }
 
     /// Its terminal's workspace.
-    var title: String { agent?.productName ?? "Command line tools" }
+    var title: String {
+        switch self {
+        case .claude, .codex: agent?.productName ?? rawValue
+        case .commandLineTools: "Command line tools"
+        case .gitHub: "GitHub"
+        }
+    }
 }
 
 /// One step of the checklist as the card renders it. Kept free of AppKit so
@@ -48,7 +64,7 @@ struct OnboardingChecklistRow: Equatable {
     enum Mark: Equatable {
         case done
         case todo
-        /// Not done, and nothing the user needs to do from here.
+        /// Not done, and nothing waits for it.
         case off
     }
 
@@ -70,9 +86,10 @@ struct OnboardingChecklistRow: Equatable {
 extension OnboardingChecklist {
     static let claudeProjectURL = URL(string: "https://github.com/anthropics/claude-code")!
     static let codexProjectURL = URL(string: "https://github.com/openai/codex")!
+    static let homebrewURL = URL(string: "https://brew.sh")!
     static let hooksDocumentationURL = URL(string: "https://github.com/xikimay/nirux#agent-status-hooks")!
 
-    var rows: [OnboardingChecklistRow] { [agentRow] + [commandLineToolsRow].compactMap { $0 } + [skillsRow, hooksRow] }
+    var rows: [OnboardingChecklistRow] { [agentRow] + [commandLineToolsRow].compactMap { $0 } + [gitHubRow, skillsRow, hooksRow] }
 
     var agentRow: OnboardingChecklistRow {
         switch (agents.claudePath, agents.codexPath) {
@@ -128,6 +145,26 @@ extension OnboardingChecklist {
             detail: "Includes Git for tasks. macOS asks before installing.",
             controls: [.button("Install Tools", .install(.commandLineTools)), .action("Check again", .checkAgain)]
         )
+    }
+
+    var gitHubRow: OnboardingChecklistRow {
+        let purpose = "Nirux shows your pull requests and their checks."
+        switch tools.gitHub {
+        case .signedIn:
+            return OnboardingChecklistRow(mark: .done, title: "GitHub account found", detail: purpose, controls: [])
+        case .signedOut:
+            return OnboardingChecklistRow(
+                mark: .off, title: "Sign in to GitHub", detail: "Optional. \(purpose) Sign In runs gh auth login in a terminal.",
+                controls: [.button("Sign In", .install(.gitHub))]
+            )
+        case .missing(let canInstall):
+            return OnboardingChecklistRow(
+                mark: .off, title: "Connect GitHub",
+                detail: "Optional. \(purpose) " + (canInstall ? "Connect installs the GitHub CLI in a terminal, then signs you in."
+                    : "It needs the GitHub CLI, from Homebrew."),
+                controls: [canInstall ? .button("Connect", .install(.gitHub)) : .link("Homebrew ↗", Self.homebrewURL)]
+            )
+        }
     }
 
     var skillsRow: OnboardingChecklistRow {

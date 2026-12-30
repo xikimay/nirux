@@ -155,7 +155,7 @@ final class OnboardingChecklistViewTests: XCTestCase {
         shell.handleOnboardingAction(.install(.claude))
         let install = try XCTUnwrap(shell.activeWorkspace)
         let column = try XCTUnwrap(typed.last?.0)
-        XCTAssertEqual(typed.last?.1, OnboardingInstaller.claude.command)
+        XCTAssertEqual(typed.last?.1, OnboardingInstaller.claude.command(environment: [:]))
         XCTAssertEqual(hooksWritten, 1, "the hooks are there before its agent first runs")
         XCTAssertEqual(install.title, "Claude Code")
         XCTAssertEqual(install.cwd, shell.sideEffects.homeDirectory(), "not in the task on screen")
@@ -191,6 +191,36 @@ final class OnboardingChecklistViewTests: XCTestCase {
         shell.noticeInstalledAgent(snapshot: snapshot(front: "2.1.334"))
         XCTAssertNotEqual(shell.sidebar.onboardingChecklist, stale, "Getting Started looked again")
         XCTAssertNil(shell.installTerminals.object(forKey: "claude"))
+    }
+}
+
+extension OnboardingChecklistViewTests {
+    func testACancelledSignInRunsAgainOnceItsShellIsBack() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        var typed: [ColumnState] = []
+        shell.sideEffects.runAgentLaunch = { column, _, _, _, _, _ in typed.append(column) }
+        shell.install(.gitHub)
+        let column = try XCTUnwrap(typed.first)
+        waitUntil("the terminal's shell") { column.pty?.shellPID != nil }
+        let shellPID = try XCTUnwrap(column.pty?.shellPID)
+        func snapshot(front: pid_t) -> ProcessSnapshot {
+            ProcessSnapshot(entries: [
+                .init(pid: shellPID, parentPID: 1, processGroupID: shellPID, terminalForegroundProcessGroupID: front,
+                      name: "zsh", startedAt: 0, arguments: ["-zsh"]),
+                .init(pid: 999_999, parentPID: shellPID, processGroupID: 999_999, terminalForegroundProcessGroupID: front,
+                      name: "gh", startedAt: 0, arguments: ["gh"])
+            ])
+        }
+        shell.install(.gitHub, snapshot: snapshot(front: shellPID))
+        XCTAssertEqual(typed.count, 1, "its line may still wait for the shell")
+        shell.noticeInstalledAgent(snapshot: snapshot(front: 999_999))
+        shell.install(.gitHub, snapshot: snapshot(front: 999_999))
+        XCTAssertEqual(typed.count, 1, "gh waits for the user there")
+        shell.install(.gitHub, snapshot: snapshot(front: shellPID))
+        XCTAssertEqual(typed.count, 2)
+        shell.install(.gitHub, snapshot: snapshot(front: shellPID))
+        XCTAssertEqual(typed.count, 2, "the new terminal hasn't run yet")
     }
 }
 

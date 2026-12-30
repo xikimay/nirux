@@ -131,11 +131,15 @@ enum NiruxMCPServer {
     /// Answered by the server itself, for an agent Nirux started.
     private static let localToolNames = searchToolNames + [FlagKnowledgeTool.name, CIStatusTool.name]
 
+    /// The app's, for every agent Nirux started, its space's team on or off.
+    private static let sharedToolNames = [KeepFactTool.name, SetupTool.name]
+    private static var sharedToolDefinitions: [[String: Any]] { [KeepFactTool.definition, SetupTool.definition] }
+
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
     /// any other Nirux workspace, and the app checks each call.
     static let toolNames: [String] = [
-        localToolNames, [KeepFactTool.name], LeadTools.names, [TaskTools.queuePullRequest], PlanTools.names, ProductTools.names, ResidentTools.names,
+        localToolNames, sharedToolNames, LeadTools.names, [TaskTools.queuePullRequest], PlanTools.names, ProductTools.names, ResidentTools.names,
         SquadTools.names,
     ].flatMap { $0 }
 
@@ -231,10 +235,10 @@ enum NiruxMCPServer {
         /// while the space's day plan is off; this server refuses those
         /// that start new work while its space's team is off.
         var appToolNames: [String] {
-            if isLead { return [KeepFactTool.name] + LeadTools.names + PlanTools.leadNames + ProductTools.names + [SquadTools.createSquad] }
+            if isLead { return sharedToolNames + LeadTools.names + PlanTools.leadNames + ProductTools.names + [SquadTools.createSquad] }
             guard isWorkspaceAgent else { return [] }
             return [
-                [KeepFactTool.name], TaskTools.callableNames, PlanTools.taskNames, ProductTools.taskNames, ResidentTools.names, SquadTools.names,
+                sharedToolNames, TaskTools.callableNames, PlanTools.taskNames, ProductTools.taskNames, ResidentTools.names, SquadTools.names,
             ].flatMap { $0 }
         }
 
@@ -242,7 +246,7 @@ enum NiruxMCPServer {
         var appToolDefinitions: [[String: Any]] {
             let listing = listing
             if isLead {
-                return [KeepFactTool.definition] + LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : [])
+                return sharedToolDefinitions + LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : [])
                     + ProductTools.leadDefinitions + [SquadTools.createDefinition]
             }
             guard isWorkspaceAgent else { return [] }
@@ -250,8 +254,8 @@ enum NiruxMCPServer {
             let own = (listing.worksOnProduct ? ProductTools.taskDefinitions : [])
                 + (listing.isResident ? ResidentTools.definitions(answering: listing.isAsked) : [])
                 + (listing.squadRole == nil ? [] : [SquadTools.sayDefinition])
-            guard hasTeam else { return [KeepFactTool.definition] + own }
-            return [KeepFactTool.definition] + TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + own
+            guard hasTeam else { return sharedToolDefinitions + own }
+            return sharedToolDefinitions + TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + own
                 + (listing.squadRole == nil ? [SquadTools.createDefinition] : [])
         }
         /// Tests shorten the Lead's calls' wait for the app.
@@ -379,7 +383,7 @@ enum NiruxMCPServer {
     /// app, which acts and answers (see LeadChannel).
     static func callAppTool(_ name: String, arguments: [String: Any], context: Context, callerThreadID: String? = nil) -> ToolResult {
         // An agent started while the team was on still lists them.
-        let needsNoTeam = [KeepFactTool.name, SquadTools.say] + ResidentTools.names + ProductTools.taskNames
+        let needsNoTeam = sharedToolNames + [SquadTools.say] + ResidentTools.names + ProductTools.taskNames
         if !context.isLead, !needsNoTeam.contains(name), !context.hasTeam,
            !TaskTools.followUpNames.contains(name) || LeadTools.isSpaceCall(name, arguments) {
             return ToolResult(text: teamOffAnswer(name), isError: true)

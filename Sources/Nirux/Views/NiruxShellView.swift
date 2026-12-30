@@ -221,6 +221,8 @@ final class NiruxShellView: NSView {
     /// The terminals Getting Started's Installs run in, by installer, until
     /// their agent starts.
     let installTerminals = NSMapTable<NSString, ColumnState>.strongToWeakObjects()
+    /// Those whose command was seen running.
+    let startedInstalls = NSHashTable<ColumnState>.weakObjects()
 
     /// How long a dialog may wait on the user before its agent reads as
     /// stuck (Settings); nil turns the check off.

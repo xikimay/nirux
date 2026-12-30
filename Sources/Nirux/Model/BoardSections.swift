@@ -144,6 +144,13 @@ enum BoardSections {
         return repositories.filter { $0.key == defaultKey } + repositories.filter { $0.key != defaultKey }
     }
 
+    /// What `store` holds, and its sections. May run git: call it off the main thread.
+    static func read(_ store: BoardConfigStore, anchors: [SpaceAnchor]) -> (loaded: BoardConfigStore.Loaded, sections: [Section]) {
+        let loaded = store.load()
+        let needsRemotes = loaded.entries.contains { $0.slot == .legacy } && repositoryAnchors(anchors).count > 1
+        return (loaded, sections(loaded.entries, context: needsRemotes ? readContext(anchors: anchors) : Context(anchors: anchors)))
+    }
+
     static func sections(_ entries: [Entry], context: Context) -> [Section] {
         let anchors = repositoryAnchors(context.anchors)
         let legacy = entries.first { $0.slot == .legacy }?.config

@@ -1,6 +1,6 @@
 # Pull requests
 
-Nirux follows the pull request of each workspace's branch and shows its state in the sidebar. It reads GitHub through the GitHub CLI: `gh` must be installed with Homebrew (`/opt/homebrew/bin/gh` or `/usr/local/bin/gh`) and signed in.
+Nirux follows the pull request of each workspace's branch and shows its state in the sidebar. It reads GitHub through the GitHub CLI: `gh` must be installed with Homebrew (`/opt/homebrew/bin/gh` or `/usr/local/bin/gh`) and signed in. **Getting Started** (⌘P › Show Getting Started) does both.
 
 ## The pull request line
 
