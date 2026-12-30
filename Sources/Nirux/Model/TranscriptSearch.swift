@@ -362,17 +362,16 @@ enum TranscriptSearch {
         default:
             return nil
         }
-        let texts: [String]
-        if let content = content as? String {
-            texts = [content]
-        } else if let parts = content as? [[String: Any]] {
-            texts = parts.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
-        } else {
-            return nil
-        }
+        guard let texts = Self.texts(of: content) else { return nil }
         let text = (role == .user ? texts.compactMap(typed) : texts).joined(separator: "\n")
         guard !text.isEmpty else { return nil }
         return Message(role: role, text: text, timestamp: (timestamp as? String).flatMap(date))
+    }
+
+    /// The texts of a message's `content`, a string or parts.
+    static func texts(of content: Any?) -> [String]? {
+        if let text = content as? String { return [text] }
+        return (content as? [[String: Any]])?.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
     }
 
     /// What the user typed of a prompt's text: nil for what a harness

@@ -451,7 +451,9 @@ extension NiruxShellView {
         let working = journal.agent == .claude ? pty.cachedAgentState == .working : reported == .working
         let needsYou = !waits.isEmpty || journal.agent == .agy && reported == .blocked
         let status: NiruxCloud.Status = working ? .working : needsYou ? .needsYou : .idle
-        line = line.after(.agent(.waits(at: waits))).after(.agent(.status(status)))
+        // An answer on its way to the agent closes its question itself.
+        if !cloudJournalCenter.pasting.contains(line.key) { line = line.after(.agent(.waits(at: waits))) }
+        line = line.after(.agent(.status(status)))
         task.cloudJournal?.line = line
         // Until its journal is read back, which messages are for this conversation isn't known.
         if line.runner != nil { syncDirect(in: task, agent: .foreground(column, pty, front), snapshot: snapshot, client: client, now: now) }

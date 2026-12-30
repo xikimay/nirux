@@ -165,9 +165,7 @@ enum TranscriptLastMessage {
                   let object = line.withUnsafeBytes(TranscriptSearch.object), object["type"] as? String == "user",
                   let time = (object["timestamp"] as? String).flatMap(TranscriptSearch.date), time >= sentAt
             else { continue }
-            let content = (object["message"] as? [String: Any])?["content"]
-            let texts = (content as? String).map { [$0] }
-                ?? (content as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+            let texts = TranscriptSearch.texts(of: (object["message"] as? [String: Any])?["content"]) ?? []
             guard texts.contains(where: { $0.hasPrefix("[Request interrupted by user") }) else { continue }
             if lines[index...].contains(where: isQueuedPrompt) { return .resumed }
             return now.timeIntervalSince(time) < resumeDelay ? nil : .stopped
