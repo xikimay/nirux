@@ -180,7 +180,7 @@ struct SetupReport: Sendable {
         guard settings.showsAllSpacesInCloud || defaults.showsTasksInCloud else {
             return Feature(
                 name: name, state: "a server is set; this space's tasks aren't on it.",
-                step: "Space Settings › Defaults › Show tasks in Nirux Cloud. \(SpaceSettingsDefaultsPane.cloudHint)"
+                step: "Space Settings › Defaults › Show tasks in Nirux Cloud. \(SpaceDefaults.cloudSharing)"
             )
         }
         return Feature(
