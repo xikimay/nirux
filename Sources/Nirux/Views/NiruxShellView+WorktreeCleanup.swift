@@ -259,7 +259,7 @@ extension NiruxShellView {
                 details: candidate.confirmationLines(for: plan),
                 confirmTitle: "Clean Up"
             ) else { return completion() }
-            executeWorktreeCleanup(plan, of: candidate) { [weak self] outcome in
+            executeWorktreeCleanup(plan, of: candidate, as: clickedCleanup(plan, of: candidate)) { [weak self] outcome in
                 defer { completion() }
                 guard let self, let outcome else { return }
                 self.reportWorktreeCleanup(outcome, plan: plan)
@@ -267,12 +267,17 @@ extension NiruxShellView {
         }
     }
 
+    private func clickedCleanup(_ plan: WorktreeCleanup.Plan, of candidate: WorktreeCleanupCandidate) -> OwnAct {
+        let task = workspaces.first { $0.id == candidate.workspaces.first?.id }
+        return OwnAct(cleaningUp: plan, title: task?.title, workspaceID: task?.id, spaceID: task?.profileID ?? activeProfileID, call: nil)
+    }
+
     /// Runs `plan` off the main thread once nothing runs in the worktree
     /// (see `closeWorkspacesBeforeCleanup`), its Explain stopped meanwhile.
     /// A change since the check stops it before any workspace closes.
     /// `done` comes on the main thread, with nil once the shell is gone.
     func executeWorktreeCleanup(
-        _ plan: WorktreeCleanup.Plan, of candidate: WorktreeCleanupCandidate,
+        _ plan: WorktreeCleanup.Plan, of candidate: WorktreeCleanupCandidate, as act: OwnAct,
         done: @escaping @MainActor @Sendable (CleanupOutcome?) -> Void
     ) {
         let tools = worktreeCleanupTools()
@@ -287,7 +292,9 @@ extension NiruxShellView {
                         resumeExplains()
                         return done(stop.map { CleanupOutcome(succeeded: false, message: $0 + closed, keptOpen: []) })
                     }
-                    Self.offMain({ WorktreeCleanup.execute(plan, tools: tools) }) { [weak self] execution in
+                    Self.offMain({
+                        act.noting({ WorktreeCleanup.execute(plan, tools: tools) }, isDone: { if case .failed = $0 { false } else { true } })
+                    }) { [weak self] execution in
                         resumeExplains()
                         done(self?.finishWorktreeCleanup(execution, of: candidate, plan: plan, closed: closed))
                     }
@@ -538,7 +545,7 @@ extension NiruxShellView {
                 panel.setResult(.skipped("Not run: another clean-up of it is in progress"), for: candidate.path)
                 return runWorktreeCleanups(rest, in: panel, finished: finished)
             }
-            executeWorktreeCleanup(plan, of: candidate) { [weak self, weak panel] outcome in
+            executeWorktreeCleanup(plan, of: candidate, as: clickedCleanup(plan, of: candidate)) { [weak self, weak panel] outcome in
                 guard let self, let outcome else { return finished() }
                 self.worktreeCleanupsInFlight.remove(key)
                 guard let panel else { return finished() }

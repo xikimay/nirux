@@ -1319,7 +1319,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.runPaletteCommand(NiruxShellView.agreementsTitle)
             harness.waitUntil("the list to say why it is empty") {
                 harness.shell.commandPalette?.isVisible == true
-                    && harness.shell.commandPalette?.filteredActions.map(\.title) == ["No GitHub repository in this space"]
+                    && harness.shell.commandPalette?.filteredActions.map(\.title) == ["No GitHub repository in this space: no merge to list"]
             }
         }
     }

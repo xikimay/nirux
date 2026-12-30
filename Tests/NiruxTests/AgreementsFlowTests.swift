@@ -25,7 +25,7 @@ final class AgreementsFlowTests: XCTestCase {
             )
             harness.shell.sideEffects.readMerges = { _, _ in ([merge], nil) }
             harness.runPaletteCommand(NiruxShellView.agreementsTitle)
-            func row() -> PaletteAction? { harness.shell.commandPalette?.filteredActions.first { $0.title == "#12 Dim the lamp" } }
+            func row() -> PaletteAction? { harness.shell.commandPalette?.filteredActions.first { $0.title == "Merged #12 Dim the lamp" } }
             harness.waitUntil("the merge in the list", file: file, line: line) { row() != nil }
             return try XCTUnwrap(row(), file: file, line: line).subtitle
         }
@@ -195,7 +195,7 @@ final class AgreementsFlowTests: XCTestCase {
         }
     }
 
-    /// Codex says it asks, not which keys answer: any may.
+    /// Codex says it asks, not which keys answer: any may, the first is enough.
     func testALetterThatAnswersCodexIsNoted() throws {
         try UIFlowHarness.run { harness in
             let printer = AgentPrinter(folder: try temporaryFolder("nirux-codex-answer"))
@@ -209,8 +209,14 @@ final class AgreementsFlowTests: XCTestCase {
             XCTAssertEqual(told, 0, "a letter of a prompt")
             try printer.say(AgentPrinter.status("state=blocked:kind=permission:app=codex"))
             harness.waitUntil("its dialog") { pty.foregroundProcess(snapshot: harness.shownReading()).map(pty.showsDialog) == true }
-            pty.sendRaw("y")
+            for key in ["y", "e", "s"] { pty.sendRaw(key) }
             XCTAssertEqual(told, 1)
+
+            let said = pty.saidChanges
+            for state in ["working", "blocked:kind=permission"] { try printer.say(AgentPrinter.status("state=\(state):app=codex")) }
+            harness.waitUntil("its next dialog") { pty.saidChanges == said + 2 }
+            pty.sendRaw("n")
+            XCTAssertEqual(told, 2)
         }
     }
 

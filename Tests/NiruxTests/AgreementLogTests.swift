@@ -190,4 +190,26 @@ final class AgreementLogTests: XCTestCase {
         let line = log.judge([merge], at: at + 2).first?.text(agent: { _ in "the Lead" }, now: now)
         XCTAssertEqual(line?.hasPrefix("No agreement found · queued by its task · merged "), true, line ?? "")
     }
+
+    func testAnActSaysWhatNiruxDidAndWhoAsked() {
+        let day: TimeInterval = 86_400, now = 1_790_000_000 as TimeInterval
+        let place = Agreement.Note.Place(workspaceID: "w", agentUUID: "a", isLead: true, pullRequest: nil)
+        func row(_ kind: Agreement.Act.Kind, _ state: Agreement.Act.State = .done, _ notes: [Agreement.Note] = []) -> [String?] {
+            let act = Agreement.Act(
+                id: "1", kind: kind, title: "Lamp", names: [], workspaceID: nil, call: .init(at: now - 2, by: nil, since: now - day), at: now - 1, state: state
+            )
+            var log = Agreement.Log([.began(at: now - 2 * day)] + notes.map(Agreement.Line.note) + [.act(act)])
+            let judged = log.judgeActs(underway: [], at: now).first
+            return [judged?.title, judged?.text(agent: { _ in "the Lead" }, now: Date(timeIntervalSince1970: now))]
+        }
+        let time = Date(timeIntervalSince1970: now - 1).formatted(date: .omitted, time: .shortened)
+        XCTAssertEqual(row(.start), ["Started “Lamp”", "No word from you in the day before · started \(time)"])
+        XCTAssertEqual(row(.cleanup), ["Cleaned up “Lamp”", "No word from you since the task began · cleaned up \(time)"])
+        XCTAssertEqual(row(.cleanup, .underway), ["Cleanup of “Lamp”", "No word from you since the task began · Nirux quit during it, at \(time)"])
+        let no = Agreement.Note(at: now - 5, message: "no", place: place, question: .toAct(.init(.start, ["lamp"])))
+        XCTAssertEqual(row(.start, .done, [no]), ["Started “Lamp”", "You said no at \(time) · started \(time)"])
+        XCTAssertEqual(row(.start, .done, [.init(at: now - 5, message: "hello", place: place, question: .unknown)]), [
+            "Started “Lamp”", "You wrote to the Lead at \(time) · started \(time)",
+        ])
+    }
 }

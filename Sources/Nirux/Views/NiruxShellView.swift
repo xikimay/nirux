@@ -822,7 +822,7 @@ final class NiruxShellView: NSView {
     /// and session restore.
     func wireWorkspace(_ workspace: WorkspaceState) {
         workspace.columns.first?.waitingTask?.onStart = { [weak self, weak workspace] in
-            if let workspace { self?.startWaitingTask(workspace) }
+            if let workspace { self?.startWaitingTask(workspace, call: nil) }
         }
         wireMetadataAndGitRefresh(workspace)
         wireThread(of: workspace)

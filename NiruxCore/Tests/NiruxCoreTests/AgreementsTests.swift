@@ -142,7 +142,7 @@ struct AgreementsTests {
         var log = Agreement.Log([.began(at: 1), .note(yes)])
         let judged = log.judge([merge(shade, mergedAt: 210), merge(lamp)], at: 900)
         #expect(judged.map(\.verdict) == [.agreed, .reused])
-        #expect(judged.map(\.merge.pullRequest) == [lamp, shade])
+        #expect(judged.map(\.subject.at) == [200, 210])
     }
 
     @Test func oneSheetAgreesToEachOfItsPullRequests() {
@@ -165,7 +165,7 @@ struct AgreementsTests {
         var log = Agreement.Log([.began(at: 1), intent])
         let judged = log.judge([merge(lamp)], at: 900)
         #expect(judged.map(\.verdict) == [.none])
-        #expect(judged.map(\.isAskedByTask) == [true])
+        #expect(judged.map(\.subject) == [.merge(merge(lamp), isByQueue: true, isAskedByTask: true)])
     }
 
     /// EndsAtTheCall
@@ -175,7 +175,7 @@ struct AgreementsTests {
         var log = Agreement.Log([.began(at: 1), .note(yes)] + calls + [.note(note("stop", at: 170))])
         let judged = log.judge([merge(lamp)], at: 900)
         #expect(judged.map(\.verdict) == [.refused])
-        #expect(judged.map(\.isByQueue) == [false])
+        #expect(judged.map(\.subject) == [.merge(merge(lamp), isByQueue: false, isAskedByTask: nil)])
     }
 
     @Test func stoppingTheQueueTakesItsYesBack() {
@@ -192,22 +192,23 @@ struct AgreementsTests {
             Agreement.Line.intent(.init(at: 160 + TimeInterval(index), pullRequest: lamp, heads: ["h1"], isRefused: isRefused))
         }
         var log = Agreement.Log([.began(at: 1)] + calls)
-        #expect(log.judge([merge(lamp)], at: 900).map(\.isByQueue) == [true])
+        #expect(log.judge([merge(lamp)], at: 900).map(\.subject) == [.merge(merge(lamp), isByQueue: true, isAskedByTask: false)])
     }
 
     @Test func aMergeLongAfterTheQueuesFailedOneIsNotTheQueues() {
         let yes = note("yes", at: 5_000, asked: [.init(lamp, head: "h1")])
         var log = Agreement.Log([.began(at: 1), .intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false)), .note(yes)])
-        let judged = log.judge([merge(lamp, mergedAt: 5_100)], at: 9_000)
+        let late = merge(lamp, mergedAt: 5_100)
+        let judged = log.judge([late], at: 9_000)
         #expect(judged.map(\.verdict) == [.agreed])
-        #expect(judged.map(\.isByQueue) == [false])
+        #expect(judged.map(\.subject) == [.merge(late, isByQueue: false, isAskedByTask: nil)])
     }
 
     /// CursorSkips
     @Test func aMergeListedLateIsStillJudgedAndOnce() {
         var log = Agreement.Log([.began(at: 1)])
         #expect(log.judge([merge(shade, mergedAt: 300)], at: 900).count == 1)
-        #expect(log.judge([merge(shade, mergedAt: 300), merge(lamp)], at: 901).map(\.merge.pullRequest) == [lamp])
+        #expect(log.judge([merge(shade, mergedAt: 300), merge(lamp)], at: 901).map(\.subject.at) == [200])
     }
 
     @Test func aRepositoryIsReadAgainFromADayBeforeItsLastRead() {
@@ -229,11 +230,26 @@ struct AgreementsTests {
 
     @Test func aLineReadsBack() throws {
         let sheet = Agreement.Note(queueAt: 150, .yes, [.init(lamp, head: "h1")])
-        let lines: [Agreement.Line] = [
+        var log = Agreement.Log([.began(at: 1), .note(sheet)])
+        let lines: [Agreement.Line] = log.judge([merge(lamp)], at: 900).map(Agreement.Line.judged) + [
             .began(at: 1), .note(note("yes", at: 2, asked: [.init(lamp, head: "h1")])), .note(sheet),
             .intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false)), .read(at: 900, repository: Self.repository),
         ]
         #expect(try JSONDecoder().decode([Agreement.Line].self, from: JSONEncoder().encode(lines)) == lines)
+    }
+
+    /// As the version that noted merges only wrote them.
+    @Test func aLogFromBeforeStartsWereNotedStillReads() throws {
+        let place = #""place":{"workspaceID":"w","agentUUID":"a","isLead":true}"#
+        let version = #"{"pullRequest":{"repository":"acme/lamp","number":12},"head":"h1"}"#
+        let yes = #"{"at":150,"word":"yes","words":"yes",\#(place),"asked":[\#(version)]}"#
+        let merged = #"{"pullRequest":{"repository":"acme/lamp","number":12},"title":"Dim the lamp","url":"https://github.com/acme/lamp/pull/12","#
+            + #""head":"h1","openedAt":100,"mergedAt":200}"#
+        let judged = #"{"judged":{"_0":{"at":900,"merge":\#(merged),"verdict":"agreed","note":\#(yes),"isByQueue":true,"isAskedByTask":false}}}"#
+        let lines = try JSONDecoder().decode([Agreement.Line].self, from: Data(#"[{"note":{"_0":\#(yes)}},\#(judged)]"#.utf8))
+        let intent = Agreement.Line.intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false))
+        var log = Agreement.Log([lines[0], intent])
+        #expect(lines == [.note(note("yes", at: 150, asked: [.init(lamp, head: "h1")]))] + log.judge([merge(lamp)], at: 900).map(Agreement.Line.judged))
     }
 
     @Test(arguments: [
@@ -245,6 +261,177 @@ struct AgreementsTests {
         #expect(Agreement.headOnScreen(
             askedAt: 50, pushed: pushed.map { .init("pushed", at: $0) }, read: read.map { .init("read", at: $0) }
         ) == head)
+    }
+}
+
+/// The verdict on what Nirux does itself. A test named after a `_Buggy` config
+/// holds what that config of OwnActs.tla shows breaking.
+struct OwnActAgreementsTests {
+    private static let day: TimeInterval = 86_400
+    /// Of the agent's call, a start's window whole after `began`.
+    private static let call = 2 * day
+
+    private func act(
+        _ kind: Agreement.Act.Kind = .start, _ title: String = "Dim the lamp", id: String = "1", decidedAt: TimeInterval = call,
+        at time: TimeInterval = call + 1, since: TimeInterval? = call - day, state: Agreement.Act.State = .done
+    ) -> Agreement.Act {
+        Agreement.Act(
+            id: id, kind: kind, title: title, names: ["feat/dim-lamp"], workspaceID: "task-\(id)",
+            call: .init(at: decidedAt, by: "lead", since: since), at: time, state: state
+        )
+    }
+
+    private func note(
+        _ message: String?, at time: TimeInterval, _ question: Agreement.Question = .unknown, workspaceID: String = "lead", isLead: Bool = true
+    ) -> Agreement.Note {
+        Agreement.Note(
+            at: time, message: message, place: .init(workspaceID: workspaceID, agentUUID: "a", isLead: isLead, pullRequest: nil), question: question
+        )
+    }
+
+    private func toStart(_ names: String...) -> Agreement.Question { .toAct(.init(.start, Set(names))) }
+
+    private func judged(
+        _ notes: [Agreement.Note], _ acts: [Agreement.Act], began: TimeInterval = 1, others: [Agreement.Line?] = [], underway: Set<String> = []
+    ) -> [Agreement.Judged] {
+        var log = Agreement.Log([.began(at: began)] + notes.map(Agreement.Line.note) + acts.map(Agreement.Line.act), others: [others])
+        return log.judgeActs(underway: underway, at: 9 * Self.day)
+    }
+
+    private func verdict(
+        _ notes: [Agreement.Note], on act: Agreement.Act, began: TimeInterval = 1, others: [Agreement.Line?] = []
+    ) -> Agreement.Verdict? { judged(notes, [act], began: began, others: others).first?.verdict }
+
+    @Test(arguments: ["dim the lamp", "feat/dim-lamp"])
+    func aYesToAQuestionThatNamesItAgrees(name: String) {
+        #expect(verdict([note("yes", at: Self.call - 10, toStart(name))], on: act()) == .agreed)
+    }
+
+    @Test func aYesForAnotherTaskOrAnotherActAgreesToNothing() {
+        #expect(verdict([note("yes", at: Self.call - 10, toStart("warm the shade"))], on: act()) == .unclear)
+        #expect(verdict([note("yes", at: Self.call - 10, toStart("dim the lamp"))], on: act(.cleanup)) == .unclear)
+    }
+
+    @Test func aStartsWindowIsTheDayBeforeItsCall() {
+        #expect(Agreement.Act(
+            id: "1", kind: .start, title: "", names: [], workspaceID: nil, call: .toStart(at: Self.call, by: nil), at: Self.call + 9, state: .done
+        ).since == Self.call - Self.day)
+    }
+
+    @Test func noWordInItsWindowIsNone() {
+        #expect(verdict([], on: act()) == Agreement.Verdict.none)
+        #expect(verdict([note("go on", at: Self.call - Self.day - 10)], on: act()) == Agreement.Verdict.none)
+        #expect(verdict([note("go on", at: Self.call - Self.day - 2)], on: act()) == .unclear, "the slack")
+    }
+
+    @Test func aWordThatMayBeMissingIsNeverNone() {
+        #expect(verdict([], on: act(), began: Self.call - 10) == .unclear)
+        #expect(verdict([], on: act(), others: [.gap(at: Self.call - 10)]) == .unclear)
+        #expect(verdict([], on: act(.cleanup, since: nil)) == .unclear, "a task Nirux doesn't know the age of")
+    }
+
+    @Test func aCleanupsWindowOpensAsItsTaskWasAskedFor() {
+        let waited = act(id: "lamp", decidedAt: Self.call, at: Self.call + 500)
+        let cleanup = Agreement.Act(
+            id: "2", kind: .cleanup, title: "Dim the lamp", names: [], workspaceID: waited.workspaceID,
+            call: .init(at: Self.call + 900, by: "lead", since: Self.call + 500), at: Self.call + 901, state: .done
+        )
+        #expect(judged([note("tidy up after", at: Self.call + 100)], [waited, cleanup]).map(\.verdict) == [.unclear, .unclear])
+        #expect(judged([note("go on", at: Self.call - 100)], [waited, cleanup]).map(\.verdict) == [.unclear, .none])
+    }
+
+    /// SinceTheLastAct
+    @Test func theActBeforeItEndsNoWindow() {
+        let acts = [act(id: "1", at: Self.call), act(id: "2", decidedAt: Self.call + 5, at: Self.call + 6, since: Self.call + 5 - Self.day)]
+        #expect(judged([note("go on", at: Self.call - 10)], acts).map(\.verdict) == [.unclear, .unclear])
+    }
+
+    /// FadesNamed
+    @Test func anAnswerThatNamedItCountsHoweverOldItIs() {
+        let old = Self.call - Self.day - 100
+        #expect(verdict([note("yes", at: old, toStart("dim the lamp"))], on: act()) == .agreed)
+        #expect(verdict([note("yes, once it rains", at: old, toStart("dim the lamp"))], on: act()) == .unclear)
+        #expect(verdict([note("no", at: old, toStart("dim the lamp"))], on: act()) == .refused)
+    }
+
+    /// LateYes, EndsAtTheCall
+    @Test func onlyANoCountsBetweenTheCallAndTheStart() {
+        let waited = act(at: Self.call + 500)
+        #expect(verdict([note("yes", at: Self.call + 100, toStart("dim the lamp"))], on: waited) == .unclear)
+        let yes = note("yes", at: Self.call - 10, toStart("dim the lamp"))
+        #expect(verdict([yes, note("no", at: Self.call + 100, toStart("dim the lamp"))], on: waited) == .refused)
+        #expect(verdict([yes, note("no", at: Self.call + 600, toStart("dim the lamp"))], on: waited) == .agreed)
+    }
+
+    /// StopIgnored, StopRefuses
+    @Test func aStopThatNamesNothingIsUnclear() {
+        let yes = note("yes", at: Self.call - 10, toStart("dim the lamp"))
+        #expect(verdict([yes, note("stop", at: Self.call - 5)], on: act()) == .unclear)
+        #expect(verdict([yes, note("stop", at: Self.call - 5, workspaceID: "other", isLead: false)], on: act()) == .agreed)
+        #expect(verdict([note("stop", at: Self.call - 5)], on: act()) == .unclear)
+    }
+
+    /// OneYesForAll
+    @Test func oneYesStartsOneTaskOfEachNameItWasAskedOf() {
+        let second = act(id: "2", decidedAt: Self.call + 5, at: Self.call + 6, since: Self.call + 5 - Self.day)
+        let shade = act(.start, "Warm the shade", id: "3", at: Self.call + 7)
+        let yes = note("yes", at: Self.call - 10, toStart("dim the lamp", "warm the shade"))
+        #expect(judged([yes], [act(), second, shade]).map(\.verdict) == [.agreed, .reused, .agreed])
+        let another = note("yes", at: Self.call + 3, toStart("dim the lamp"))
+        #expect(judged([yes, another], [act(), second]).map(\.verdict) == [.agreed, .agreed])
+    }
+
+    /// ClickByName
+    @Test func aClickIsAYesToItsOwnActOnly() {
+        let clicked = Agreement.Act(
+            id: "1", kind: .start, title: "Dim the lamp", names: [], workspaceID: "task-1", call: nil, at: Self.call, state: .done
+        )
+        let acts = [clicked, act(id: "2", decidedAt: Self.call + 5, at: Self.call + 6, since: Self.call + 5 - Self.day)]
+        let judged = judged([.init(clickFor: clicked)], acts)
+        #expect(judged.map(\.verdict) == [.agreed, .none])
+        #expect(judged.first?.note?.place == nil)
+    }
+
+    /// JudgedUnderway, LinesByName
+    @Test func anActIsJudgedOnceItEnded() {
+        let going = act(.cleanup, state: .underway)
+        #expect(judged([], [going], underway: ["1"]).isEmpty)
+        #expect(judged([], [going, going.ended(.failed)]).isEmpty)
+        #expect(judged([], [going, act(id: "2", at: Self.call + 2), going.ended(.done)]).map(\.subject)
+            == [.act(going.ended(.done)), .act(act(id: "2", at: Self.call + 2))])
+        #expect(judged([], [going]).map(\.subject) == [.act(going)], "Nirux quit during it")
+    }
+
+    @Test func anActIsJudgedOnce() {
+        var log = Agreement.Log([.began(at: 1), .act(act())])
+        let first = log.judgeActs(underway: [], at: 9 * Self.day)
+        #expect(first.count == 1)
+        #expect(log.judgeActs(underway: [], at: 9 * Self.day).isEmpty)
+        var readAgain = Agreement.Log([.began(at: 1), .act(act())] + first.map(Agreement.Line.judged))
+        #expect(readAgain.judgeActs(underway: [], at: 9 * Self.day).isEmpty)
+    }
+
+    /// Two spaces may each have a task of that name.
+    @Test func anAnswerInAnotherSpaceNamesNoTaskHere() {
+        let answers = ["yes", "no"].map { note($0, at: Self.call - 10, toStart("dim the lamp")) }
+        for answer in answers { #expect(verdict([], on: act(), others: [.began(at: 1), .note(answer)]) == .unclear) }
+    }
+
+    @Test func anAnswerAboutATaskSaysNothingOfAMerge() {
+        let lamp = Agreement.PullRequest(repository: "acme/lamp", number: 12)
+        let merge = Agreement.Merge(pullRequest: lamp, title: "Dim the lamp", url: "", head: "h1", openedAt: 100, mergedAt: 200)
+        func verdict(_ message: String) -> Agreement.Verdict? {
+            var log = Agreement.Log([.began(at: 1), .note(note(message, at: 150, toStart("dim the lamp")))])
+            return log.judge([merge], at: 900).first?.verdict
+        }
+        #expect(["yes", "no", "stop", "don't merge"].map(verdict) == [.unclear, .unclear, .unclear, .refused])
+    }
+
+    @Test func anActReadsBack() throws {
+        let clicked = act(.cleanup, decidedAt: Self.call, at: Self.call, since: nil)
+        let click = Agreement.Note(clickFor: clicked)
+        let lines = [.act(clicked), .note(click), .note(note("yes", at: 2, toStart("dim the lamp")))] + judged([click], [clicked]).map(Agreement.Line.judged)
+        #expect(try JSONDecoder().decode([Agreement.Line].self, from: JSONEncoder().encode(lines)) == lines)
     }
 }
 
@@ -309,6 +496,59 @@ struct AgreementPhrasesTests {
     ])
     func anyOtherQuestionNamesNone(question: String) {
         #expect(Agreement.mergesAsked(in: question).isEmpty)
+    }
+
+    @Test(arguments: [
+        ("yes", .yes), ("ok go", .yes), ("start it", .yes), ("vas-y, lance", .yes), ("do both", .yes), ("no", .no), ("stop", .no), ("not yet", .no),
+        ("don't start it", .no), ("ne lance pas", .no), ("no, start it", .other), ("don't wait, start it", .other), ("merge it", .other),
+        ("start the shade first", .other), ("yes with Codex", .other), ("clean up", .other), ("start it?", .other),
+    ] as [(String, Agreement.Word)])
+    func anAnswerToAStart(message: String, expected: Agreement.Word) {
+        #expect(word(message, answering: .toAct(.init(.start, ["dim the lamp"]))) == expected)
+    }
+
+    @Test(arguments: [
+        ("yes clean it up", .yes), ("nettoie", .yes), ("don't clean up", .no), ("start it", .other),
+    ] as [(String, Agreement.Word)])
+    func anAnswerToACleanup(message: String, expected: Agreement.Word) {
+        #expect(word(message, answering: .toAct(.init(.cleanup, ["dim the lamp"]))) == expected)
+    }
+
+    @Test(arguments: ["start it", "clean it up", "yes start"]) func wordsOfATaskAreUnknownElsewhere(message: String) {
+        #expect([word(message), word(message, answering: .unknown)] == [.other, .other])
+    }
+
+    @Test(arguments: [
+        ("Shall I start “Dim the lamp”?", ["dim the lamp"]), ("Want me to start a task for **Dim the lamp** and **Warm the shade** now?",
+                                                             ["dim the lamp", "warm the shade"]),
+        ("**Shall I start \"Dim the lamp\"?**", ["dim the lamp"]), ("Ready. Should I launch the task `feat/dim-lamp`?", ["feat/dim-lamp"]),
+        ("Should I go ahead and start feat/dim-lamp?", ["feat/dim-lamp"]), ("Je lance « Dim  the lamp » ?", ["dim the lamp"]),
+        ("Tu veux que je démarre la tâche “Éteins la lampe” ?", ["eteins la lampe"]), ("Start **“Dim the lamp”**?", ["dim the lamp"]),
+    ])
+    func aQuestionToStartNamesItsTasks(question: String, names: [String]) {
+        #expect(Agreement.actsAsked(in: question, repository: "acme/lamp") == .init(.start, Set(names)))
+    }
+
+    @Test(arguments: [
+        ("Shall I clean up “Dim the lamp”?", ["dim the lamp"]), ("Clean up #12 and Acme/Shade#13?", ["acme/lamp#12", "acme/shade#13"]),
+        ("Can I remove the worktree and branch of “Dim the lamp”?", ["dim the lamp"]),
+        ("Should I delete the worktree feat/dim-lamp?", ["feat/dim-lamp"]), ("Je nettoie « Dim the lamp » ?", ["dim the lamp"]),
+        ("Shall I clean up https://github.com/acme/lamp/pull/12?", ["acme/lamp#12"]),
+    ])
+    func aQuestionToCleanUpNamesItsTasks(question: String, names: [String]) {
+        #expect(Agreement.actsAsked(in: question, repository: "Acme/Lamp") == .init(.cleanup, Set(names)))
+    }
+
+    @Test(arguments: [
+        "Shall I start it?", "Shall I start?", "Did you start “Dim the lamp”?", "Shall I start “Dim the lamp” or “Warm the shade”?",
+        "Shall I start “Dim the lamp” once #12 merges?", "Shall I start “Dim the lamp” with Codex?", "Shall I start the tests of “Dim the lamp”?",
+        "Shall I not start “Dim the lamp”?", "Shall I start Dim the lamp?", "Start “Dim the lamp”.", "Shall I start #12?",
+        "Shall I close “Dim the lamp”?", "Shall I clean up?", "Shall I clean up “Dim the lamp” and start “Warm the shade”?",
+        "Shall I stop “Warm the shade” and start “Dim the lamp”?", "Shall I delete “Dim the lamp”?", "Shall I start “Dim the “old” lamp”?",
+        "If CI passes, shall I start “Dim the lamp”?", "Shall I merge #12 and clean up “Dim the lamp”?",
+    ])
+    func anyOtherQuestionNamesNoTask(question: String) {
+        #expect(Agreement.actsAsked(in: question, repository: "acme/lamp") == nil)
     }
 
     @Test func aPullRequestKeepsItsRepository() {

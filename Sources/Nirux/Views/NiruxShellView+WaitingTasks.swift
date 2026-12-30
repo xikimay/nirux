@@ -3,15 +3,16 @@ import AppKit
 extension NiruxShellView {
 
     func queueWaitingTask(
-        _ start: MergeWait.PendingStart, after name: String, planLine: String? = nil, in space: WorkspaceProfile, answer: @escaping LeadAnswer
+        _ start: MergeWait.PendingStart, after name: String, planLine: String? = nil, in space: WorkspaceProfile, call: Agreement.Call,
+        answer: @escaping LeadAnswer
     ) {
         guard let title = start.options?.title ?? NewTask.workspaceTitle(description: start.description),
               !start.suggestedBranch.isEmpty
         else { return answer("Start the description with a few words that name the task and its branch.", true) }
-        setDependency(of: nil, start: start, after: name, in: space, title: title, planLine: planLine, answer: answer)
+        setDependency(of: nil, start: start, after: name, in: space, title: title, planLine: planLine, call: call, answer: answer)
     }
 
-    func changeWaitingTask(_ arguments: [String: Any], in space: WorkspaceProfile, answer: @escaping LeadAnswer) {
+    func changeWaitingTask(_ arguments: [String: Any], in space: WorkspaceProfile, call: Agreement.Call, answer: @escaping LeadAnswer) {
         let name = LeadTools.string(arguments, "task") ?? ""
         guard let task = spaceTask(name, in: space) else { return answer(noSpaceTask(name, in: space), true) }
         guard let start = task.waitingStart?.pendingStart else { return answer("“\(task.title)” isn't a waiting task.", true) }
@@ -20,9 +21,9 @@ extension NiruxShellView {
             return answer("Waiting tasks require Starts tasks without asking. The user can choose Start Now.", true)
         }
         if let after = LeadTools.string(arguments, "after") {
-            setDependency(of: task, start: start, after: after, in: space, title: task.title, answer: answer)
+            setDependency(of: task, start: start, after: after, in: space, title: task.title, call: call, answer: answer)
         } else {
-            startWaitingTask(task)
+            startWaitingTask(task, call: call)
             if let failure = task.waitingStart?.failure { return answer(failure, true) }
             answer("Starting “\(task.title)”. Follow it with list_tasks.", false)
         }
@@ -30,7 +31,7 @@ extension NiruxShellView {
 
     private func setDependency(
         of task: WorkspaceState?, start: MergeWait.PendingStart, after name: String, in space: WorkspaceProfile,
-        title: String, planLine: String? = nil, answer: @escaping LeadAnswer
+        title: String, planLine: String? = nil, call: Agreement.Call, answer: @escaping LeadAnswer
     ) {
         guard let current = profiles.first(where: { $0.id == space.id }),
               current.anchors.contains(where: { $0.key == start.repositoryKey }),
@@ -57,7 +58,7 @@ extension NiruxShellView {
         var kept = start
         kept.options?.effort = nil
         var wait = MergeWait(id: UUID().uuidString, awaited: .init(workspaceID: awaited.id, title: awaited.title),
-                             action: .start(kept), createdAt: now)
+                             action: .start(kept), createdAt: call.at)
         let step = wait.step(after: .read(awaited.prInfo))
         if case .fail(let failure) = step { return answer(wait.sentence(failure), true) }
         if step == .release { wait.mergedAt = now }
@@ -80,7 +81,7 @@ extension NiruxShellView {
         saveState()
         updateSidebar()
         if step == .release {
-            startWaitingTask(holder)
+            startWaitingTask(holder, call: call)
             answer("\(wait.awaitedLongName) is merged already. Follow “\(title)” (\(holder.leadTaskReference)) with list_tasks.", false)
         } else {
             answer("“\(title)” (\(holder.leadTaskReference)) waits for \(wait.awaitedLongName) to merge before it starts.", false)
@@ -96,7 +97,8 @@ extension NiruxShellView {
         noticeLead(of: task, "“\(task.title)” (\(task.leadTaskReference)) needs you: \(reason). Use set_task_after to start or re-point it, or close_task.")
     }
 
-    func startWaitingTask(_ task: WorkspaceState) {
+    /// `call`: the agent's that decides it; nil: the user's click.
+    func startWaitingTask(_ task: WorkspaceState, call: Agreement.Call?) {
         guard !task.isClosing, !task.isStarting,
               let index = task.mergeWaits.firstIndex(where: { $0.pendingStart != nil }),
               let start = task.mergeWaits[index].pendingStart else { return }
@@ -139,7 +141,7 @@ extension NiruxShellView {
                 case .failed(let error):
                     self.failWaitingTask(task, reason: error)
                 case .created(let created):
-                    self.finishWaitingTask(task, repositoryKey: start.repositoryKey, request: request, created: created)
+                    self.finishWaitingTask(task, repositoryKey: start.repositoryKey, request: request, created: created, call: call)
                 }
             }
         }
@@ -159,7 +161,9 @@ extension NiruxShellView {
         task.profileID == spaceID && profiles.first(where: { $0.id == spaceID })?.anchors.contains(where: { $0.key == key }) == true
     }
 
-    private func finishWaitingTask(_ task: WorkspaceState, repositoryKey: String, request: NewTask.Request, created: CreatedTask) {
+    private func finishWaitingTask(
+        _ task: WorkspaceState, repositoryKey: String, request: NewTask.Request, created: CreatedTask, call: Agreement.Call?
+    ) {
         if let problem = created.gitWarning ?? created.handoverError?.explanation {
             return failWaitingTask(task, reason: "Check the worktree at \(created.path): \(problem)")
         }
@@ -173,6 +177,10 @@ extension NiruxShellView {
             return failWaitingTask(task, reason: "Couldn’t link the task to the space’s Lead. Check the worktree at \(created.path)")
         }
         let decision = decideSpace(identity: created.identity, parentWorkspaceID: task.id, startedFromSpaceID: task.profileID)
+        OwnAct(
+            kind: .start, title: task.title, names: [request.name, created.checkedOutBranch ?? request.name], workspaceID: task.id,
+            spaceID: task.profileID, call: call
+        ).note()
         task.mergeWaits.removeAll { $0.pendingStart != nil }
         task.beginTask(at: created.workingDirectory, mission: mission)
         task.addColumn(agentUUID: agentID, cwd: created.workingDirectory)

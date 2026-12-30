@@ -75,6 +75,7 @@ extension NiruxShellView {
                 return answer("This task already opened \(SquadTools.maxPerTask) squads, the most it may: ask the user to close one.", true)
             }
             return createSquad(arguments, in: space, parent: .init(workspaceID: caller.id, agentUUID: request.agentUUID),
+                               call: .toStart(at: request.createdAt, by: caller.id),
                                answer: countingStart(of: caller.id, in: \.pendingSquadStarts, until: answer))
         }
         let subtasks = subtasks(of: caller)
@@ -88,7 +89,8 @@ extension NiruxShellView {
             let answer = withRecentStarts(for: caller, agentUUID: request.agentUUID, answer)
             selectTaskAgent(arguments, parent: parent, spaceID: caller.profileID, answer: answer) { selection in
                 self.taskStartSubtask(arguments, selection: selection, from: caller, place: self.subtaskPlace(of: caller),
-                                      subtasks: self.subtasks(of: caller), parent: parent, answer: answer)
+                                      subtasks: self.subtasks(of: caller), parent: parent,
+                                      call: .toStart(at: request.createdAt, by: caller.id), answer: answer)
             }
         case LeadTools.listTasks:
             answer(taskSubtaskList(of: caller, for: parent, subtasks: subtasks), false)
@@ -186,7 +188,7 @@ extension NiruxShellView {
 
     private func taskStartSubtask(
         _ arguments: [String: Any], selection: TaskAgentSelection, from caller: WorkspaceState, place: NewTaskPanel.ParentTask.Place?,
-        subtasks: [WorkspaceState], parent: NewTask.MissionParent, answer: @escaping LeadAnswer
+        subtasks: [WorkspaceState], parent: NewTask.MissionParent, call: Agreement.Call, answer: @escaping LeadAnswer
     ) {
         guard !caller.isClosing, !isSubtask(caller), let place, let space = profiles.first(where: { $0.id == caller.profileID }) else {
             return answer("Nirux can't start a sub-task here any more: this task's folder or repository isn't there.", true)
@@ -233,6 +235,7 @@ extension NiruxShellView {
                     request.reportsToTask = true
                     request.startedByTaskAgent = true
                     request.askedBy = parent
+                    request.call = call
                 }, answer: answer
             )
         }

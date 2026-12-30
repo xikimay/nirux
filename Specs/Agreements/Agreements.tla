@@ -2,6 +2,7 @@
 \* Models: NiruxCore/Sources/NiruxCore/Agreements.swift
 \* Models: Sources/Nirux/Model/AgreementLog.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+Agreements.swift
+\* Models: Sources/Nirux/Model/OwnAct.swift
 \*
 \* One action an agent wants done on one object (merge a pull request, start a
 \* task), the user's answer to it, and what Nirux writes down about both.
@@ -20,7 +21,8 @@
 \* Cards FALSE goes with the first: the agent asks in its own terminal, or the
 \* merge queue's sheet does, and Nirux only remembers what was asked.
 \*
-\* The code has the first step, for merges. There:
+\* The code has the first step. What Nirux does itself, task starts and
+\* cleanups, is in OwnActs.tla. For merges:
 \* - the object is a pull request, from the moment it is opened, and its version
 \*   its head. The queue's own branch updates keep the version: its intent names
 \*   every head it made from the confirmed one. It names no yes (Pass): GitHub can
@@ -36,7 +38,7 @@
 \*
 \* Assumed: words read as a yes are one, and clocks agree on whether an act came
 \* before a message. Not modeled: rules ("Always") and any go given before the
-\* object exists, two objects, two Macs, an intent that can't be written (held
+\* object exists (OwnActs.tla has a start's), two objects, two Macs, an intent that can't be written (held
 \* as a note is), the spaces' separate logs (read together).
 \*
 \* For the second step: a call GitHub refuses must give its yes back

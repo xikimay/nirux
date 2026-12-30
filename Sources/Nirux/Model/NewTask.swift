@@ -73,6 +73,8 @@ enum NewTask {
         var startedByTaskAgent = false
         /// See `TaskStart.askedBy`.
         var askedBy: MissionParent?
+        /// The agent's call that starts it; nil: the user's click.
+        var call: Agreement.Call?
         /// A paired iPhone asked for it: it opens behind what the user is
         /// doing, and its journal on `server` takes the request's id, as
         /// its workspace does.
