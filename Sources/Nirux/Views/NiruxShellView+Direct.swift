@@ -737,10 +737,10 @@ extension NiruxShellView {
         }
         guard result.written > 0 else { return .init(state: .refused, reason: result.outcome == .agentLeft ? .agentGone : nil) }
         let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
-        func leftUnsent() -> DirectOutcome {
+        func leftUnsent(_ end: PasteEnd = .left) -> DirectOutcome {
             guard result.outcome != .agentLeft, !task.isClosing, readsProcesses().contains(process) else { return .init(state: .uncertain) }
             guard pty.keepsPaste(text, since: typedAt, of: prompt.foreground) else {
-                if pty.lastTextInputAt <= typedAt { showToast("The message from your iPhone may be unsent: check the prompt of “\(task.title)”") }
+                if end == .unconfirmed { showToast("The message from your iPhone may be unsent: check the prompt of “\(task.title)”") }
                 return .init(state: .uncertain)
             }
             showToast("\(isWhole ? "The message" : "Part of the message") from your iPhone stayed in the prompt of “\(task.title)”, unsent")
@@ -750,7 +750,8 @@ extension NiruxShellView {
         guard isWhole else { return leftUnsent() }
         async let access = recheck()
         if readsFirst { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
-        guard await access, let enteredAt = await submitPaste(
+        guard await access else { return leftUnsent() }
+        let end = await submitPaste(
             of: text, typedAt: typedAt, to: prompt.foreground, in: pty, isMidTurn: prompt.isMidTurn,
             until: agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.promptPatience, while: { snapshot in
                 guard directAllowed(task, journal: journal),
@@ -767,50 +768,63 @@ extension NiruxShellView {
                 if agent != .claude { return pty.saidChanges == saidChanges && !pty.saysItsTurnRuns(front) }
                 return turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true)
             }
-        ) else { return leftUnsent() }
+        )
+        guard case .taken(let enteredAt) = end else { return leftUnsent(end) }
         missionWaits.noteTyped(into: prompt.column, at: now)
         return .init(state: .delivered, enteredAt: enteredAt)
     }
 
+    enum PasteEnd: Equatable {
+        /// The agent took it, sent with the Enter of `at`.
+        case taken(at: TimeInterval)
+        /// Nothing confirms Nirux's Enter.
+        case unconfirmed
+        /// Left to the user: Nirux pressed no Enter, or they did since.
+        case left
+    }
+
     /// Sends `text`, pasted at `typedAt`, while `isOpen` and nothing changed at
-    /// the prompt: when its Enter went in, once the agent took it, else nil.
+    /// the prompt.
     /// Claude drops an Enter that comes while it reads a picture of the paste:
     /// it goes once the box shows `text`, and at rest again while it still does.
     /// A box Nirux can't read gets one at rest, after `enterPatience`.
     func submitPaste(
         of text: String, typedAt: TimeInterval, to front: ForegroundProcess, in pty: PtySession, isMidTurn: Bool,
         until limit: TimeInterval, while isOpen: (ProcessSnapshot) -> Bool
-    ) async -> TimeInterval? {
+    ) async -> PasteEnd {
         let process = front.instance
         let isClaudeAtRest = front.interactiveAgent == .claude && !isMidTurn
         let pastedAt = Date().timeIntervalSince1970
         var limit = limit
         var unanswered = 0
         var wasShown = false
+        var pressedAt: TimeInterval?
         while true {
             // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
             let isWhole = pty.readWritten()
             unanswered = isWhole == nil ? unanswered + 1 : 0
             let hasHooks = hooksReadBeforeTyping()
             let enteredAt = pty.lastEnter(since: typedAt)
+            let end: PasteEnd = enteredAt != nil && enteredAt == pressedAt ? .unconfirmed : .left
             if let enteredAt {
                 // Words typed since went with it.
-                guard pty.lastTextInputAt <= typedAt || pty.lastTextInputAt > enteredAt else { return nil }
-                if isWhole == true, pty.tookPrompt(text, wasShown: wasShown, enteredAt: enteredAt, by: front) { return enteredAt }
+                guard pty.lastTextInputAt <= typedAt || pty.lastTextInputAt > enteredAt else { return .left }
+                if isWhole == true, pty.tookPrompt(text, wasShown: wasShown, enteredAt: enteredAt, by: front) { return .taken(at: enteredAt) }
             }
             let now = Date().timeIntervalSince1970
-            guard now < limit, unanswered < PtySession.readWrittenTries, !pty.hasExited else { return nil }
+            guard now < limit, unanswered < PtySession.readWrittenTries, !pty.hasExited else { return end }
             let isShown = pty.promptShows(text, of: front)
             wasShown = wasShown || isShown
             let isLate = isClaudeAtRest && now - (enteredAt ?? pastedAt) >= pty.enterPatience
             if enteredAt == nil || isShown && isLate {
                 let snapshot = readsProcesses()
                 guard isOpen(snapshot), !PtySession.sessionRecord(of: process).showsWait(of: process), pty.lastDraftInputAt <= enteredAt ?? typedAt,
-                      pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot) else { return nil }
+                      pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot) else { return end }
                 if hasHooks, isWhole == true, isShown || isLate {
-                    guard pty.submitPastedPrompt(keepingInFront: process) else { return nil }
+                    guard pty.submitPastedPrompt(keepingInFront: process) else { return end }
                     // At work, Codex says nothing of a message until it reads it (`directActivity`).
-                    if isMidTurn, front.interactiveAgent == .codex { return pty.lastInputAt }
+                    if isMidTurn, front.interactiveAgent == .codex { return .taken(at: pty.lastInputAt) }
+                    pressedAt = pty.lastInputAt
                     if enteredAt == nil { limit = now + pty.promptPatience }
                 }
             }

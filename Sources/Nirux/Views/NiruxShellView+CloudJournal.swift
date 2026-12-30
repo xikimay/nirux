@@ -1084,7 +1084,8 @@ extension NiruxShellView {
         let pastedOnOffer = pty.showsClaudeOffer(of: foreground)
         sideEffects.pasteCloudAnswer(pty, paste, owner.process) { [self] result, typedAt in
             let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
-            @MainActor func settle(isSent: Bool) {
+            @MainActor func settle(_ end: PasteEnd) {
+                let isSent = if case .taken = end { true } else { false }
                 cloudJournalCenter.pasting.remove(key)
                 guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
                 if isWhole && !pastedOnOffer {
@@ -1099,7 +1100,7 @@ extension NiruxShellView {
                 } else if isWhole, clicked == nil, !isSent, !workspace.isClosing, readsProcesses().contains(foreground.instance) {
                     if pty.keepsPaste(words, since: typedAt, of: foreground) {
                         showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: send it from there")
-                    } else if pty.lastTextInputAt <= typedAt {
+                    } else if end == .unconfirmed {
                         showToast("The answer from Nirux Cloud may be unsent: check the prompt of “\(workspace.title)”")
                     }
                 }
@@ -1107,12 +1108,12 @@ extension NiruxShellView {
                 saveState()
                 followCloudJournalsAway(soon: true)
             }
-            guard clicked == nil, isWhole, !pastedOnOffer else { return settle(isSent: false) }
+            guard clicked == nil, isWhole, !pastedOnOffer else { return settle(.left) }
             Task {
-                settle(isSent: await submitPaste(
+                settle(await submitPaste(
                     of: words, typedAt: typedAt, to: foreground, in: pty, isMidTurn: false,
                     until: Date().timeIntervalSince1970 + pty.promptPatience, while: { !workspace.isClosing && canPaste($0, clicked: true) }
-                ) != nil)
+                ))
             }
         }
     }

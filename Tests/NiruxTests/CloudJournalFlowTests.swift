@@ -6109,20 +6109,28 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
-    /// The user clears the message Claude left in its box and sends their own words.
-    func testTheUsersNextPromptIsNotTheMessage() throws {
-        try withClaudeAtWork { turn in
-            try rest(turn)
-            turn.pty.enterPatience = 60
-            try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
-            turn.cloud.directText = Self.text
-            enters(turn)
-            try say(WorkingClaude.screen(), turn)
-            turn.pty.sendRaw("Run the tests")
-            turn.pty.sendRaw("\r")
-            try submit(turn)
-            poll(turn, until: "unconfirmed") { turn.cloud.outcomes == ["uncertain"] }
-            XCTAssertNil(turn.shell.toast, "they are at that prompt")
+    /// The user clears the message Claude left in its box: neither another's
+    /// prompt nor their own next one is that message.
+    func testAMessageTheUserClearsIsNotDelivered() throws {
+        for words in [nil, "Run the tests"] {
+            try withClaudeAtWork { turn in
+                try rest(turn)
+                (turn.pty.enterPatience, turn.pty.promptPatience) = (60, 2)
+                try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
+                turn.cloud.directText = Self.text
+                enters(turn)
+                turn.pty.sendRaw("\u{7F}")
+                try say(WorkingClaude.screen(), turn)
+                if let words {
+                    for keys in [words, "\r"] { turn.pty.sendRaw(keys) }
+                    try submitTyped(in: turn.column, turn.shell)
+                } else {
+                    try submit(turn)
+                }
+                poll(turn, until: "unconfirmed") { turn.cloud.outcomes == ["uncertain"] }
+                let notice = "The message from your iPhone may be unsent: check the prompt of “\(turn.task.title)”"
+                XCTAssertEqual(turn.shell.toast?.message, words == nil ? notice : nil)
+            }
         }
     }
 
@@ -6146,7 +6154,8 @@ final class DirectMidTurnFlowTests: XCTestCase {
         turn.cloud.directText = Self.text
         poll(turn, until: why) { turn.cloud.outcomes == outcomes + ["uncertain"] }
         let notice = "The message from your iPhone stayed in the prompt of “\(turn.task.title)”, unsent"
-        XCTAssertEqual(turn.shell.toast?.message == notice, staysThere, why)
+        let told = turn.shell.toast?.message
+        if staysThere { XCTAssertEqual(told, notice, why) } else { XCTAssertFalse(told?.contains("unsent") == true, why) }
         if let isSeen { XCTAssertEqual(turn.cloud.reasons.last, isSeen ? "returned" : .some(nil), why) }
         XCTAssertEqual(turn.cloud.takes, takes + 1, why)
         let typed = turn.received.dropFirst(received.count)
