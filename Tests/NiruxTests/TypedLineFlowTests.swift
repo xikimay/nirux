@@ -161,6 +161,28 @@ final class TypedLineFlowTests: XCTestCase {
         }
     }
 
+    /// An Enter of the user's first, and Claude drops it: its sender hears of
+    /// the one Nirux presses again at once, and that nothing took it.
+    func testALineAfterTheUsersDroppedEnterIsSentOnce() throws {
+        try withClaude { agent in
+            agent.shell.missionWaits.enterPatience = 60
+            var heard: [String] = []
+            agent.shell.typeMissionPrompt("Look at this", into: agent.pty, of: agent.front) {
+                heard.append("\($0)")
+            } unanswered: {
+                heard.append("unanswered")
+            }
+            agent.harness.waitUntil("pasted") { agent.received("Look at this", enters: 0) && !agent.pty.isPasting }
+            agent.pty.sendRaw("\r")
+            agent.pty.terminalSession.receive(WorkingClaude.screen("Look at this"))
+            agent.shell.missionWaits.enterPatience = 0.5
+            agent.harness.waitUntil("sent") { !heard.isEmpty }
+            XCTAssertEqual(heard, ["sent"])
+            agent.harness.waitUntil("over") { heard.last == "unanswered" }
+            XCTAssertEqual(heard, ["sent", "unanswered"])
+        }
+    }
+
     func testALineNotTypedIsSaid() throws {
         try withClaude { agent in
             let gone = ForegroundProcess(instance: .init(pid: .max, startedAt: 1), name: "claude", arguments: ["claude"])

@@ -696,18 +696,16 @@ extension NiruxShellView {
                     },
                     press: { isAgain in
                         guard pty.pressEnter(keepingInFront: process, typedByNirux: typedByNirux, isAgain: isAgain) else { return false }
-                        if !isAgain {
+                        if !isSent {
                             isSent = true
                             done(.sent)
                         }
                         return true
                     }
                 )
-                switch end {
-                case .taken: if !isSent { done(.sent) }
-                case .unconfirmed: unanswered()
-                case .left: if !isSent { done(self.unsent(text, in: pty, of: front, since: typedAt)) }
-                }
+                // Sent by the user's own Enter, when not by Nirux's.
+                if !isSent { done(end == .left ? self.unsent(text, in: pty, of: front, since: typedAt) : .sent) }
+                if end == .unconfirmed { unanswered() }
             }
         }
     }
