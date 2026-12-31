@@ -58,9 +58,9 @@ struct MergeRule: Equatable {
         return AskCard(
             subject: Self.subject(ofSpace: spaceID), option: String(Int(end.timeIntervalSince1970)), verb: "could merge without asking",
             question: "Merge without asking in “\(space)”, until \(way == .always ? Self.day(end) : Self.time(end, from: now))?",
-            text: way == .always ? "Until \(Self.time(end)), or until you turn it off in Space Settings › Lead.\(spared)"
-                : "What waits for your click and can go does so at once. What the queue would warn you of, and what you said no to, still "
-                    + "waits for you. You can turn it off in Space Settings › Lead.",
+            text: "Until \(way == .always ? Self.time(end) : Self.time(end, from: now)), or until you turn it off in Space Settings › Lead."
+                + (way == .always ? spared : " What waits for your click now goes too. What the queue would warn you of, and what you said no to, still "
+                    + "waits for you."),
             lines: rights.compactMap { right in
                 known[right.rawValue].map { setting in
                     AskCard.Line(

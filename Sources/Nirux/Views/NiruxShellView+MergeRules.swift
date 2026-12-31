@@ -8,7 +8,8 @@ extension NiruxShellView {
         AskSubject(
             answered: { [weak self] ask, card in self?.ruleAnswered(ask, card) },
             news: Self.ruleNews,
-            follow: { [weak self] ask, card in self?.followRule(ask, card) }
+            follow: { [weak self] ask, card in self?.followRule(ask, card) },
+            isUsersOwn: true
         )
     }
 

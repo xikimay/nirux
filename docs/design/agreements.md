@@ -216,7 +216,7 @@ To open such a card with other rights or another end: `NiruxShellView.openRule(_
 
 **Until when.** The next 9:00 at least four hours away, by the Mac's clock and time zone: at 23:30 or 3:00 the coming one, at 7:00 the next day's. The card says the day when it isn't today.
 
-**Where it shows.** On the row of that agent and in "Waiting for you", without a notification. The list doesn't open by itself, since it would take the keyboard from someone still typing. While the sidebar is folded, a toast says where the card is. Nothing opens in General, with the team off, or where no merge queue is set up.
+**Where it shows.** On the row of that agent and in "Waiting for you", ahead of what agents ask, without a notification. The list doesn't open by itself, since it would take the keyboard from someone still typing. While the sidebar is folded, a toast says where the card is. Nothing opens in General, with the team off, or where no merge queue is set up.
 
 **On already.** When the queue starts without the user until then at least, a toast says so, once a day for a space, and no card opens. Otherwise the card has only what isn't on for as long, so no click shortens a right. The review's box can only be ticked beside the other: alone, that right does nothing.
 
@@ -226,7 +226,7 @@ To open such a card with other rights or another end: `NiruxShellView.openRule(_
 
 #### What waits goes too
 
-Once a right is on, by a card or by its switch, Nirux queues what it covers of the open merge card, with no other click. It does so itself, at its next heartbeat, since the agent that asked may be gone by then. It reads GitHub again, then starts by the same function as the Lead's own `queue_merge`: a new queue, or the train after the one running. Under the tasks' right, what a task proposed takes its usual way to the next train.
+Once a right is on, by a card or by its switch, Nirux queues what it covers of the open merge card, with no other click. It does so itself, at its next heartbeat, since the agent that asked may be gone by then. It reads GitHub again, then starts by the same function as the Lead's own `queue_merge`: a new queue, or the train after the one running. Under the tasks' right, what a task proposed takes its usual way to the next train, which leaves ten minutes after the last request; its card stays until then.
 
 The card keeps a pull request until a queue holds it, so none is lost on the way. A repository has one queue, so an agent that calls `queue_merge` meanwhile merges nothing twice.
 
