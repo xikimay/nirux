@@ -1676,14 +1676,18 @@ final class PtySession: @unchecked Sendable {
         environment: [String: String] = [:]
     ) {
         guard !state.isClosed else { return }
-        // Compute PATH BEFORE fork (Foundation APIs like FileManager are not
-        // async-signal-safe and crash in child processes). The effective path
-        // is memoized via a static-let and only applied to the child, leaving
-        // the parent process's PATH untouched.
-        let effectivePath = Shell.effectivePath
-
-        // Read settings BEFORE fork — FileManager is forbidden in child process
-        let noFlicker = Persistence.load()?.settings?.claudeNoFlicker != false
+        var variables = ProcessInfo.processInfo.environment
+        variables["PATH"] = Shell.effectivePath
+        variables["TERM"] = "xterm-256color"
+        variables["LANG"] = "en_US.UTF-8"
+        // libghostty-spm sets it in Nirux's process for its own exec
+        // backend; a shell finding it would source Ghostty's
+        // integration, which Nirux's terminals never had.
+        variables["GHOSTTY_RESOURCES_DIR"] = nil
+        variables.merge(environment) { $1 }
+        if Persistence.load()?.settings?.claudeNoFlicker != false { variables["CLAUDE_CODE_NO_FLICKER"] = "1" }
+        let program = ForkedProgram(path: shell, arguments: [shell] + args, environment: variables, in: cwd)
+        defer { program.free() }
 
         // A sized surface may not send another resize before the user changes the window.
         let initialCols = state.pendingCols > 0 ? state.pendingCols : cols
@@ -1697,42 +1701,7 @@ final class PtySession: @unchecked Sendable {
         var fd: Int32 = 0
         let pid = forkpty(&fd, nil, nil, &ws)
 
-        if pid == 0 {
-            // The new terminal inherits both Nirux's signal dispositions and the forking thread's mask.
-            signal(SIGINT, SIG_DFL)
-            signal(SIGQUIT, SIG_DFL)
-            signal(SIGTSTP, SIG_DFL)
-            signal(SIGTTIN, SIG_DFL)
-            signal(SIGTTOU, SIG_DFL)
-            signal(SIGCHLD, SIG_DFL)
-            signal(SIGPIPE, SIG_DFL)
-            var mask = sigset_t()
-            sigemptyset(&mask)
-            sigprocmask(SIG_SETMASK, &mask, nil)
-
-            // Child: exec shell via execv (not execl which is unavailable in Swift 6)
-            setenv("PATH", effectivePath, 1)
-            setenv("TERM", "xterm-256color", 1)
-            setenv("LANG", "en_US.UTF-8", 1)
-            // libghostty-spm sets it in Nirux's process for its own exec
-            // backend; a shell finding it would source Ghostty's
-            // integration, which Nirux's terminals never had.
-            unsetenv("GHOSTTY_RESOURCES_DIR")
-            for (name, value) in environment {
-                setenv(name, value, 1)
-            }
-            if noFlicker {
-                setenv("CLAUDE_CODE_NO_FLICKER", "1", 1)
-            }
-
-            chdir(cwd)
-
-            var cArgs: [UnsafeMutablePointer<CChar>?] = [strdup(shell)]
-            for arg in args { cArgs.append(strdup(arg)) }
-            cArgs.append(nil)
-            execv(shell, cArgs)
-            _exit(1)
-        }
+        if pid == 0 { program.run() }
 
         guard pid > 0 else {
             // Fork failed — keep the session in the exited state so the
