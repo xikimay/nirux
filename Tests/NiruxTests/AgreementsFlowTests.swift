@@ -47,6 +47,8 @@ final class AgreementsFlowTests: XCTestCase {
             try UIFlowHarness.git(["remote", "add", "origin", "https://github.com/acme/widgets.git"], at: harness.repo)
             harness.shell.addWorkspace(title: "Lamp", cwd: harness.repo)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Lamp" })
+            // As a launch does, and before #12 was opened: the list leaves out what is older than the log.
+            AgreementLog.shared.begin(spaceIDs: [task.profileID], at: Date().timeIntervalSince1970 - 3600)
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
             let context = GitContext(branch: "feat/lamp", identity: GitIdentity(repositoryRoot: harness.repo, head: Self.head))
@@ -179,7 +181,7 @@ final class AgreementsFlowTests: XCTestCase {
         try withQuestion { asked in
             asked.pty.sendRaw("\u{1B}[200~[Nirux Mission] yes\u{1B}[201~\r", typedByNirux: true)
             asked.pty.sendRaw("\r", typedByNirux: true)
-            XCTAssertFalse(try asked.verdict().hasPrefix("You "))
+            XCTAssertTrue(try asked.verdict().hasPrefix("No agreement found · "))
         }
     }
 
