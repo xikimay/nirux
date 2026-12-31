@@ -110,8 +110,17 @@ extension NiruxShellView {
     /// branch it was recorded on, in whatever workspace it ran.
     static func reviewTasks(of workspaces: [WorkspaceState]) -> [MergeQueue.ReviewTask] {
         workspaces.filter { !$0.isClosing }.map { workspace in
-            MergeQueue.ReviewTask(branch: workspace.gitContext?.branchName, runs: workspace.reviewRuns)
+            // Reopened in the background, Nirux hasn't read git for most: with no branch, no review would be missing.
+            let branch = if let context = workspace.gitContext { context.branchName } else { checkedOutBranch(in: workspace.focusedWorkingDirectory) }
+            return MergeQueue.ReviewTask(branch: branch, runs: workspace.reviewRuns)
         }
+    }
+
+    /// From the folder's own files, without git.
+    private static func checkedOutBranch(in folder: String) -> String? {
+        AgentSessionRecord.checkoutRoot(containing: folder)
+            .flatMap { GitRepositoryLayout.resolve(worktreeRoot: $0).gitDirectory }
+            .flatMap(headBranch(gitDir:))
     }
 
     /// Queues running in this Nirux, in sidebar order of their projects.

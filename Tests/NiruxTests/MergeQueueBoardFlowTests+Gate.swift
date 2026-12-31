@@ -468,12 +468,11 @@ extension MergeQueueBoardFlowTests {
     func testTheLeadCantResumeWhatNoRightCovers() throws {
         try withTrains { trains in
             let login = try XCTUnwrap(trains.shell.workspaces.first { $0.title == "login" })
-            trains.shell.refreshGitContextNow(for: login)
-            waitUntil("its branch") { login.gitContext?.branchName == "feat/login" }
             trains.client.update { Self.addReady([12: Self.a], branches: [12: "feat/login"], to: &$0.world) }
             try trains.toItsChecks { try startInSheet([12, 14], trains) }
             trains.interrupt()
             trains.allow()
+            XCTAssertNil(login.gitContext, "as after a relaunch in the background, which reads git for the task on screen alone")
             let refused = try callQueueTool(Self.both, shell: trains.shell)
             XCTAssertTrue(refused.isError)
             XCTAssertTrue(refused.text.hasSuffix("One has no local code review, and “\(MergeRight.leadSkipsLocalReview.title)” is off in Space "

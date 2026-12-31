@@ -240,7 +240,7 @@ extension NiruxShellView {
         // Another Nirux that merges them has its own toast.
         if !new.isEmpty, refuseToMerge(new, saidTo: reader, in: key) { return (nil, false) }
         let refused = Set(near.map(\.pullRequest.number)).filter { isMergeRefused($0, in: key) }.sorted()
-        let names = refused.count > 3 ? "\(refused.count) open pull requests" : refused.map { "#\($0)" }.joined(separator: ", ")
+        let names = refused.count > 3 ? "\(refused.count) pull requests" : refused.map { "#\($0)" }.joined(separator: ", ")
         return (refused.isEmpty ? nil : names, !new.isEmpty)
     }
 
