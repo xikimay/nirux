@@ -188,14 +188,18 @@ extension ChangeSetupFlowTests {
             shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadNoPermission) }
             let locked = try change(["user_steps": ["iphone"]], from: task, harness)
             XCTAssertTrue(locked.isError && locked.text.contains("The Keychain didn’t give Nirux the server’s token"), locked.text)
-            shell.setupPhone.readAt = nil
+            shell.setupPhone.readAt = Date().timeIntervalSince1970 - 60
             shell.followAsks()
-            XCTAssertFalse(shell.setupPhone.isReading, "a no from the Keychain holds until the next call")
+            XCTAssertFalse(shell.setupPhone.isReading, "the Keychain said no a minute ago")
             shell.sideEffects.pairPhone = {}
             try harness.openAskCard().askLines.steps["step:iphone"]?.performClick(nil)
             shell.followAsks()
             XCTAssertTrue(shell.setupPhone.isReading, "asked again after the user's click")
             harness.waitUntil("a no again") { shell.setupPhone.isLocked }
+            shell.setupPhone.readAt = Date().timeIntervalSince1970 - 601
+            shell.followAsks()
+            XCTAssertTrue(shell.setupPhone.isReading, "ten minutes later too")
+            harness.waitUntil("still a no") { !shell.setupPhone.isReading }
             let app = NiruxApp()
             app.shell = shell
             defer { app.shell = nil }
@@ -224,6 +228,34 @@ extension ChangeSetupFlowTests {
             }
             let done = try change(["user_steps": ["iphone"]], from: task, harness)
             XCTAssertEqual(done.text, "Done already: Pair your iPhone.\n")
+        }
+    }
+
+    /// Another server saved while the first one answers: its phones say nothing of the new one's.
+    func testTheServerBeforeSaysNothingOfTheNewOne() throws {
+        try withTask { harness, _, _ in
+            let shell = harness.shell, app = NiruxApp()
+            app.shell = shell
+            defer { app.shell = nil }
+            XCTAssertTrue(app.writeCloudServer(URL(string: "https://cloud.example.com")))
+            let gate = OSAllocatedUnfairLock(initialState: (isAsked: false, isOpen: false))
+            shell.sideEffects.cloudToken = { _ in .init(clientID: "test", clientSecret: "test") }
+            shell.sideEffects.cloudTransport = { request in
+                gate.withLock { $0.isAsked = true }
+                while !gate.withLock({ $0.isOpen }) { try await Task.sleep(for: .milliseconds(5)) }
+                let phones = #"[{"id": "dev_0123456789", "state": "approved", "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:05:00Z"}]"#
+                return (Data(phones.utf8), try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)))
+            }
+            var isOver = false
+            Task {
+                await shell.readSetupPhone()
+                isOver = true
+            }
+            harness.waitUntil("the first server asked") { gate.withLock { $0.isAsked } }
+            XCTAssertTrue(app.writeCloudServer(URL(string: "https://other.example.com")))
+            gate.withLock { $0.isOpen = true }
+            harness.waitUntil("its answer") { isOver }
+            XCTAssertNil(shell.setupPhone.isPaired)
         }
     }
 

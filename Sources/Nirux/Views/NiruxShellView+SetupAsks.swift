@@ -4,10 +4,11 @@ import AppKit
 
 /// Whether the user's server lists a paired iPhone, as last read. Nil: it couldn't be, for `problem`.
 struct SetupPhone {
+    let id = UUID()
     var isPaired: Bool?
     var problem: String?
     var isReading = false
-    /// The Keychain gave no token: not asked again before the next call, the click on the step or a change in Settings.
+    /// The Keychain gave no token, and may ask the user for it: read less often.
     var isLocked = false
     /// What the last reading used.
     var access: (server: URL, token: NiruxCloud.ServiceToken)?
@@ -15,7 +16,7 @@ struct SetupPhone {
 }
 
 extension NiruxShellView {
-    private static let setupPhoneReadInterval: TimeInterval = 30
+    private static func setupPhoneReadInterval(isLocked: Bool) -> TimeInterval { isLocked ? 600 : 30 }
 
     var setupAskSubject: AskSubject {
         AskSubject(
@@ -77,28 +78,34 @@ extension NiruxShellView {
     /// `again`: while its card waits, with the same token. The Keychain may ask the user for one: off the main
     /// thread, and once for a call.
     func readSetupPhone(again: Bool = false) async {
-        let server = Self.currentCloudServer(), kept = again ? setupPhone.access : nil
-        (setupPhone.isReading, setupPhone.isLocked, setupPhone.access) = (true, false, nil)
-        defer { (setupPhone.isReading, setupPhone.readAt) = (false, Date().timeIntervalSince1970) }
-        guard let server else { return setupPhone.isPaired = false }
+        setupPhone.isReading = true
+        var phone = setupPhone
+        let server = Self.currentCloudServer(), kept = again ? phone.access : nil
+        (phone.isReading, phone.isLocked, phone.access) = (false, false, nil)
+        defer {
+            phone.readAt = Date().timeIntervalSince1970
+            // Not when Settings changed the server or its token since.
+            if setupPhone.id == phone.id { setupPhone = phone }
+        }
+        guard let server else { return phone.isPaired = false }
         var token = kept.flatMap { $0.server == server ? $0.token : nil }
         do {
             if token == nil { token = try await Task.detached(operation: { [read = sideEffects.cloudToken] in try read(server) }).value }
         } catch {
-            (setupPhone.isPaired, setupPhone.isLocked) = (nil, true)
-            setupPhone.problem = cloudProblem(on: server, token: .failure(error))
+            (phone.isPaired, phone.isLocked) = (nil, true)
+            phone.problem = cloudProblem(on: server, token: .failure(error))
             return NiruxDebugLog.log("Setup: no token to read the paired phones: \(error)")
         }
-        guard let token else { return setupPhone.isPaired = false }
+        guard let token else { return phone.isPaired = false }
         do {
             let client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
-            setupPhone.isPaired = !Self.leadPhones(try await client.devices()).isEmpty
-            setupPhone.access = (server, token)
+            phone.isPaired = !Self.leadPhones(try await client.devices()).isEmpty
+            phone.access = (server, token)
         } catch {
-            setupPhone.isPaired = nil
+            phone.isPaired = nil
             // Turned down, the token is read again: the user may have saved another.
-            if !noteTurnedDown(error, sentWith: token, to: server) { setupPhone.access = (server, token) }
-            setupPhone.problem = cloudProblem(on: server, token: .success(token)) ?? "Nirux couldn’t reach their Nirux Cloud server."
+            if !noteTurnedDown(error, sentWith: token, to: server) { phone.access = (server, token) }
+            phone.problem = cloudProblem(on: server, token: .success(token)) ?? "Nirux couldn’t reach their Nirux Cloud server."
             NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
         }
     }
@@ -109,7 +116,8 @@ extension NiruxShellView {
     private func followSetupAsk(_ ask: Ask, _ card: AskCard?) {
         guard let spaceID = asks.space(of: ask.id) else { return }
         let asked = SetupAsk(ask, ask.lines.filter { ask.no?.contains($0) != true }, inSpace: spaceID)
-        if asked.steps.contains(.iPhone), !setupPhone.isReading, !setupPhone.isLocked, Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval {
+        if asked.steps.contains(.iPhone), !setupPhone.isReading,
+           Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval(isLocked: setupPhone.isLocked) {
             // Now, for the other spaces' cards.
             setupPhone.isReading = true
             Task { await readSetupPhone(again: true) }
