@@ -7,9 +7,9 @@ final class AskBookTests: XCTestCase {
     private static let asker = Ask.Asker(workspaceID: "w", agentUUID: "a")
     private static let day: TimeInterval = 24 * 3600
 
-    private static func card(_ lines: String...) -> AskCard {
+    private static func card(_ lines: String..., about subject: Ask.Subject = Ask.Subject(kind: "lamp", scope: "hall")) -> AskCard {
         AskCard(
-            subject: Ask.Subject(kind: "lamp", scope: "hall"), verb: "wants to change", question: "Change the lamps?", text: "In the hall.",
+            subject: subject, verb: "wants to change", question: "Change the lamps?", text: "In the hall.",
             lines: lines.map { AskCard.Line(id: $0, thing: String($0.prefix { $0 != "@" }), title: $0) }, yes: "Change"
         )
     }
@@ -180,6 +180,81 @@ final class AskBookTests: XCTestCase {
         }
         XCTAssertEqual(book.asks.filter { $0.no == ["dim@0"] }.map(\.id), ["303.0"], "said again, once")
         XCTAssertNil(book["302.0"], "its agent heard of it")
+    }
+
+    // MARK: Yeses in a row (Specs/Agreements/Rule.tla, "Row")
+
+    private static let merges = Ask.Subject(kind: MergeVersion.kind, scope: "acme/widgets")
+
+    /// A yes to one merge that `right` would have spared the user, or not.
+    private func agree(to line: String, sparedBy right: MergeRight? = .leadStartsQueue, at time: TimeInterval, in book: inout AskBook) {
+        _ = book.note(isYes: true, to: [line], of: Self.merges, by: Self.asker, id: line, at: time)
+        book.settle(line, yes: [], no: [], at: time)
+        if let right { book.noteSpared(line, by: right) }
+    }
+
+    private func row(_ book: AskBook, at time: TimeInterval = 100) -> [String] {
+        book.yesesInARow(sparedBy: .leadStartsQueue, at: Date(timeIntervalSince1970: time)).map(\.id)
+    }
+
+    func testOnlyWhatTheRightWouldHaveSparedCounts() {
+        var book = AskBook([])
+        agree(to: "1@a", at: 1, in: &book)
+        agree(to: "2@a", sparedBy: nil, at: 2, in: &book)
+        agree(to: "3@a", sparedBy: .tasksQueue, at: 3, in: &book)
+        agree(to: "4@a", at: 4, in: &book)
+        XCTAssertEqual(row(book), ["4@a", "1@a"])
+        XCTAssertEqual(row(book, at: 2 + MergeRule.lifetime), ["4@a"], "within thirty days")
+    }
+
+    /// A no ends the row, and still does once a later yes to the same made it forgotten.
+    func testANoInBetweenEndsTheRow() {
+        var book = AskBook([])
+        agree(to: "1@a", at: 1, in: &book)
+        _ = book.note(isYes: false, to: ["2@a"], of: Self.merges, by: Self.asker, id: "no", at: 2)
+        agree(to: "3@a", at: 3, in: &book)
+        XCTAssertEqual(row(book), ["3@a"])
+        book.forgetNo(to: ["2@a"], in: Self.merges)
+        XCTAssertEqual(row(book), ["3@a"])
+    }
+
+    /// Whichever yes it was about.
+    func testAStopEndsTheRow() {
+        var book = AskBook([])
+        for (index, line) in ["1@a", "2@a"].enumerated() { agree(to: line, at: TimeInterval(index + 1), in: &book) }
+        book.endRow(at: 2.5)
+        XCTAssertEqual(row(book), [])
+        XCTAssertFalse(book.hadNo(in: Self.merges) { _ in true }, "it refuses no pull request")
+        agree(to: "3@a", at: 3, in: &book)
+        XCTAssertEqual(row(book), ["3@a"])
+        XCTAssertTrue(book.hadNo(since: Date(timeIntervalSince1970: 2.5)))
+        XCTAssertFalse(book.hadNo(since: Date(timeIntervalSince1970: 2.6)))
+    }
+
+    /// A no stays what it was about, once agreed to since.
+    func testOnlyWhatWasRefusedHadANo() {
+        var book = AskBook([])
+        let lines = ["1@a", "2@a"]
+        XCTAssertEqual(ask(&book, Self.card("1@a", "2@a", about: Self.merges), id: "card"), .asked(inPlaceOf: []))
+        book.settle("card", yes: ["1@a"], no: ["2@a"], at: 1)
+        let refused = { lines.filter { line in book.hadNo(in: Self.merges) { $0 == line } } }
+        XCTAssertEqual(refused(), ["2@a"])
+        book.forgetNo(to: lines, in: Self.merges)
+        XCTAssertEqual(refused(), ["2@a"])
+        XCTAssertTrue(book.hadNo(since: Date(timeIntervalSince1970: 1)))
+        XCTAssertFalse(book.hadNo(since: Date(timeIntervalSince1970: 2)))
+    }
+
+    /// They brought it once: turned off since, it takes new ones to be offered again.
+    func testARuleAgreedToUsesTheYesesBeforeIt() {
+        var book = AskBook([])
+        agree(to: "1@a", at: 1, in: &book)
+        _ = book.note(
+            isYes: true, to: [MergeRight.leadStartsQueue.rawValue], of: MergeRule.subject(ofSpace: "space"), by: Self.asker, id: "rule", at: 2
+        )
+        XCTAssertEqual(row(book), [])
+        agree(to: "3@a", at: 3, in: &book)
+        XCTAssertEqual(row(book), ["3@a"])
     }
 
     func testAFileItCouldNotReadAgainIsNeverWritten() throws {

@@ -16,7 +16,7 @@ extension NiruxShellView {
             case (.success(.some), _): withheld.refused.insert(part.number)
             case (.failure(let problem), .rights): problems.append(Self.unreadRefusals(problem))
             case (_, .rights(let needed)) where needed.isSubset(of: rights): bySetting.insert(part.number)
-            case (_, .rights(let needed)): problems.append(Self.offRights(needed.subtracting(rights)))
+            case (_, .rights(let needed)): problems += offRights(needed.subtracting(rights), inSpace: key.projectID)
             case (_, .yes), (_, nil): problems.append("Your yes to #\(part.number) doesn’t hold any more.")
             }
         }
@@ -54,9 +54,12 @@ extension NiruxShellView {
             + ((problem as? AskStore.Problem)?.text ?? problem.localizedDescription) + "."
     }
 
-    private static func offRights(_ rights: Set<MergeRight>) -> String {
-        let names = MergeRight.allCases.filter(rights.contains).map { "“\($0.title)”" }
-        return names.joined(separator: " and ") + (names.count == 1 ? " doesn’t count" : " don’t count") + " any more in Space Settings › Lead."
+    private func offRights(_ rights: Set<MergeRight>, inSpace spaceID: String) -> [String] {
+        let ended = endedRights(inSpace: spaceID).filter { rights.contains($0.key) }
+        let names = MergeRight.allCases.filter { rights.contains($0) && ended[$0] == nil }.map { "“\($0.title)”" }
+        let off = names.isEmpty ? [] : [names.joined(separator: " and ") + (names.count == 1 ? " doesn’t count" : " don’t count")
+            + " any more in Space Settings › Lead."]
+        return off + MergeRight.allCases.compactMap { right in ended[right].map { "“\(right.title)” ended on \(MergeRule.time($0))." } }
     }
 
     // MARK: The user's no to a pull request

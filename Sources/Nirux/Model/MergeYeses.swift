@@ -8,6 +8,8 @@ struct MergeQueueKey: Hashable {
 
 /// A line of a merge card: a pull request at the head it shows.
 struct MergeVersion: Hashable, Sendable {
+    static let kind = "merge"
+
     let number: Int
     let head: String
 

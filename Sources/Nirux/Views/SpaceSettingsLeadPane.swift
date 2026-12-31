@@ -23,6 +23,8 @@ final class SpaceSettingsLeadPane: NSObject {
         var tasksQueuePullRequests = false
         /// Why a right the file holds shows off here.
         var uncountedRights: String?
+        /// Of the rights to merge that have an end or had one, until when.
+        var rightStates: [MergeRight: String] = [:]
         var agent = CodingAgent.claude
         /// "Daily pass" (`SpaceDefaults.leadDailyPass`) and the hour it is
         /// due after.
@@ -104,6 +106,7 @@ final class SpaceSettingsLeadPane: NSObject {
     private let tasksQueuePullRequestsRow = NSStackView()
     private let mergeQueueSection = NSStackView()
     let uncountedRightsLabel = NSTextField(wrappingLabelWithString: "")
+    let rightStateLabels = Dictionary(uniqueKeysWithValues: MergeRight.allCases.map { ($0, NSTextField(wrappingLabelWithString: "")) })
     let manualMergeRow = alwaysRow("Merging a pull request", "your click in the merge queue")
     let dailyPassSwitch = NSSwitch()
     let dailyPassHourPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -159,6 +162,10 @@ final class SpaceSettingsLeadPane: NSObject {
         mergeQueueSection.isHidden = hidesLead
         uncountedRightsLabel.stringValue = model.uncountedRights ?? ""
         uncountedRightsLabel.isHidden = model.uncountedRights == nil
+        for (right, label) in rightStateLabels {
+            label.stringValue = model.rightStates[right] ?? ""
+            label.isHidden = model.rightStates[right] == nil
+        }
         manualMergeRow.isHidden = model.startsMergeQueue || model.tasksQueuePullRequests
         dailyPassSwitch.state = model.dailyPass ? .on : .off
         dailyPassSwitch.isEnabled = model.canChangeDefaults
@@ -354,16 +361,17 @@ final class SpaceSettingsLeadPane: NSObject {
                        title: "Starts tasks without asking", hint: "Turn off to review each proposal before clicking Start.")
         buildSwitchRow(startsMergeQueueRow, control: startsMergeQueueSwitch, action: #selector(startsMergeQueueChanged(_:)),
                        title: "Allow Lead to start the merge queue",
-                       hint: "All checks must pass. Workflow changes, conflicts and dry-run builds still need your approval.")
+                       hint: "All checks must pass. Workflow changes, conflicts and dry-run builds still need your approval.",
+                       state: rightStateLabels[.leadStartsQueue])
         buildSwitchRow(startsMergeQueueWithoutLocalReviewRow, control: startsMergeQueueWithoutLocalReviewSwitch,
                        action: #selector(startsMergeQueueWithoutLocalReviewChanged(_:)),
                        title: "Allow without local code review",
                        hint: "Skip the local /code-review requirement for Lead auto-start. GitHub checks, mergeability, workflow safety and post-merge health still apply.",
-                       indent: 28)
+                       state: rightStateLabels[.leadSkipsLocalReview], indent: 28)
         buildSwitchRow(tasksQueuePullRequestsRow, control: tasksQueuePullRequestsSwitch, action: #selector(tasksQueuePullRequestsChanged(_:)),
                        title: "Allow tasks to queue their own pull request",
                        hint: "It rides the next merge train without your click, after the same checks and a code review of its last commit. Off, "
-                           + "tasks only propose it in the Board’s list.")
+                           + "tasks only propose it in the Board’s list.", state: rightStateLabels[.tasksQueue])
         uncountedRightsLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         uncountedRightsLabel.textColor = .niruxWarning
         uncountedRightsLabel.isSelectable = false
@@ -440,7 +448,7 @@ final class SpaceSettingsLeadPane: NSObject {
     }
 
     private func buildSwitchRow(
-        _ row: NSStackView, control: NSSwitch, action: Selector, title: String, hint: String, indent: CGFloat = 0
+        _ row: NSStackView, control: NSSwitch, action: Selector, title: String, hint: String, state: NSTextField? = nil, indent: CGFloat = 0
     ) {
         control.target = self
         control.action = action
@@ -455,7 +463,10 @@ final class SpaceSettingsLeadPane: NSObject {
         hintLabel.isSelectable = false
         hintLabel.setAccessibilityElement(false)
         control.setAccessibilityHelp(hintLabel.stringValue)
-        let labels = NSStackView(views: [titleLabel, hintLabel])
+        state?.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        state?.preferredMaxLayoutWidth = hintLabel.preferredMaxLayoutWidth
+        state?.isSelectable = false
+        let labels = NSStackView(views: [titleLabel, hintLabel, state].compactMap(\.self))
         labels.orientation = .vertical
         labels.alignment = .leading
         labels.spacing = 3

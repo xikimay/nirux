@@ -98,7 +98,7 @@ extension NiruxShellView {
             guard let self, let window else { return }
             makeCommandPaletteIfNeeded()
             guard let palette = commandPalette else { return }
-            palette.actions = agreementRows(noted, status: "Reading GitHub…")
+            palette.actions = allowedRows(noted, isWhole: false, inSpace: spaceID) + agreementRows(noted, status: "Reading GitHub…")
             palette.show(relativeTo: window, placement: commandPalettePlacement)
             let showing = palette.showings
             MergeQueueDriver.runOffMain({
@@ -107,28 +107,48 @@ extension NiruxShellView {
                         merges, read: repositories, isWhole: isWhole, spaceID: spaceID, others: others, at: Date().timeIntervalSince1970
                     )
                 }
-            }, then: { [weak self, weak palette] log, status in
+            }, then: { [weak self, weak palette] log, isWhole, status in
                 guard let self else { return }
-                palette?.refresh(agreementRows(log, status: status), showing: showing)
+                palette?.refresh(allowedRows(log, isWhole: isWhole, inSpace: spaceID) + agreementRows(log, status: status), showing: showing)
             })
         })
     }
 
-    /// The log once GitHub's merges are in it, and what the user should know of that read.
+    /// The log once GitHub's merges are in it, whether it has them all, and what the user should know of that read.
     nonisolated private static func readAgreements(
         _ noted: Agreement.Log, folders: [String],
         readMerges: (String, TimeInterval) -> (merges: [Agreement.Merge], failure: GitHub.CLI.Failure?),
         judge: ([Agreement.Merge], _ repositories: [String], _ isWhole: Bool) -> Agreement.Log
-    ) -> (Agreement.Log, String?) {
+    ) -> (log: Agreement.Log, isWhole: Bool, status: String?) {
         let repositories = DailyPass.repositories(from: folders.map { ($0, GitHubBaseRemote.read(at: $0)) })
         let answers = repositories.gitHub.compactMap { name, _ in
             noted.readsMerges(of: name).map { (name: name, read: readMerges(name, $0)) }
         }
         let failures = repositories.unread.flatMap(\.problems) + answers.compactMap(\.read.failure?.message)
         let log = judge(answers.flatMap(\.read.merges), answers.filter { $0.read.failure == nil }.map(\.name), failures.isEmpty)
-        if let failure = failures.first { return (log, "Couldn’t read every merge: \(failure)") }
-        if repositories.gitHub.isEmpty { return (log, "No GitHub repository in this space: no merge to list") }
-        return (log, log.judged.isEmpty ? "Nothing merged, started or cleaned up since Nirux began noting your answers" : nil)
+        if let failure = failures.first { return (log, false, "Couldn’t read every merge: \(failure)") }
+        if repositories.gitHub.isEmpty { return (log, true, "No GitHub repository in this space: no merge to list") }
+        return (log, true, log.judged.isEmpty ? "Nothing merged, started or cleaned up since Nirux began noting your answers" : nil)
+    }
+
+    /// What merges without asking now, and what each right let through. The row opens its switch.
+    private func allowedRows(_ log: Agreement.Log, isWhole: Bool, inSpace spaceID: String) -> [PaletteAction] {
+        let rights = hasTeam(inSpace: spaceID) ? mergeRights(inSpace: spaceID) : [], ends = rightEnds(inSpace: spaceID)
+        let since = log.began.map { " since \(MergeRule.day(Date(timeIntervalSince1970: $0)))" } ?? ""
+        return [MergeRight.leadStartsQueue, .tasksQueue].filter(rights.contains).map { right in
+            let count = log.judged.count { $0.isBySetting && $0.isAskedByTask == (right == .tasksQueue) }
+            let what = right == .tasksQueue ? "tasks queue their own pull request"
+                : "the Lead starts the merge queue" + (rights.contains(.leadSkipsLocalReview) ? " without a local code review" : "")
+            let merges = count == 0 ? "no merge" : count == 1 ? "1 merge" : "\(count) merges"
+            return PaletteAction(
+                icon: .symbol("gearshape"), title: "Allowed now: \(what)",
+                subtitle: (ends[right].map { "Until \(MergeRule.time($0))" } ?? "Until you turn it off")
+                    + (isWhole ? " · it let \(merges) through\(since)" : ""),
+                shortcut: nil
+            ) { [weak self] in
+                self?.showSpaceSettings(profileID: spaceID, tab: .lead)
+            }
+        }
     }
 
     private func agreementRows(_ log: Agreement.Log, status: String?) -> [PaletteAction] {
@@ -168,8 +188,12 @@ extension NiruxShellView {
 }
 
 extension Agreement.Judged {
+    fileprivate var isAskedByTask: Bool {
+        if case .merge(_, _, isAskedByTask: true?, _) = subject { true } else { false }
+    }
+
     /// A setting let it through, and no word of the user's answers for it.
-    private var isBySetting: Bool {
+    fileprivate var isBySetting: Bool {
         guard case .merge(_, _, _, isBySetting: true?) = subject else { return false }
         return verdict != .agreed && verdict != .refused
     }

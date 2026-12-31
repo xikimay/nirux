@@ -66,6 +66,8 @@ final class SidebarView: NSView {
     var onUndoMerge: ((String) -> Void)?
     /// Undo clicked on what an agent set up: workspace and change.
     var onUndoSetup: ((String, String) -> Void)?
+    /// "Always…" clicked: workspace.
+    var onAlways: ((String) -> Void)?
     /// Type it now clicked on a row of waiting Mission messages:
     /// (workspaceIndex, columnIndex, since).
     var onMissionTypeNow: ((Int, Int, TimeInterval) -> Void)?

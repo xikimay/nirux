@@ -69,7 +69,7 @@ extension NiruxShellView {
         let keptAgents = workspaces.filter { $0.profileID == space.id && $0.isResident && !$0.isClosing && !$0.isInactive }.map(\.title)
         let checklist = currentOnboardingChecklist()
         let defaults = SpaceDefaultsStore(spaceID: space.id)?.load(), counted = self.counted(defaults?.defaults ?? SpaceDefaults(), inSpace: space.id)
-        let uncountedRights = defaults.flatMap { self.uncountedRights(in: $0.defaults, ofSpace: space.id) }
+        let uncountedRights = defaults.flatMap { self.uncountedRights(in: $0.defaults, ofSpace: space.id) }, rightEnds = rightEnds(inSpace: space.id)
         let asked = (try? askBook(ofSpace: space.id))?.shown.map(\.ask).filter { $0.subject.kind == SetupAsk.kind }
             .flatMap { SetupAsk($0, inSpace: space.id).titles(inSpace: space.id) } ?? []
         // Not answered in time, what it said before may be over.
@@ -80,7 +80,8 @@ extension NiruxShellView {
                 space: space.name, spaceID: space.id,
                 repositories: BoardSections.repositoryAnchors(space.anchors).map(\.name), checklist: checklist,
                 settings: Persistence.load()?.settings ?? PersistedSettings(), defaults: counted,
-                defaultsProblem: defaults?.problem, uncountedRights: uncountedRights, asked: asked, boardProblem: board.flatMap { $0.loaded.isWritable ? nil : $0.loaded.queueStartProblems.first },
+                defaultsProblem: defaults?.problem, uncountedRights: uncountedRights, rightEnds: rightEnds, asked: asked,
+                boardProblem: board.flatMap { $0.loaded.isWritable ? nil : $0.loaded.queueStartProblems.first },
                 hasLead: hasLead, phone: phone, shares: shares, keptAgents: keptAgents,
                 queues: board.map { loaded, sections in
                     sections.map { section in

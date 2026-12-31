@@ -431,7 +431,8 @@ New flow, built on the guarded typing `tell` already uses
     rate limit resets, and Board Settings changed during the read stop the
     call. By default the user is asked on a card and the call returns at once
     ([Agreements](agreements.md#the-card)). **Allow Lead
-    to start the merge queue** in Space Settings › Lead enables direct starts
+    to start the merge queue** in Space Settings › Lead, for good or [until a
+    moment](agreements.md#the-rule), enables direct starts
     after a clean preflight of every requested PR. A warning or an incomplete
     read requires manual review. Enabling **Allow without local code review**
     under that switch lets Lead auto-start ignore only the missing local review
