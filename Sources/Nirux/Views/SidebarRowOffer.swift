@@ -23,6 +23,7 @@ enum SidebarRowAction: Hashable {
     case recoverLead(LeadLaunchIssue)
     case reviewProposals
     case undoKept(brick: String)
+    case undoMerge(answer: String)
     case undoSetup(change: String)
     case cleanUp
     case seeCheck(url: String)
@@ -121,6 +122,14 @@ extension WorkspaceInfo {
         if let wake, let offer = SidebarWakeOffer(wake.state) {
             offers.append(SidebarRowOffer(choices: [Choice(action: .wake, title: offer.button, toolTip: offer.toolTip)], reason: wake.line))
         }
+        // Over what the Lead's row can say for days.
+        if isLead, let issue = leadLaunchIssue, issue != .olderOptions { offers.append(Self.recovery(from: issue)) }
+        for receipt in mergeReceipts {
+            offers.append(SidebarRowOffer(
+                choices: [Choice(action: .undoMerge(answer: receipt.id), title: "Undo", toolTip: receipt.undoToolTip)],
+                isNeeded: !offers.contains(where: \.isNeeded), reason: receipt.line, explanation: receipt.explanation
+            ))
+        }
         if isLead { offers += leadOffers }
         if mergedCleanup == .inProgress { offers.append(SidebarRowOffer(reason: "cleaning up…")) }
         if let kept {
@@ -179,10 +188,7 @@ extension WorkspaceInfo {
 
     private var leadOffers: [SidebarRowOffer] {
         var offers: [SidebarRowOffer] = []
-        if let issue = leadLaunchIssue {
-            let choice = SidebarRowOffer.Choice(action: .recoverLead(issue), title: issue.action, toolTip: issue.title)
-            offers.append(SidebarRowOffer(choices: [choice], reason: issue.title))
-        }
+        if leadLaunchIssue == .olderOptions { offers.append(Self.recovery(from: .olderOptions)) }
         if let title = leadReview.title {
             let explanation = leadReview.toolTip(dailyPassNote: dailyPassNote)
             let choice = SidebarRowOffer.Choice(action: .reviewProposals, title: "Review", toolTip: explanation)
@@ -193,7 +199,12 @@ extension WorkspaceInfo {
                 explanation: "What the Lead's daily pass read of the space's day. Its reply in its terminal says what it proposes, and why."
             ))
         }
+        if !mergeReceipts.isEmpty { offers.indices.forEach { offers[$0].isNeeded = false } }
         return offers
+    }
+
+    private static func recovery(from issue: LeadLaunchIssue) -> SidebarRowOffer {
+        SidebarRowOffer(choices: [.init(action: .recoverLead(issue), title: issue.action, toolTip: issue.title)], reason: issue.title)
     }
 
     private static func choice(for stuck: SidebarStuckState, columnIndex: Int) -> SidebarRowOffer.Choice? {

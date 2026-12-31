@@ -94,6 +94,7 @@ final class MergeQueueTaskAskTests: XCTestCase {
             XCTAssertEqual(line(.left(kind), false)?.contains("call queue_pull_request again"), true, kind.rawValue)
         }
         XCTAssertEqual(line(.left(.notMergeable), false)?.contains("leave it closed"), true)
+        XCTAssertEqual(line(.declined, false)?.contains("queue it again only if they ask"), true)
         XCTAssertEqual(line(.merged, false)?.contains("is merged"), true)
         XCTAssertEqual(line(.merged, true)?.contains("nothing was merged"), true)
     }

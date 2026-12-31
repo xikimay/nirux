@@ -27,6 +27,8 @@ extension MergeQueue {
             case closed
             /// Taken out of the list by the user.
             case removed
+            /// The user said no to its merge.
+            case declined
         }
 
         let number: Int
@@ -169,6 +171,8 @@ extension MergeQueue.TaskAsk {
             return "\(pullRequest) was merged or closed outside the merge queue: nothing more to queue."
         case .removed:
             return "The user took \(pullRequest) out of the merge queue’s list: queue it again only if they ask."
+        case .declined:
+            return "The user said no to merging \(pullRequest) as it is: queue it again only if they ask, or once you pushed a change."
         }
     }
 }

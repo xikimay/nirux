@@ -37,6 +37,7 @@ extension NiruxShellView {
         let missions = Dictionary(grouping: MissionStore.shared.missions, by: \.childWorkspaceID)
         let leads = Dictionary(workspaces.filter(\.isLead).map { ($0.id, $0.profileID) }) { first, _ in first }
         let askQuestions = askQuestions
+        let mergeReceipts = mergeReceipts
         let built = visibleIndices.map { index in
             let workspace = workspaces[index]
             let isActive = index == activeWSIndex
@@ -83,6 +84,7 @@ extension NiruxShellView {
                 at: index, columns: colInfos, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }, snapshot: snapshot
             )
             info.ask = askQuestions[workspace.id]
+            info.mergeReceipts = mergeReceipts[workspace.id] ?? []
             info.handoff = rowHandoffOffer(of: workspace, isActive: isActive, snapshot: snapshot)
             info.finish = finish(of: workspace, missions: missions[workspace.id] ?? [], leads: leads, now: now)
             if info.finish != nil {

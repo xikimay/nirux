@@ -2,12 +2,6 @@ import AppKit
 
 // MARK: - Merge queue (docs/design/project-board.md, sections 3.6 and 4)
 
-/// A merge queue's place: its project and the repository it merges into.
-struct MergeQueueKey: Hashable {
-    let projectID: String
-    let repository: GitHubRepository
-}
-
 /// The shell owns each project's merge queues, one per repository, so a
 /// queue outlives the board that shows it and queues on different
 /// repositories run side by side (docs/design/spaces.md, S12). It also tells a
@@ -56,8 +50,9 @@ extension NiruxShellView {
         controller.onChange = { [weak self] in self?.mergeQueueDidChange(projectID: projectID) }
         controller.onMerge = { [weak self] merges, isRefused in
             Self.noteMerges(merges, isRefused: isRefused, in: repository, spaceID: projectID)
-            if isRefused { self?.mergeAsks.yeses.giveBack(merges.map { ($0.number, $0.heads) }, in: key) }
+            self?.mergeAsks.yeses.use(merges.map { ($0.number, $0.heads) }, isRefused: isRefused, in: key)
         }
+        controller.onQueued = { [weak self] versions in self?.mergeAsks.yeses.lend(versions, to: key) }
         controller.onTaskOutcome = { [weak self, weak controller] ask, outcome in
             guard let self, let controller else { return }
             tellTaskOutcome(outcome, of: ask, in: controller)
@@ -162,7 +157,7 @@ extension NiruxShellView {
         for controller in mergeQueues(of: projectID) {
             guard let engine = controller.engine else { continue }
             let stopped = engine.entries.compactMap { entry in
-                if case .stopped(let reason) = entry.step { (number: entry.number, reason: reason) } else { nil }
+                if case .stopped(let reason) = entry.step, !entry.isTakenBack { (number: entry.number, reason: reason) } else { nil }
             }
             // Only a train goes on without a pull request it could take again.
             let left = engine.phase.isActive && engine.cadence == .train ? stopped : []
@@ -245,9 +240,9 @@ extension NiruxShellView {
             shown = (saved.entries, saved.postMergeWorkflow)
         } else if let engine = controller.engine {
             state.run = .ended
-            state.status = engine.statusText
-            if case .stopped(let reason) = engine.phase { state.statusIsFailure = reason.isProblem }
-            shown = (engine.entries, engine.settings.postMergeWorkflow)
+            state.status = controller.stopReason.map { "Stopped: \($0.message)" } ?? engine.statusText
+            state.statusIsFailure = controller.stopReason?.isProblem == true
+            shown = (controller.saved?.entries ?? engine.entries, engine.settings.postMergeWorkflow)
         } else if let saved = controller.saved {
             state.run = .ended
             state.status = saved.statusText
@@ -301,8 +296,8 @@ extension NiruxShellView {
         if let busy = mergeQueueSelectionBusy { return showToast(busy) }
         guard let section = board.section(id: id), let repository = board.repository(of: section)?.gitHub else { return }
         let queue = mergeQueue(projectID: board.projectID, repository: repository)
+        noteTakenOffList(Set(queue.removable).intersection([number]), in: queue)
         queue.removeFromSelection(number)
-        mergeAsks.yeses.takeBack([number], in: queue.key)
     }
 
     /// Why the queue's list can't change now, if it can't; as the Board's
@@ -327,7 +322,7 @@ extension NiruxShellView {
     /// What the user's click says of what this running queue hasn't merged yet.
     private func noteClick(_ word: Agreement.Word, on queue: MergeQueueController) {
         guard queue.isRunning, !queue.isDryRun, let engine = queue.engine else { return }
-        let left = engine.entries.filter { $0.mergeCommit == nil }
+        let left = engine.entries.filter { $0.mergeCommit == nil && !$0.isTakenBack }
         Self.noteQueueClick(word, left.map { ($0.number, $0.heads.last) }, in: queue.queueRepository, spaceID: queue.projectID)
     }
 
@@ -353,6 +348,8 @@ extension NiruxShellView {
         else { return requestMergeQueueStart(board: board, section: id) }
         guard let refusal = controller.resume(settings: settings) else {
             noteClick(.yes, on: controller)
+            forgetRefusals(of: (controller.engine?.entries ?? []).filter { !$0.step.isOver }.map { MergeVersion(number: $0.number, head: $0.confirmedHead).line },
+                           in: Self.mergeSubject(controller.queueRepository), inSpace: controller.projectID)
             dismissedMergeQueueNotices.remove(controller.key)
             return mergeQueueDidChange(projectID: board.projectID)
         }
@@ -451,8 +448,9 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
-        let isAskedByLead = panel.isAskedByLead || openMergeAsk(about: Set(confirmation.entries.map(\.number)), in: controller.key) != nil
-        if let refusal = startConfirmed(confirmation, askedByLead: isAskedByLead, in: controller) {
+        let numbers = Set(confirmation.entries.map(\.number)), left = leftToCard(by: numbers, in: controller.key)
+        let isLeads = panel.isAskedByLead || isAskedByLead(numbers, in: controller.key)
+        if let refusal = startConfirmed(confirmation, askedByLead: isLeads, leaving: left, in: controller) {
             return panel.showError(refusal.message)
         }
         if !controller.isDryRun {
@@ -463,9 +461,10 @@ extension NiruxShellView {
     }
 
     /// Starts what the user confirmed, in the sheet or on a card, or adds it
-    /// to the train that runs. Returns why not, if it can't.
+    /// to the train that runs. `others`: what tasks proposed and it says
+    /// nothing of. Returns why not, if it can't.
     func startConfirmed(
-        _ confirmation: MergeQueue.Confirmation, askedByLead: Bool, in controller: MergeQueueController
+        _ confirmation: MergeQueue.Confirmation, askedByLead: Bool, leaving others: Set<Int> = [], in controller: MergeQueueController
     ) -> MergeQueueController.StartRefusal? {
         // The Lead hears of its queue's end; a list the user prepared stays theirs.
         if askedByLead, !confirmation.joinsRunningTrain {
@@ -474,7 +473,7 @@ extension NiruxShellView {
             leadQueueProposals[Self.queueProposalKey(controller.key)] = numbers
         }
         if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, askedBy: askedByLead ? .lead : .user)
-            : controller.start(confirmation) { return refusal }
+            : controller.start(confirmation, leaving: others) { return refusal }
         if confirmation.joinsRunningTrain { forecastNextTrain(controller) }
         dismissedMergeQueueNotices.remove(controller.key)
         mergeQueueDidChange(projectID: controller.projectID)
@@ -529,7 +528,7 @@ extension NiruxShellView {
         case .idle, .running, .paused, .stopping:
             text = "\(prefix): \(engine.statusText)"
         case .stopped(let reason):
-            text = "\(prefix) stopped: \(reason.message)"
+            text = "\(prefix) stopped: \((shown.stopReason ?? reason).message)"
             isFailure = reason.isProblem
         case .finished:
             text = "\(prefix) finished: \(engine.entries.filter { $0.step == .done }.count) merged"

@@ -114,6 +114,38 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(kept(task([silent])).corner?.title, "Interrupt")
     }
 
+    /// Each yes to merges has its own Undo, the last one on the row and the others in its menu.
+    func testAYesToMergesIsSaidWithItsUndo() throws {
+        var info = task([column()])
+        info.mergeReceipts = [
+            SidebarMergeReceipt(id: "two", repository: "acme/widgets", numbers: [12, 14, 15, 16, 17], titles: ["#12 Dim the lamp"]),
+            SidebarMergeReceipt(id: "one", repository: "acme/widgets", numbers: [9], titles: []),
+        ]
+        let row = layout(info)
+        XCTAssertEqual(row.sentence?.whole, "You agreed to merge #12, #14, #15, and 2 more")
+        XCTAssertEqual(row.corner?.action, .undoMerge(answer: "two"))
+        XCTAssertEqual(titles(sidebar(info).offersMenu(of: info)), [
+            "You agreed to merge #12, #14, #15, and 2 more", "Undo", "—", "You agreed to merge #9", "Undo",
+        ])
+        info.mergeReceipts.removeFirst()
+        XCTAssertEqual(sidebar(info).railItems.map(\.detail), ["Idle · You agreed to merge #9"], "folded too")
+        XCTAssertEqual(layout(info).corner?.action, .undoMerge(answer: "one"))
+        XCTAssertEqual(layout(info).corner?.hidesUntilHover, false)
+    }
+
+    /// What the Lead's row can say for days gives way to an Undo that won't last; a Lead that doesn't work keeps its button.
+    func testTheReceiptComesBeforeWhatCanWait() {
+        var lead = task([column()])
+        lead.isLead = true
+        lead.mergeReceipts = [SidebarMergeReceipt(id: "one", repository: "acme/widgets", numbers: [9], titles: [])]
+        lead.leadLaunchIssue = .olderOptions
+        lead.leadReview = LeadReview(rules: 2)
+        XCTAssertEqual(layout(lead).corner?.action, .undoMerge(answer: "one"))
+        XCTAssertEqual(layout(lead).sentence?.whole, "You agreed to merge #9")
+        lead.leadLaunchIssue = .missingTools
+        XCTAssertEqual(layout(lead).corner?.action, .recoverLead(.missingTools))
+    }
+
     func testWhatAnAgentSetUpIsSaidWithItsUndo() {
         var info = task([column(0, .working)])
         info.setupChange = SidebarSetupChange(id: "c-1", title: "Merge queue of widgets", explanation: "", others: 1)
