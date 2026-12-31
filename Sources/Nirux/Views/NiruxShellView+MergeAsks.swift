@@ -11,6 +11,8 @@ struct MergeAsks {
     var named: [MergeQueueKey: Set<Int>] = [:]
     /// What tasks proposed when it was last read for the card, and when.
     var proposalsRead: [MergeQueueKey: (asks: [MergeQueue.TaskAsk], at: TimeInterval)] = [:]
+    /// When the open pull requests were last read for a yes that stands.
+    var openReadAt: [MergeQueueKey: TimeInterval] = [:]
     /// When a waiting ask's pull requests were last read on GitHub, by ask,
     /// and last tried to.
     var readAt: [String: TimeInterval] = [:]
@@ -81,7 +83,7 @@ extension NiruxShellView {
     ) {
         let key = place.key, repository = place.settings.repository
         let asker = Ask.Asker(workspaceID: parent.workspaceID, agentUUID: parent.agentUUID)
-        let proposed = place.controller.proposals.map(\.number)
+        let proposed = proposals(in: place.controller, settings: place.settings).map(\.number)
         let isRead = readMergeAsk(numbers, with: proposed, cadence: cadence, by: asker, at: place) { [self] reading in
             guard isSpaceLead(parent, spaceID: key.projectID) else { return answer("This terminal no longer belongs to the space’s Lead.", true) }
             guard case .ready(let offer) = reading else {
@@ -132,18 +134,18 @@ extension NiruxShellView {
     }
 
     /// The agent that hears a yes typed often calls at once, before Nirux is
-    /// done with it. Nil: something of these is new.
-    func mergesUnderWay(_ numbers: [Int], in controller: MergeQueueController) -> String? {
+    /// done with it. Nil: something of these is new. `heads`: as they are now.
+    func mergesUnderWay(_ heads: [(number: Int, head: String?)], in controller: MergeQueueController) -> String? {
         let yeses = mergeAsks.yeses[controller.key]
-        let isUnderWay = numbers.allSatisfy { number in
+        let isUnderWay = heads.allSatisfy { number, head in
             switch yeses[number]?.stage {
             case .answering: true
-            case .lent, .used: controller.isRunning && yeses[number]?.heads.contains { controller.engine?.keeps(number, at: $0) == true } == true
+            case .lent, .used: controller.isRunning && controller.engine?.keeps(number, at: head) == true
             case .standing, nil: false
             }
         }
         guard isUnderWay else { return nil }
-        return "The user agreed to merge \(numbers.map { "#\($0)" }.joined(separator: ", ")) of \(controller.queueRepository.ownerAndName), "
+        return "The user agreed to merge \(heads.map { "#\($0.number)" }.joined(separator: ", ")) of \(controller.queueRepository.ownerAndName), "
             + "and it is under way: nothing to queue again. End your turn now."
     }
 
@@ -155,20 +157,28 @@ extension NiruxShellView {
         return [named, numbers].map(offer.keeping).first { mergeAsks.yeses.covers($0.card, in: key) }
     }
 
-    /// Alerts only of a line the open card doesn't have.
+    /// Alerts only of a line the open card doesn't have. Another agent hears
+    /// what of its own the new card leaves out.
     private func showMergeAsk(
         _ offer: MergeAskOffer, by asker: Ask.Asker, in key: MergeQueueKey, again: Bool, following: String? = nil
     ) -> AskOutcome {
         let card = offer.card, open = openMergeAsk(in: key)
         let isKnown = open.map { Set(card.lines.map(\.id)).isSubset(of: $0.lines) } == true
         let outcome = openAsk(card, by: asker, inSpace: key.projectID, again: again, following: following ?? (isKnown ? open?.id : nil))
-        if case .asked = outcome { mergeAsks.shown[key] = offer }
+        guard case .asked(let replaced) = outcome else { return outcome }
+        mergeAsks.shown[key] = offer
+        let dropped = Self.versions(replaced).filter { !offer.numbers.contains($0.number) }
+        if let open, open.asker != asker, !dropped.isEmpty {
+            tellMergeAsker(open.asker, "The user isn't asked about \(MergeVersion.names(dropped)) of \(key.repository.ownerAndName) any more: a card "
+                + "about others took that one's place. Call queue_merge again once it can merge.")
+        }
         return outcome
     }
 
     /// The queue's preflight, then its card: all of `numbers` go, or none, as
-    /// the card asks for what it shows; of `others`, those that can go now
-    /// and that the user didn't refuse. False while another read runs.
+    /// the card asks for what it shows; of `others`, those that can go now,
+    /// that something still asks for and that the user didn't refuse. False
+    /// while another read runs.
     /// `asked`: all its card asked about, when `numbers` are fewer.
     private func readMergeAsk(
         _ numbers: [Int], with others: [Int] = [], of asked: [Int]? = nil, cadence: MergeQueue.Cadence, by asker: Ask.Asker,
@@ -183,8 +193,12 @@ extension NiruxShellView {
             if !closed.isEmpty { controller.pruneSelection(closed: closed) }
             guard closed.isDisjoint(with: numbers) else { return completion(.gone(closed.intersection(numbers))) }
             var reading = given
+            // The user may have taken some out of the list meanwhile.
+            let wanted = Set(proposals(in: controller, settings: place.settings).map(\.number) + mergeAsks.yeses[place.key].keys
+                + Self.versions(openMergeAsk(in: place.key)?.lines).map(\.number))
             reading.candidates.removeAll { candidate in
-                !numbers.contains(candidate.number) && (closed.contains(candidate.number) || candidate.isUnsettled(settings: given.settings)
+                !numbers.contains(candidate.number) && (closed.contains(candidate.number) || !wanted.contains(candidate.number)
+                    || candidate.isUnsettled(settings: given.settings)
                     || candidate.pullRequest.map { refusedAt(MergeVersion(number: $0.number, head: $0.headOid), in: place.key) != nil } == true)
             }
             while true {
@@ -314,15 +328,24 @@ extension NiruxShellView {
             }
         }
         let yes = agreedTo()
-        guard !yes.isEmpty else { return }
+        guard let first = yes.first else {
+            guard asks.books[key.projectID]?.clicked.contains(ask.id) == true else { return }
+            return endMergeAsk(ask, saying: "The user started \(key.repository.ownerAndName)’s merge queue themselves with "
+                + "\(MergeVersion.names(Self.versions(ask.yes))): nothing to queue again.")
+        }
         if pendingQueuePreflights.contains(key) {
             mergeAsks.afterRead[key, default: []].append { [weak self] in self?.mergeAgreed(ask, card, in: key) }
             return
         }
         let agreed = "The user agreed to merge \(MergeVersion.names(yes)) of \(key.repository.ownerAndName)"
+        let reader = mergeAsks.yeses[key][first.number]?.asker
+        let end = { [self] (news: String) in
+            endMergeAsk(ask, saying: news)
+            if let reader, reader != ask.asker { tellMergeAsker(reader, news) }
+        }
         let cannot = { [self] (reason: String) in
             mergeAsks.yeses.stand(ask.id, in: key)
-            endMergeAsk(ask, saying: "\(agreed), but nothing merged: \(reason) Their yes stands for these versions until Nirux quits: "
+            end("\(agreed), but nothing merged: \(reason) Their yes stands for these versions until Nirux quits: "
                 + "call queue_merge again once that is settled, no other card shows.")
             showToast("Not merged yet: \(reason)")
         }
@@ -335,16 +358,15 @@ extension NiruxShellView {
             case .gone(let gone):
                 mergeAsks.yeses.takeBack(gone, in: key)
                 mergeAsks.yeses.stand(ask.id, in: key)
-                endMergeAsk(ask, saying: "\(agreed), but nothing merged: \(Self.goneText(gone))"
+                end("\(agreed), but nothing merged: \(Self.goneText(gone))"
                     + (gone.isSuperset(of: yes.map(\.number)) ? "" : " Their yes to the others stands until Nirux quits: queue those again."))
                 showToast("Not merged: \(Self.goneText(gone))")
             case .ready(let offer):
                 let now = offer.keeping(Set(yes.map(\.number)))
-                guard card.covers(now.card) else { return askAgain(ask, offer, about: yes, saying: agreed, in: key) }
+                guard card.covers(now.card) else { return askAgain(ask, offer, about: yes, saying: agreed, orElse: end, in: key) }
                 let left = place.controller.resumableTrain?.leftBehind ?? ""
-                let isLeads = !isTaskQueueing(ask.asker.workspaceID)
-                if let refusal = startAgreed(now.confirmation, askedByLead: isLeads, at: place) { return cannot(refusal) }
-                endMergeAsk(ask, saying: "The user agreed: \(Self.queueName(now.confirmation)) has \(MergeVersion.names(yes)). "
+                if let refusal = startAgreed(now.confirmation, askedByLead: isLeads(ask.asker) || isLeads(reader), at: place) { return cannot(refusal) }
+                end("The user agreed: \(Self.queueName(now.confirmation)) has \(MergeVersion.names(yes)). "
                     + Self.leftOutText(ask.no) + Self.endComes + left)
             }
         }
@@ -352,7 +374,10 @@ extension NiruxShellView {
 
     /// It changed since the yes: asked about as it is now, beside what the
     /// card has, but for a version the user refused.
-    private func askAgain(_ ask: Ask, _ given: MergeAskOffer, about yes: [MergeVersion], saying agreed: String, in key: MergeQueueKey) {
+    private func askAgain(
+        _ ask: Ask, _ given: MergeAskOffer, about yes: [MergeVersion], saying agreed: String, orElse end: (String) -> Void, in key: MergeQueueKey
+    ) {
+        let readers = Set(yes.compactMap { mergeAsks.yeses[key][$0.number]?.asker }).subtracting([ask.asker])
         mergeAsks.yeses.takeBack(Set(yes.map(\.number)), in: key)
         let open = openMergeAsk(in: key), agreedTo = Set(ask.yes ?? [])
         let offer = given.keeping(Set(given.confirmation.entries.map(MergeVersion.init).filter {
@@ -361,12 +386,20 @@ extension NiruxShellView {
         let isWhole = Set(Self.versions(open?.lines).map(\.number)).isSubset(of: offer.numbers)
         guard isWhole, !offer.numbers.isDisjoint(with: yes.map(\.number)),
               case .asked = showMergeAsk(offer, by: open?.asker ?? ask.asker, in: key, again: true, following: ask.id) else {
-            return endMergeAsk(ask, saying: "\(agreed), which changed since: nothing merged. Call queue_merge again.")
+            return end("\(agreed), which changed since: nothing merged. Call queue_merge again.")
         }
+        let news = "\(agreed), which changed since: nothing merged, and they are asked again as it is now. End your turn: a line brings their answer."
         if isTaskQueueing(ask.asker.workspaceID) { noteAskTold(ask.id) }
-        asks.news[ask.id] = "\(agreed), which changed since: nothing merged, and they are asked again as it is now. "
-            + "End your turn: a line brings their answer."
+        asks.news[ask.id] = news
+        readers.forEach { tellMergeAsker($0, news) }
         showToast("Not merged: it changed since your yes. Here it is as it is now.")
+    }
+
+    private func isLeads(_ asker: Ask.Asker?) -> Bool { asker.map { !isTaskQueueing($0.workspaceID) } == true }
+
+    /// The user started these, or a yes to them is being followed, for the Lead.
+    func isAskedByLead(_ numbers: Set<Int>, in key: MergeQueueKey) -> Bool {
+        openMergeAsk(about: numbers, in: key) != nil || numbers.contains { isLeads(mergeAsks.yeses[key][$0]?.asker) }
     }
 
     /// As the user's Start in the sheet, but for what tasks proposed: the rest
@@ -389,19 +422,23 @@ extension NiruxShellView {
         if !left.isEmpty, mergeQueues[key]?.isDryRun != true {
             Self.noteQueueClick(.no, left.sorted { $0.key < $1.key }.map { ($0.key, $0.value.heads.last) }, in: key.repository, spaceID: key.projectID)
         }
-        mergeAsks.yeses.takeBack(nil, in: key)
-        endAnswered(in: key, saying: "The user stopped \(key.repository.ownerAndName)’s merge queue: nothing they had "
+        dropMergeYeses(nil, in: key, saying: "The user stopped \(key.repository.ownerAndName)’s merge queue: nothing they had "
             + "just agreed to merges. Don't queue it again unless they bring it up.")
     }
 
-    /// The yeses being followed that have nothing left to follow; `reader`
-    /// heard it from the user.
-    func endAnswered(in key: MergeQueueKey, saying news: String?, heardBy reader: Ask.Asker? = nil) {
-        guard let book = asks.books[key.projectID] else { return }
-        for ask in book.asks where book.clicked.contains(ask.id) && mergeAskQueue(ask)?.key == key {
+    /// No yes to these holds any more; nil: to none of the queue. Those that
+    /// wait for what comes of one hear `news`, but `reader`, who heard it
+    /// from the user.
+    func dropMergeYeses(_ numbers: Set<Int>?, in key: MergeQueueKey, saying news: String?, heardBy reader: Ask.Asker? = nil) {
+        let followed = mergeAsks.yeses[key].filter { numbers?.contains($0.key) != false && $0.value.stage == .answering }.values
+        mergeAsks.yeses.takeBack(numbers, in: key)
+        let book = asks.books[key.projectID]
+        for ask in book?.asks ?? [] where book?.clicked.contains(ask.id) == true && mergeAskQueue(ask)?.key == key {
             guard !mergeAsks.yeses[key].contains(where: { $0.value.answer == ask.id && $0.value.stage == .answering }) else { continue }
-            endMergeAsk(ask, saying: ask.asker == reader ? nil : news)
+            endMergeAsk(ask, saying: nil)
         }
+        guard let news else { return }
+        Set(followed.flatMap { [$0.asker, $0.cardAsker] }.compactMap { $0 }).filter { $0 != reader }.forEach { tellMergeAsker($0, news) }
     }
 
     /// The user's Start in the sheet: a yes as a card's, and the answer to
@@ -526,7 +563,11 @@ extension NiruxShellView {
     private func readMergeAskAgain(_ ask: Ask, _ numbers: [Int], at place: MergeAskPlace, onProblem refuse: @escaping (String) -> Void) {
         let key = place.key, startedAt = Date().timeIntervalSince1970
         let asked = Self.versions(ask.lines)
-        let isRead = readMergeAsk(numbers, of: asked.map(\.number), cadence: Self.cadence(of: ask), by: ask.asker, at: place) { [self] reading in
+        // Agreed to before the last quit, beside a card that still waited.
+        let others = openMergeAsk(in: key).flatMap { $0.id == ask.id ? nil : Self.versions($0.lines).map(\.number) } ?? []
+        let isRead = readMergeAsk(
+            numbers, with: others, of: asked.map(\.number), cadence: Self.cadence(of: ask), by: ask.asker, at: place
+        ) { [self] reading in
             guard let book = asks.books[key.projectID], let now = book[ask.id], now == ask, !book.clicked.contains(ask.id) else { return }
             switch reading {
             case .ready(let given):
@@ -566,11 +607,16 @@ extension NiruxShellView {
             else { return nil }
             return (info.state == .open, info.headRefOid)
         }
-        guard let board = projectBoardLocation(projectID: key.projectID)?.board,
-              let section = board.sections.first(where: { board.repository(of: $0)?.gitHub == key.repository }),
-              let reads = board.reads[section.id], reads.pullRequestsReadAt?.timeIntervalSince1970 ?? 0 > time else { return inTasks }
+        guard let (board, section) = mergeBoard(of: key), let reads = board.reads[section.id],
+              reads.pullRequestsReadAt?.timeIntervalSince1970 ?? 0 > time else { return inTasks }
         if let row = reads.openPullRequests?.first(where: { $0.number == number }) { return inTasks + [(true, row.headOid)] }
         return inTasks + (reads.completeOpenNumbers?.contains(number) == false ? [(false, nil)] : [])
+    }
+
+    func mergeBoard(of key: MergeQueueKey) -> (board: ProjectBoardController, section: BoardSections.Section)? {
+        guard let board = projectBoardLocation(projectID: key.projectID)?.board,
+              let section = board.sections.first(where: { board.repository(of: $0)?.gitHub == key.repository }) else { return nil }
+        return (board, section)
     }
 
     private func reviewMergeAsk(_ ask: Ask, _ card: AskCard) {
@@ -587,45 +633,79 @@ extension NiruxShellView {
 
     // MARK: What tasks propose (queue_pull_request)
 
+    /// What tasks asked for that waits for the user or the Lead, what a stop
+    /// left included where nothing leaves by itself, unless the user made it.
+    /// What their yes still stands for needs no card, nor another try by
+    /// itself; a train left to resume goes on with its own.
+    private func proposals(in controller: MergeQueueController, settings: BoardConfig.QueueSettings) -> [MergeQueue.TaskAsk] {
+        let asksWhatWasLeft = whyOnlyProposed(controller, settings: settings) != nil && controller.saved?.stopReason?.kind != .user
+        return controller.taskAsks.filter { ask in
+            (ask.stage == .proposed || (ask.stage == .due && asksWhatWasLeft && mergeAsks.yeses[controller.key][ask.number]?.stage != .standing))
+                && controller.saved?.resumes(ask.number) != true
+        }
+    }
+
     /// At each status refresh: what tasks proposed joins the repository's
     /// card, once it can go; a yes the user gave it already goes on without.
     /// Where the Lead may start the queue, that is for the Lead.
     func askAboutProposals(_ controller: MergeQueueController, now: TimeInterval) {
-        let key = controller.key, open = openMergeAsk(in: key), onCard = Self.versions(open?.lines).map(\.number)
-        guard asksAboutProposals(inSpace: key.projectID), let book = try? askBook(ofSpace: key.projectID),
-              !(book.leftOver + book.asks.filter { book.clicked.contains($0.id) }).contains(where: { mergeAskQueue($0)?.key == key })
-        else { return }
-        let waiting = controller.proposals.filter { !onCard.contains($0.number) }
-        guard let first = waiting.first else { return mergeAsks.proposalsRead[key] = nil }
-        if let last = mergeAsks.proposalsRead[key], last.asks == waiting, now - last.at < TaskQueueHold.retry { return }
+        let key = controller.key
         guard let place = mergeAskPlace(in: key, onProblem: { _ in }) else { return }
-        let yeses = mergeAsks.yeses[key], numbers = waiting.map(\.number)
-        let answers = Set(numbers.compactMap { number in yeses[number].flatMap { $0.stage == .standing ? $0.answer : nil } })
-        let agreed = yeses.filter { $0.value.stage == .standing && answers.contains($0.value.answer) }.keys.filter { !waiting.map(\.number).contains($0) }
-        let cadence = open.map(Self.cadence)
+        let open = openMergeAsk(in: key), onCard = Self.versions(open?.lines).map(\.number)
+        let waiting = proposals(in: controller, settings: place.settings).filter { !onCard.contains($0.number) }
+        guard asksAboutProposals(inSpace: key.projectID), let book = asks.books[key.projectID] else {
+            return leaveProposalsToLead(waiting, in: key)
+        }
+        // First a click being followed, and what was asked before the last quit, once.
+        let first = book.leftOver.filter { mergeAsks.triedAt[$0.id] == nil } + book.asks.filter { book.clicked.contains($0.id) }
+        guard !first.contains(where: { mergeAskQueue($0)?.key == key }) else { return }
+        guard let oldest = waiting.first else { return mergeAsks.proposalsRead[key] = nil }
+        if let last = mergeAsks.proposalsRead[key], last.asks == waiting, now - last.at < TaskQueueHold.retry { return }
+        let yeses = mergeAsks.yeses[key].filter { $0.value.stage == .standing }, numbers = waiting.map(\.number)
+        let answers = Set(numbers.compactMap { yeses[$0]?.answer })
+        let agreed = yeses.filter { answers.contains($0.value.answer) && !numbers.contains($0.key) }.keys
+        let agreedCadence = numbers.lazy.compactMap { yeses[$0]?.card?.option }.first
+        let cadence = open.map(Self.cadence) ?? MergeQueue.Cadence.allCases.first { $0.toolArgument == agreedCadence }
             ?? (MergeQueue.Confirmation.unavailability(of: .train, settings: place.settings) == nil ? .train : .standard)
-        let asker = open?.asker ?? Ask.Asker(workspaceID: first.workspaceID, agentUUID: first.agentUUID)
-        let isRead = readMergeAsk([], with: onCard + numbers + agreed, cadence: cadence, by: asker, at: place) { [self] reading in
+        let proposer = Ask.Asker(workspaceID: oldest.workspaceID, agentUUID: oldest.agentUUID)
+        let isRead = readMergeAsk([], with: onCard + numbers + agreed, cadence: cadence, by: open?.asker ?? proposer, at: place) { [self] reading in
             guard case .ready(let offer) = reading, asksAboutProposals(inSpace: key.projectID), openMergeAsk(in: key) == open else { return }
             let covered = offer.keeping(offer.numbers.filter { mergeAsks.yeses.covers(offer.keeping([$0]).card, in: key) })
             guard covered.numbers.isEmpty else {
                 // The others, next.
                 mergeAsks.proposalsRead[key] = nil
-                if let refusal = startAgreed(covered.confirmation, askedByLead: false, at: place) {
+                let isLeads = covered.numbers.contains { isLeads(mergeAsks.yeses[key][$0]?.asker) }
+                if let refusal = startAgreed(covered.confirmation, askedByLead: isLeads, at: place) {
                     NiruxDebugLog.log("Merge ask: an agreed proposal waits: \(refusal)")
                     mergeAsks.proposalsRead[key] = (waiting, now)
                 }
                 return
             }
-            guard Set(onCard).isSubset(of: offer.numbers) else { return }
-            if case .noCard(let reason) = showMergeAsk(offer, by: asker, in: key, again: true) {
-                NiruxDebugLog.log("Merge ask: no card for a proposal: \(reason)")
-            }
+            // A card on screen stays as the user reads it, until it can go whole.
+            let isWhole = Set(onCard).isSubset(of: offer.numbers), isShown = open.flatMap { asks.books[key.projectID]?.cards[$0.id] } != nil
+            guard isWhole || !isShown, !offer.numbers.isDisjoint(with: numbers) else { return }
+            let asker = isWhole ? open?.asker ?? proposer : proposer
+            guard case .noCard(let reason) = showMergeAsk(offer, by: asker, in: key, again: true), window != nil else { return }
+            NiruxDebugLog.log("Merge ask: no card for a proposal: \(reason)")
+            leaveProposalsToLead(waiting, in: key)
+            mergeAsks.proposalsRead[key] = (waiting, .greatestFiniteMagnitude)
         }
         if isRead { mergeAsks.proposalsRead[key] = (waiting, now) }
     }
 
-    func asksAboutProposals(inSpace spaceID: String) -> Bool { !SpaceDefaultsStore.defaults(forSpace: spaceID).leadCanStartMergeQueue }
+    /// Where the space keeps the Start for the user, and a card can show.
+    func asksAboutProposals(inSpace spaceID: String) -> Bool {
+        !SpaceDefaultsStore.defaults(forSpace: spaceID).leadCanStartMergeQueue && (try? askBook(ofSpace: spaceID)) != nil
+    }
+
+    /// The Lead heard that the user is asked about them, who isn't any more.
+    private func leaveProposalsToLead(_ waiting: [MergeQueue.TaskAsk], in key: MergeQueueKey) {
+        guard mergeAsks.proposalsRead.removeValue(forKey: key) != nil, !waiting.isEmpty, let lead = leadMissionParent(inSpace: key.projectID)
+        else { return }
+        tellProposer(lead, "No card asks the user about \(waiting.map { "#\($0.number)" }.joined(separator: ", ")) of "
+            + "\(key.repository.ownerAndName), proposed by \(waiting.count == 1 ? "its task" : "their tasks"): queue \(waiting.count == 1 ? "it" : "them") "
+            + "with queue_merge, cadence train, together with what else is ready, or leave \(waiting.count == 1 ? "it" : "them") to the user.")
+    }
 
     /// Their tasks were closed: the user isn't asked about them any more,
     /// unless the Lead asked too.
@@ -639,7 +719,7 @@ extension NiruxShellView {
     }
 
     private func mergeProposers(in controller: MergeQueueController, besides asker: Ask.Asker) -> [Int: String] {
-        controller.proposals.reduce(into: [:]) { names, ask in
+        controller.taskAsks.reduce(into: [:]) { names, ask in
             guard ask.workspaceID != asker.workspaceID, let task = workspaces.first(where: { $0.id == ask.workspaceID }) else { return }
             names[ask.number] = AgentText.clean(task.title, maxLength: 60)
         }

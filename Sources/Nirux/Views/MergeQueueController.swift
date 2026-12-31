@@ -207,17 +207,40 @@ final class MergeQueueController {
         removeSelected(byUser: true) { $0 == number }
     }
 
-    /// The user's no to these: out of the queue, running or left to resume, and of the list, whose it is doesn't change.
-    /// The rest goes on.
-    func takeBack(_ numbers: Set<Int>) {
-        endTaskAsks(numbers, .declined)
-        nextList.remove(where: numbers.contains)
-        let held = numbers.filter(canLeave)
-        held.isEmpty ? onChange?() : driver?.send(.takeBack(held))
+    /// The user's no to these at `heads`: out of the queue, running or left to resume, and of the list, whose it is doesn't
+    /// change. The rest goes on, with what a task asked about since at another head. `agents` know of it already.
+    func takeBack(_ numbers: Set<Int>, at heads: Set<String>, heardBy agents: Set<String>) {
+        let refused = Set(taskAsks(about: numbers, at: heads).map(\.number))
+        let gone = numbers.filter { number in refused.contains(number) || !taskAsks.contains { $0.number == number } }
+        dropTaskAsks { gone.contains($0.number) && agents.contains($0.agentUUID) }
+        endTaskAsks(gone, .declined)
+        nextList.remove(where: gone.contains)
+        isRunning ? driver?.send(.takeBack(numbers.filter(canLeave))) : takeBackLeft(numbers)
+        onChange?()
     }
 
-    /// The queue here holds it, and nothing asked GitHub to merge it yet.
-    func canLeave(_ number: Int) -> Bool { engine?.canLeave(number) ?? false }
+    /// In the file: a Resume, and the list after a relaunch, read it there.
+    private func takeBackLeft(_ numbers: Set<Int>) {
+        guard files != nil, !runsElsewhere, var left = saved, left.takeBack(numbers) else { return }
+        Self.waitForFiles()
+        let lock = MergeQueueLock.acquire(repository: queueRepository, folder: lockFolder)
+        guard isDryRun || lock != nil else { return reloadSaved() }
+        left = loadSaved() ?? left
+        _ = left.takeBack(numbers)
+        saved = left
+        let names = MergeQueue.Engine.numbers(numbers.sorted())
+        let note = MergeQueue.Note(number: nil, step: "queue", message: "The user took back their yes to \(names)")
+        write(lines: [MergeQueue.Journal.line(note, at: clock.date())], saved: left)
+        Self.writeOffMain { lock?.release() }
+    }
+
+    /// The queue has it, running here or left to resume, and no merge that would land it was asked for.
+    func canLeave(_ number: Int) -> Bool {
+        isRunning ? engine?.canLeave(number) == true : !runsElsewhere && saved?.resumes(number) == true
+    }
+
+    /// It rides the queue that runs here, or landed with it.
+    func holds(_ number: Int) -> Bool { isRunning && engine?.holds(number) == true }
 
     func clearSelection() {
         removeSelected(byUser: true) { _ in true }
@@ -248,8 +271,7 @@ final class MergeQueueController {
     /// A running queue's own pull requests stay: only what waits to be added leaves the list.
     var removable: [Int] {
         guard !isRunning || takesAdditions, !runsElsewhere else { return [] }
-        let held = Set(isRunning ? engine?.entries.map(\.number) ?? [] : [])
-        return selection.filter { !held.contains($0) }
+        return selection.filter { !isRunning || !hasEntry($0) }
     }
 
     private func removeSelected(byUser: Bool, where shouldRemove: (Int) -> Bool) {
@@ -271,8 +293,12 @@ final class MergeQueueController {
 
     /// The list's pull requests the running train's queue doesn't hold yet.
     var additions: [Int] {
-        guard takesAdditions, let engine else { return [] }
-        return selection.filter { number in !engine.entries.contains { $0.number == number } }
+        takesAdditions ? selection.filter { !hasEntry($0) } : []
+    }
+
+    /// One the user took back is the queue's no more.
+    private func hasEntry(_ number: Int) -> Bool {
+        engine?.entries.contains { $0.number == number && !$0.isTakenBack } == true
     }
 
     /// Adds a confirmed list to the running train's queue, which rides
@@ -318,7 +344,7 @@ final class MergeQueueController {
         if let refusal = refusal(adding: entries, settings: settings) { return refusal }
         guard let driver else { return nil }
         // New ones go after the queue's own, in the order confirmed; one confirmed again keeps its place.
-        let fresh = entries.map(\.number).filter { number in !driver.engine.entries.contains { $0.number == number } }
+        let fresh = entries.map(\.number).filter { !hasEntry($0) }
         nextList.append(fresh, by: author)
         queueTaskAsks(entries.map(\.number), by: author)
         onQueued?(entries.map(MergeVersion.init))
@@ -479,7 +505,7 @@ final class MergeQueueController {
             guard saved.ran(with: settings) else {
                 return .failure(.invalidSettings(["Board Settings changed since \(train.name) was confirmed: start a queue again."]))
             }
-            guard saved.riding.isSubset(of: selection) else {
+            guard Set(saved.riding).isSubset(of: selection) else {
                 return .failure(.invalidEntry("The list no longer holds every pull request of \(train.name): start a queue with "
                         + "the list as it is."))
             }
@@ -545,7 +571,7 @@ final class MergeQueueController {
     /// The saved queue's train a Resume would take up, when this queue's list still holds its pull requests.
     var resumableTrain: MergeQueue.Train? {
         guard !isRunning, !isDryRun, !runsElsewhere, let saved, let train = saved.resumableTrain,
-              saved.riding.isSubset(of: selection) else { return nil }
+              Set(saved.riding).isSubset(of: selection) else { return nil }
         return train
     }
 

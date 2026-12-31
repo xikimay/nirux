@@ -254,7 +254,8 @@ extension MergeQueue {
                     clocks.readFailures = 0
                     clocks.secondaryLimits = 0
                     if case .paused = phase { phase = .running }
-                    if countsOnTakenBack, !awaitsWhatItMade { break }
+                    // A Stop under way reads only what its own call made.
+                    if countsOnTakenBack, !awaitsWhatItMade, phase != .stopping { break }
                     observed(answers, purpose: purpose, now: now)
                 case .failure(let failure):
                     readFailed(failure, reads: reads, purpose: purpose, now: now)
@@ -488,12 +489,12 @@ extension MergeQueue {
 
         // MARK: The user takes back a yes
 
-        /// The queue holds it, and no merge that would land it was asked for.
+        /// The queue holds it, or may take it again, and no merge that would land it was asked for.
         func canLeave(_ number: Int) -> Bool {
-            guard let index = entries.firstIndex(where: { $0.number == number }) else { return false }
+            guard phase.isActive, let index = entries.firstIndex(where: { $0.number == number }) else { return false }
+            if waitsForItsTrain(index) { return true }
             let step = entries[index].step
-            if case .stopped(let reason) = phase { return leavesTrainToResume(reason) && (step == .stopped(reason) || step == .waiting) }
-            guard phase.isActive, !step.isOver else { return false }
+            guard !step.isOver else { return false }
             if case .waitingForPostMerge = step { return false }
             let rides = cadence == .train ? train?.parts.contains { $0.number == number } == true : index == current
             guard rides else { return true }
@@ -518,6 +519,10 @@ extension MergeQueue {
         }
 
         func isTakenBack(_ number: Int) -> Bool { entries.contains { $0.number == number && $0.isTakenBack } }
+
+        private var takenBackHeads: [(number: Int, head: String)] {
+            entries.filter(\.isTakenBack).map { ($0.number, $0.confirmedHead) }
+        }
 
         /// The answer awaited says what a call made on GitHub, or whether the queue can run at all: it comes first.
         private var awaitsWhatItMade: Bool {
@@ -1071,6 +1076,9 @@ extension MergeQueue {
                 .pullRequest(entries[index].number), .checks(head), .compare(base: settings.baseBranch, head: head),
                 .local(branch: entries[index].branch, head: head)
             ]
+            for taken in takenBackHeads {
+                reads += [.compare(base: taken.head, head: head), .compare(base: taken.head, head: settings.baseBranch)]
+            }
             if settings.postMergeWorkflow != nil { reads.append(.baseRuns) }
             read(reads, after: delay, for: .mergeChecks(head: head))
         }
@@ -1084,6 +1092,17 @@ extension MergeQueue {
             if let problem = problem(with: pullRequest) { return stop(problem) }
             guard pullRequest.headOid == head else { return stop(changed(index: index, head: pullRequest.headOid)) }
             if let problem = mergeabilityProblem(pullRequest) { return stop(problem) }
+            for taken in takenBackHeads {
+                // Taken back since these were read.
+                guard let isIn = answers.comparison(base: taken.head, head: head),
+                      let isLanded = answers.comparison(base: taken.head, head: settings.baseBranch) else {
+                    return mergeChecks(head: head, index: index)
+                }
+                guard isIn?.behindBy != 0 || isLanded?.behindBy == 0 else {
+                    return stop(StopReason(kind: .dependency, message: "#\(number) holds the commits of #\(taken.number), whose yes the user took "
+                        + "back: merging it would merge both.", url: pullRequest.url))
+                }
+            }
             guard let comparison else { return cannotCompare(head) }
             if cadence != .expressDisjoint, comparison.behindBy > 0 {
                 note("\(settings.baseBranch) moved: #\(number) is behind again")

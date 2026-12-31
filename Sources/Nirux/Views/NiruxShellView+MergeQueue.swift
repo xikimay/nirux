@@ -242,7 +242,7 @@ extension NiruxShellView {
             state.run = .ended
             state.status = engine.statusText
             if case .stopped(let reason) = engine.phase { state.statusIsFailure = reason.isProblem }
-            shown = (engine.entries, engine.settings.postMergeWorkflow)
+            shown = (controller.saved?.entries ?? engine.entries, engine.settings.postMergeWorkflow)
         } else if let saved = controller.saved {
             state.run = .ended
             state.status = saved.statusText
@@ -449,8 +449,8 @@ extension NiruxShellView {
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
         let numbers = Set(confirmation.entries.map(\.number)), left = leftToCard(by: numbers, in: controller.key)
-        let isAskedByLead = panel.isAskedByLead || openMergeAsk(about: numbers, in: controller.key) != nil
-        if let refusal = startConfirmed(confirmation, askedByLead: isAskedByLead, leaving: left, in: controller) {
+        let isLeads = panel.isAskedByLead || isAskedByLead(numbers, in: controller.key)
+        if let refusal = startConfirmed(confirmation, askedByLead: isLeads, leaving: left, in: controller) {
             return panel.showError(refusal.message)
         }
         if !controller.isDryRun {

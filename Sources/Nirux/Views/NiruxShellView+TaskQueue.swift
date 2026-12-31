@@ -117,8 +117,9 @@ extension NiruxShellView {
     ) {
         let controller = mergeQueue(projectID: board.projectID, repository: settings.gitHubRepository)
         let pullRequest = "#\(ask.number)"
-        if let underWay = mergesUnderWay([ask.number], in: controller) {
-            keep(ask, controller.engine?.keeps(ask.number, at: ask.head) == true && controller.isRunning ? .queued : .proposed, in: controller)
+        if let underWay = mergesUnderWay([(ask.number, ask.head)], in: controller) {
+            let isQueued = controller.isRunning && controller.engine?.keeps(ask.number, at: ask.head) == true
+            keep(ask, isQueued ? .queued : whyOnlyProposed(controller, settings: settings) == nil ? .due : .proposed, in: controller)
             return answer("\(underWay) A line comes when \(pullRequest) is merged, leaves its train or the queue stops: don’t wait for it.", false)
         }
         // Whatever changed meanwhile, the pass that queues it reads it all again.
@@ -231,6 +232,7 @@ extension NiruxShellView {
         let isAgreed = mergeAsks.yeses[controller.key][ask.number].map { $0.stage == .standing && $0.heads.contains(ask.head ?? "") } == true
         // Where the Lead may start the queue, it is told instead.
         let asksUser = asksAboutProposals(inSpace: controller.projectID) && !isUsers
+        if isNew, asksUser { mergeAsks.proposalsRead[controller.key] = ([], 0) }
         let place = isListed ? "is in the list of \(repository)’s merge queue on the Board"
             : "waits for \(repository)’s merge queue, " + (isUsers ? "whose list is the user’s now: Nirux doesn’t change it"
                 : "and joins its list once the queue or the sheet open now is done")
@@ -277,7 +279,7 @@ extension NiruxShellView {
 
     /// Nil: Nirux may queue it by itself. The switch is the tasks' own: what the
     /// user allowed the Lead says nothing of them.
-    private func whyOnlyProposed(_ controller: MergeQueueController, settings: BoardConfig.QueueSettings) -> String? {
+    func whyOnlyProposed(_ controller: MergeQueueController, settings: BoardConfig.QueueSettings) -> String? {
         guard controller.client.allowsLeadStart else { return "this build’s queue needs the user’s click" }
         guard hasTeam(inSpace: controller.projectID), SpaceDefaultsStore.defaults(forSpace: controller.projectID).tasksCanQueuePullRequests else {
             return "“Allow tasks to queue their own pull request” is off in Space Settings › Lead"
@@ -382,8 +384,9 @@ extension NiruxShellView {
         let closed = controller.taskAsks.filter { $0.stage != .queued && !isTaskQueueing($0.workspaceID) }
         guard !closed.isEmpty else { return }
         controller.dropTaskAsks(where: closed.contains)
-        dropProposals(Set(closed.filter { $0.stage == .proposed }.map(\.number)), in: controller.key)
-        let due = closed.filter { $0.stage == .due }.map { "#\($0.number)" }.joined(separator: ", ")
+        let onCard = Self.versions(openMergeAsk(in: controller.key)?.lines).map(\.number)
+        dropProposals(Set(closed.map(\.number)), in: controller.key)
+        let due = closed.filter { $0.stage == .due && !onCard.contains($0.number) }.map { "#\($0.number)" }.joined(separator: ", ")
         guard !due.isEmpty, let lead = leadMissionParent(inSpace: controller.projectID) else { return }
         tellProposer(lead, "The task that queued \(due) of \(controller.queueRepository.ownerAndName) was closed before its train: nothing leaves "
             + "by itself any more. If it is still open and meant to merge, queue it with queue_merge, or leave it to the user.")

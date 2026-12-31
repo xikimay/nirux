@@ -107,6 +107,26 @@ final class MergeQueueEngineTests: XCTestCase {
         XCTAssertEqual(both.mutations, [])
     }
 
+    /// GitHub would mark both merged.
+    func testOneBuiltOnAPullRequestTakenBackStopsTheQueue() {
+        var world = readyWorld()
+        world.pullRequests[53] = MQ.pullRequest(53, head: b)
+        world.checks[b] = MQ.checks(MQ.checkRun(id: 2))
+        let lacking = MergeQueue.Comparison(status: "diverged", aheadBy: 1, behindBy: 1, baseCommit: a)
+        world.compares[.compare(base: a, head: "main")] = .some(lacking)
+        let entries = [MQ.entry(52, head: a), MQ.entry(53, head: b)]
+        var built = started(world, entries: entries)
+        built.send(.takeBack([52]))
+        XCTAssertNil(built.run(world))
+        XCTAssertEqual(built.stopReason?.message, "#53 holds the commits of #52, whose yes the user took back: merging it would merge both.")
+
+        var apart = world
+        apart.compares[.compare(base: a, head: b)] = .some(lacking)
+        var queue = started(apart, entries: entries)
+        queue.send(.takeBack([52]))
+        XCTAssertEqual(queue.run(apart), .merge(number: 53, head: b, method: .merge))
+    }
+
     private func fastQueue(_ cadence: MergeQueue.Cadence) -> MQ.Harness {
         var queue = MQ.Harness(entries: [MQ.entry(52, head: a), MQ.entry(53, head: b)], cadence: cadence)
         queue.start()

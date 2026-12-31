@@ -89,7 +89,7 @@ After a yes to a merge, the row of the agent that got it reads "You agreed to me
 
 **Undo lasts as long as it can be kept**, not a number of seconds: until GitHub is asked for that merge, or the pull request is merged or closed. With several pull requests in one yes, the row names those left. A yes GitHub refused can be taken back again. A receipt doesn't survive a relaunch, since no yes does.
 
-**Undo takes back that yes alone.** The pull request leaves the queue, the list and the card. The others go on: a train not merged yet is made again without it, which costs its CI run, and the queue ends when nothing is left. The log holds the user's no for the versions they had agreed to, the same no as Not Now's, and the agent that got the yes hears it. An agent can always run `gh pr merge` itself: Undo promises only that Nirux's merge queue leaves the pull request out.
+**Undo takes back that yes alone.** The pull request leaves the queue, the list and the card. The others go on: a train not merged yet is made again without it, which costs its CI run, and the queue ends when nothing is left. One that holds its commits stops the queue, since GitHub would mark both merged. The log holds the user's no for the versions they had agreed to, the same no as Not Now's, and the agent that got the yes hears it. An agent can always run `gh pr merge` itself: Undo promises only that Nirux's merge queue leaves the pull request out.
 
 ### A typed answer
 
@@ -113,14 +113,14 @@ Each one reaches the card, the yeses that stand, the noes kept, the receipt and 
 | Start in the sheet, from the Board or Review… | the same yes. A card about any of them is answered: what was unticked is a no, and the rest isn't asked any more |
 | Resume on the Board | a yes to what that queue holds, which leaves the card |
 | Not Now; a box unticked, once the card or its sheet is answered; a typed no; Undo | a no kept 90 days for these versions |
-| Stop (the Board, the status bar, Stop All) | no yes left in that queue; what was still being read merges nothing. The Lead may ask again |
+| Stop (the Board, the status bar, Stop All) | no yes left in that queue; what was still being read merges nothing. No card comes by itself, but the Lead may ask again |
 | Remove from Queue, Clear Queue | off the card and the yeses, with no no kept: that is about the list |
 | "don't merge", "stop" | the yeses nothing used yet; no no kept |
 | the task closed or discarded | what it proposed leaves the card, unless the Lead asked for it too |
 | the space deleted | its card, yeses and noes go with it |
 | either switch turned on | nothing new is asked; an open card stays, and still works |
 
-Not a word of the user's, but it counts: a push ends a yes nothing used, and brings the card back with the new head; a queue that has a pull request already takes it off the card; merged or closed elsewhere, it leaves everything; a quit ends every yes.
+Not a word of the user's, but it counts: a push ends a yes nothing used, and brings the card back with the new head; a queue that has a pull request already takes it off the card; one that stopped by itself brings back what tasks proposed, but for what a yes still stands for, which waits for the Lead's call; merged or closed elsewhere, it leaves everything; a quit ends every yes.
 
 **What is left open.** An older Nirux that resumes a stopped train doesn't know that a pull request was taken out of it.
 

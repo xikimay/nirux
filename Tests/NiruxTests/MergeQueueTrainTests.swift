@@ -1152,6 +1152,41 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .stopped(.takenBack)])
     }
 
+    /// Left out of a train for its conflict, it rides again with the next one.
+    func testOneTakenBackAfterItsConflictRidesNoTrain() {
+        var github = TrainGitHub(world: world())
+        github.conflicts = [b]
+        var queue = queue([12, 14, 16])
+        queue.run(&github) { $0.engine.train?.step == .waitingForChecks }
+        XCTAssertTrue(queue.engine.canLeave(14))
+        queue.send(.takeBack([14]))
+        github.conflicts = []
+        queue.drive(&github)
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .stopped(.takenBack), .done])
+        XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12, 14, 16]])
+    }
+
+    /// Its branch is being pushed: no train of its own says yet what holds it.
+    func testAYesTakenBackWhileTheTrainIsPushed() {
+        func pushing() -> (MQ.Harness, TrainGitHub) {
+            var github = TrainGitHub(world: world()), queue = queue()
+            queue.run(&github) { if case .publishTrain? = $0.pendingMutation { true } else { false } }
+            queue.send(.takeBack([14]))
+            return (queue, github)
+        }
+        var (again, github) = pushing()
+        XCTAssertEqual(again.engine.problem(adding: [MQ.entry(14, head: b)]), "#14 is still leaving its train: add it again in a moment.")
+        again.drive(&github)
+        XCTAssertEqual(again.engine.entries.map(\.step), [.done, .stopped(.takenBack)])
+
+        var (stopped, left) = pushing()
+        stopped.send(.stop)
+        stopped.drive(&left)
+        XCTAssertTrue(stopped.stopReason?.message.hasPrefix("Stopped by the user.") == true, String(describing: stopped.phase))
+        XCTAssertEqual(left.world.pullRequests[14]?.state, .open)
+    }
+
     func testATrainThatCantBeClosedAfterAYesTakenBackStopsTheQueueAndNamesIt() {
         var github = TrainGitHub(world: world())
         github.refusesClose = true
@@ -1168,9 +1203,10 @@ final class MergeQueueTrainTests: XCTestCase {
     func testAPausedTrainResumesWithoutOneTakenBackMeanwhile() throws {
         var (queue, github) = waitingForARunner()
         queue.send(.quit)
-        XCTAssertTrue(queue.engine.canLeave(14), "a Resume would land it")
-        queue.send(.takeBack([14]))
-        let saved = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date())
+        var saved = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date())
+        XCTAssertTrue(saved.resumes(14))
+        XCTAssertTrue(saved.takeBack([14]))
+        XCTAssertFalse(saved.resumes(14))
         XCTAssertEqual(MergeQueue.NextList(leftBy: saved).numbers, [12])
         XCTAssertEqual(saved.riding, [12])
 
@@ -1180,9 +1216,8 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(resumed.phase, .finished)
         XCTAssertEqual([12, 14].map { github.world.pullRequests[$0]?.state }, [.merged, .open])
 
-        queue.send(.takeBack([12]))
-        let empty = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date())
-        XCTAssertNil(empty.resumableTrain, "nobody left to land")
+        XCTAssertTrue(saved.takeBack([12]))
+        XCTAssertNil(saved.resumableTrain, "nobody left to land")
     }
 
     func testAStopOrARefusedCloseWhileARedTrainSplitsStopsTheQueue() throws {

@@ -1079,7 +1079,11 @@ A queue that runs a train takes them, for a train after it:
   more: it closes, its branch goes, and the others ride again together, since
   nothing says they are red. An answer that says what a call made on GitHub is
   waited for first, so that nothing is left there. A Stop would have held the
-  others for a yes that isn't theirs.
+  others for a yes that isn't theirs. Outside a train, one that holds the
+  commits of a pull request taken back stops the queue: GitHub would mark both
+  merged. A train leaves it out by itself. On a train left to resume, it is
+  written in the saved queue: the Resume closes that train, and the others ride
+  a new one.
 
 Not done: a second train's checks running while the first one's post-merge
 run goes on. It would shorten the cycle and put fewer pull requests in each
@@ -1223,7 +1227,10 @@ refusals, sheet, trains.
   repository's [card](agreements.md#the-card), once it can go, and their yes
   starts a train with it. After a no it leaves the asks and the list, and its
   agent hears it (`TaskAsk.Outcome.declined`). Where the Lead may start it, the
-  Lead hears of the proposal, and no card shows.
+  Lead hears of the proposal, and no card shows; so it does when none can show
+  any more. What a queue that stopped by itself left is asked about again. A
+  proposal waits while a card is open that couldn't be shown again whole: it
+  would take away what the user is reading.
 - **The code review is the head's** (`MergeQueue.reviewGap`), decided on
   2026-12-30: nobody looks at what a task merges by itself, so a code review
   must have run to its end on the commit that merges, on whatever branch. A push

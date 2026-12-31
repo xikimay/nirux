@@ -53,6 +53,8 @@ struct MergeYeses {
         let card: AskCard?
         /// Whose card it was, or who it was typed to; nil: no agent asked.
         let asker: Ask.Asker?
+        /// Whose card a yes typed to another agent answered.
+        let cardAsker: Ask.Asker?
         /// Shared by all that one answer agreed to.
         let answer: String
         let at: TimeInterval
@@ -70,14 +72,15 @@ struct MergeYeses {
 
     /// `card`: the one that showed them; nil: typed.
     mutating func note(
-        _ versions: [MergeVersion], on card: AskCard?, by asker: Ask.Asker?, answer: String, at time: TimeInterval, as stage: Yes.Stage,
-        in key: MergeQueueKey
+        _ versions: [MergeVersion], on card: AskCard?, by asker: Ask.Asker?, answering cardAsker: Ask.Asker? = nil, answer: String,
+        at time: TimeInterval, as stage: Yes.Stage, in key: MergeQueueKey
     ) {
         for version in versions {
             var alone = card
             alone?.lines.removeAll { $0.id != version.line }
             yeses[key, default: [:]][version.number] = Yes(
-                heads: [version.head], card: alone, asker: asker, answer: answer, at: time, stage: stage
+                heads: [version.head], card: alone, asker: asker, cardAsker: cardAsker == asker ? nil : cardAsker, answer: answer,
+                at: time, stage: stage
             )
         }
     }

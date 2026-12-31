@@ -217,12 +217,13 @@ TypeYes ==
              /\ bad' = bad \cup (IF \E p \in T : Warns(p, card[p]) THEN {"typed over a warning"} ELSE {})
              /\ UNCHANGED <<world, asked, waiting, queue, made, next, calling, requests, calls, pushes>>
 
-\* What takes a yes back, but the word: nothing here may merge S any more.
+\* What takes a yes back, but the word: nothing here may merge S any more. A
+\* call at another version since, still to be asked about, is another matter.
 TakeBack(S) ==
     /\ yes' = [p \in PRs |-> IF p \in S /\ ~(Flaw = "UndoLeavesTheYes" /\ yes[p].st = "standing") THEN NoYes ELSE yes[p]]
     /\ following' = IF Flaw = "UndoMidway" THEN following ELSE Set0(following, S)
-    /\ waiting' = Off(waiting, S)
-    /\ asked' = Off(asked, S)
+    /\ waiting' = [p \in PRs |-> waiting[p] /\ (p \notin S \/ yes[p].head # head[p])]
+    /\ asked' = [p \in PRs |-> asked[p] /\ (p \notin S \/ waiting'[p] \/ card[p] # 0)]
     /\ IF Flaw = "UndoStopsAll" THEN queue' = None /\ made' = None /\ next' = None ELSE Leave(S)
 
 \* What the receipt of a yes still shows.
@@ -331,15 +332,18 @@ Merged ==
     /\ UNCHANGED <<head, question, no, bounds, agreed, undone>>
 
 \* The yes no merge used stands again, unless a no came meanwhile. The queue
-\* stops with it: what waited behind isn't on a yes any more.
+\* stops with it: what waited behind isn't on a yes any more, and what a task
+\* proposed of it is to be asked about again. What a yes still covers isn't
+\* tried again by itself.
 Refused ==
     LET S == On(made) IN
     /\ calling
     /\ calling' = FALSE /\ queue' = None /\ made' = None /\ next' = None
     /\ yes' = [p \in PRs |-> IF yes[p].st = "used" THEN [yes[p] EXCEPT !.st = "standing"]
                              ELSE IF yes[p].st = "lent" THEN NoYes ELSE yes[p]]
-    /\ asked' = [p \in PRs |-> asked[p] /\ (card[p] # 0 \/ waiting[p] \/ following[p] # 0)]
-    /\ UNCHANGED <<world, question, card, waiting, following, no, bounds, agreed, undone, bad>>
+    /\ \E tasks \in SUBSET {p \in PRs : yes[p].st = "lent" /\ asked[p]} : waiting' = [p \in PRs |-> waiting[p] \/ p \in tasks]
+    /\ asked' = [p \in PRs |-> asked[p] /\ (card[p] # 0 \/ waiting'[p] \/ following[p] # 0)]
+    /\ UNCHANGED <<world, question, card, following, no, bounds, agreed, undone, bad>>
 
 -----------------------------------------------------------------------------
 \* GitHub, and those who act without Nirux

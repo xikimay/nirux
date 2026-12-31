@@ -1017,8 +1017,8 @@ extension MergeQueue.Engine {
         let failedAlone = (train?.parts.count ?? batch.count) == 1
         if failedAlone, let index = batch.first { drop(index, red) }
         let again = (groups.first ?? []).filter { index in
-            guard case .stopped(let reason) = entries[index].step else { return true }
-            return reason.kind == .conflict || reason.kind == .dependency
+            guard case .stopped = entries[index].step else { return true }
+            return waitsForItsTrain(index)
         }
         for index in again { entries[index].step = .waiting }
         let half = (again.count + 1) / 2
@@ -1029,6 +1029,12 @@ extension MergeQueue.Engine {
                 + Self.numbers(halves[1].map { entries[$0].number }))
         }
         nextTrain(now: now)
+    }
+
+    /// Out of the train for its riders' sake, it rides again if they do.
+    func waitsForItsTrain(_ index: Int) -> Bool {
+        guard cadence == .train, groups.first?.contains(index) == true, case .stopped(let reason) = entries[index].step else { return false }
+        return reason.kind == .conflict || reason.kind == .dependency
     }
 
     /// A batch all of whose pull requests left: the next batch rides, or the
@@ -1084,9 +1090,11 @@ extension MergeQueue.Engine {
         again(number) == nil && entries.contains { $0.number == number }
     }
 
-    /// Taken back, and the train that holds it isn't closing yet.
+    /// Taken back, and the train that holds it is being pushed, or isn't closing yet.
     private func isLeavingTrain(_ number: Int) -> Bool {
-        guard let train, isTakenBack(number), train.parts.contains(where: { $0.number == number }) else { return false }
+        guard isTakenBack(number) else { return false }
+        guard let train else { return groups.first?.contains { entries[$0].number == number } == true }
+        guard train.parts.contains(where: { $0.number == number }) else { return false }
         if case .closing = train.step { return false }
         return true
     }

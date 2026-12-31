@@ -92,6 +92,40 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// A relaunch finds its train left to resume: the Undo is in its file, and a Resume lands the rest.
+    @MainActor
+    func testUndoOfAYesWhoseTrainWaitsToBeResumed() throws {
+        try withReady { shell, board, queue, _ in
+            let settings = try XCTUnwrap(board.sections.first.flatMap { board.loaded(for: $0)?.queueSettings })
+            let entries = [MQ.entry(12, head: Self.a), MQ.entry(14, head: Self.b)]
+            var paused = MergeQueue.SavedQueue(engine: MergeQueue.Engine(settings: settings, entries: entries, cadence: .train), dryRun: false,
+                                               savedAt: Date())
+            let reason = MergeQueue.StopReason(kind: .checksUnfinished, message: "Train #900 waits.")
+            paused.status = .stopped
+            paused.stopReason = reason
+            for index in paused.entries.indices { paused.entries[index].step = .stopped(reason) }
+            paused.train = MergeQueue.Train(
+                branch: "nirux-train/paused", base: MQ.sha("0"), head: MQ.sha("9"),
+                parts: [.init(number: 12, commit: MQ.sha("8")), .init(number: 14, commit: MQ.sha("9"))], number: 900,
+                commits: [MQ.sha("8"), MQ.sha("9"), Self.a, Self.b], step: .waitingForChecks
+            )
+            MergeQueueController.waitForFiles()
+            let file = try XCTUnwrap(queue.files?.state)
+            paused.save(to: file)
+            queue.reloadSaved()
+            queue.proposeSelection([12, 14], repository: MQ.widgets)
+
+            try say("no", to: "widgets", asked: "Shall I merge #14?", onceRead: ["login": (14, Self.b)], in: shell)
+            MergeQueueController.waitForFiles()
+            let left = try XCTUnwrap(MergeQueue.SavedQueue.load(from: file))
+            XCTAssertEqual(left.riding, [12])
+            XCTAssertEqual(queue.selection, [12])
+            XCTAssertEqual(queue.resumableTrain?.number, 900)
+            let rest = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell).text
+            XCTAssertTrue(rest.contains("train #900 waits to be resumed with #12: "), rest)
+        }
+    }
+
     // MARK: - A typed answer
 
     /// The task of `title` read its pull request on GitHub.
@@ -300,6 +334,111 @@ extension MergeQueueBoardFlowTests {
             XCTAssertEqual(notices(to: "login", in: shell).count, 1, "\(notices(to: "login", in: shell))")
             passTaskQueues(shell, in: 6)
             XCTAssertEqual(shell.askRequests, [])
+        }
+    }
+
+    /// Asked again at another head, the old yes's Undo says nothing of it.
+    @MainActor
+    func testAnUndoLeavesWhatWasProposedSince() throws {
+        try withTasks(allowed: false, leadStarts: false) { shell, _, queue, client in
+            _ = try queueOwn("login", shell: shell)
+            let head = try XCTUnwrap(queue.taskAsks.first?.head)
+            try say("yes", to: "login", asked: "Shall I merge #12?", onceRead: ["login": (12, head)], in: shell)
+            let pushed = try push("login", number: 12, in: shell, to: client)
+            _ = try queueOwn("login", shell: shell)
+            try undo(in: shell)
+            XCTAssertEqual(queue.taskAsks.map(\.head), [pushed])
+            passTaskQueues(shell, in: 6)
+            XCTAssertEqual(try card(in: shell).lines.map(\.id), ["12@\(pushed)"])
+        }
+    }
+
+    /// The Lead was told that the user is asked: it hears that no card does it any more, once.
+    @MainActor
+    func testTheLeadHearsThatNoCardAsksAboutAProposal() throws {
+        try withTasks(allowed: false, leadStarts: false) { shell, board, queue, _ in
+            _ = try queueOwn("login", shell: shell)
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
+            for minutes in [0.0, 6] { passTaskQueues(shell, in: minutes) }
+            XCTAssertEqual(shell.askRequests, [])
+            XCTAssertEqual(notices(to: "widgets", in: shell).filter { $0.contains("No card asks the user about #12") }.count, 1)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.proposed])
+        }
+    }
+
+    /// What a stop left is asked about again, unless the user stopped it.
+    @MainActor
+    private func stopTrain(byUser isUsers: Bool, _ body: (NiruxShellView, MergeQueueController) throws -> Void) throws {
+        try withTasks(allowed: false, leadStarts: false) { shell, board, queue, client in
+            _ = try queueOwn("login", shell: shell)
+            passTaskQueues(shell, in: 0)
+            if !isUsers { client.update { $0.unscriptedComposition = .failed("git broke") } }
+            try answer(.yes, in: shell)
+            waitUntil("the train") { queue.engine != nil }
+            if isUsers { shell.stopMergeQueue(board: board, section: nil) }
+            waitUntil("it stopped") { !queue.isRunning }
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            passTaskQueues(shell, in: 6)
+            try body(shell, queue)
+        }
+    }
+
+    @MainActor
+    func testAProposalWhoseQueueStoppedIsAskedAboutAgain() throws {
+        try stopTrain(byUser: false) { shell, _ in XCTAssertEqual(try card(in: shell).lines.map(\.thing), ["#12"]) }
+    }
+
+    /// As after a merge GitHub refused: the next Start is a person's, or the Lead's call.
+    @MainActor
+    func testAYesThatStandsAfterAStopStartsNothingByItself() throws {
+        try withTasks(allowed: false, leadStarts: false) { shell, _, queue, _ in
+            _ = try queueOwn("login", shell: shell)
+            let head = try XCTUnwrap(queue.taskAsks.first?.head)
+            try say("yes", to: "login", asked: "Shall I merge #12?", onceRead: ["login": (12, head)], in: shell)
+            queue.queueTaskAsks([12], by: .user)
+            for minutes in [0.0, 6] { passTaskQueues(shell, in: minutes) }
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(shell.askRequests, [])
+        }
+    }
+
+    @MainActor
+    func testAStopAsksNothing() throws {
+        try stopTrain(byUser: true) { shell, _ in XCTAssertEqual(shell.askRequests, []) }
+    }
+
+    /// While the click's preflight reads GitHub: neither its merge nor its card comes back.
+    @MainActor
+    func testTheBoardsListReachesAClickBeingRead() throws {
+        try withReady { shell, board, queue, _ in
+            queue.addToSelection(14, repository: MQ.widgets)
+            _ = try ask("14", in: shell)
+            try answer(.yes, in: shell)
+            XCTAssertFalse(shell.pendingQueuePreflights.isEmpty)
+            shell.removeFromMergeQueue(14, board: board, section: nil)
+            XCTAssertTrue(try news(in: shell).contains("The user took #14 at bbbbbbb of acme/widgets out of the merge queue’s list"))
+            XCTAssertEqual(notices(to: "widgets", in: shell).count, 1)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(shell.askRequests, [])
+        }
+    }
+
+    /// Clicked behind the sheet, the yes stands; the sheet's Start is the Lead's queue all the same.
+    @MainActor
+    func testTheSheetStartsWhatACardsYesStandsFor() throws {
+        try withReady { shell, board, queue, _ in
+            _ = try ask("12", in: shell)
+            queue.addToSelection(12, repository: MQ.widgets)
+            shell.requestMergeQueueStart(board: board, section: nil)
+            let sheet = try XCTUnwrap(shell.mergeQueueConfirmation)
+            waitUntil("the sheet read GitHub") { sheet.startButton?.isEnabled == true }
+            try answer(.yes, in: shell)
+            XCTAssertTrue(try news(in: shell).contains("nothing merged: A merge queue’s sheet is open."))
+            try click(try XCTUnwrap(sheet.startButton))
+            XCTAssertTrue(queue.isRunning)
+            XCTAssertEqual(shell.leadQueueProposals.values.first, [12], "the Lead hears of its end")
+            XCTAssertEqual(receipts(in: shell), ["You agreed to merge #12"])
         }
     }
 
