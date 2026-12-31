@@ -1,12 +1,12 @@
 # Agreements
 
-> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30; the receipt, typed answers to the card, tasks' proposals on it, the setup card, the mark and the gate before a merge on 2026-12-31.\
+> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30; the receipt, typed answers to the card, tasks' proposals on it, the setup card, the mark, the gate before a merge and the rule on 2026-12-31.\
 > **Differs today:** nothing known.\
 > **User guide:** [Pull requests](../pull-requests.md#what-you-agreed-to).
 
-Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. What lets a merge of Nirux's through, or keeps it back, is [the gate](#the-gate). Nirux asks for the merges a Lead or a task proposes, on [a card](#the-card), and says what it understood of the answer on [a receipt](#the-receipt). It asks for [what an agent may not set up alone](#the-setup-card) on a card too.
+Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. What lets a merge of Nirux's through, or keeps it back, is [the gate](#the-gate). Nirux asks for the merges a Lead or a task proposes, on [a card](#the-card), and says what it understood of the answer on [a receipt](#the-receipt). It asks for [what an agent may not set up alone](#the-setup-card) on a card too. Someone who keeps saying yes can stop being asked for a time, with [a rule](#the-rule).
 
-The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself, `Asks.tla` for the card, `Receipts.tla` for a yes from the word to the merge, and its Undo, `Gate.tla` for the gate. Each `_Buggy` config there shows what breaks without one of the rules below.
+The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself, `Asks.tla` for the card, `Receipts.tla` for a yes from the word to the merge, and its Undo, `Gate.tla` for the gate, `Rule.tla` for a right that ends and for what offers it. Each `_Buggy` config there shows what breaks without one of the rules below.
 
 ## What is written down
 
@@ -83,7 +83,7 @@ A yes that stands serves the next `queue_merge` or `queue_pull_request` for the 
 
 **Where the sheet stays.** When no card can show: Nirux has no window, or `asks.json` can't be written, can't be read, isn't a regular file or comes from a newer Nirux.
 
-**Another subject.** Nothing in `AskStore.swift`, `NiruxShellView+Asks.swift` or `AskLinesView.swift` knows of merges. A caller registers an `AskSubject` (what a click does, what the agent hears, whether the ask still stands) in `asks.subjects`, builds an `AskCard`, opens it with `openAsk` and ends it with `settleAsk`. `NiruxShellView+MergeAsks.swift` is the first one, `NiruxShellView+SetupAsks.swift` the second.
+**Another subject.** Nothing in `AskStore.swift`, `NiruxShellView+Asks.swift` or `AskLinesView.swift` knows of merges. A caller registers an `AskSubject` (what a click does, what the agent hears, whether the ask still stands) in `asks.subjects`, builds an `AskCard`, opens it with `openAsk` and ends it with `settleAsk`. `NiruxShellView+MergeAsks.swift` is the first one, `NiruxShellView+SetupAsks.swift` the second, `NiruxShellView+MergeRules.swift` the third.
 
 **What only the user can do.** A line with a `button` has no tick. No yes covers it, and its button (`AskSubject.open`) opens where the user does it. The subject sees it done and takes it off the card. A card with only such lines has no yes.
 
@@ -107,7 +107,7 @@ A yes that stands serves the next `queue_merge` or `queue_pull_request` for the 
 
 ## The mark on a right
 
-A space's rights live in `defaults.json`, which Nirux reads again at each use, so any program of the user's could give itself one by writing it. Three of them merge without a click: **Allow Lead to start the merge queue**, **Allow without local code review** and **Allow tasks to queue their own pull request**. They count only when Nirux's own record has them too, and only a click puts one there: in Space Settings, on the setup card, or on Undo.
+A space's rights live in `defaults.json`, which Nirux reads again at each use, so any program of the user's could give itself one by writing it. Three of them merge without a click: **Allow Lead to start the merge queue**, **Allow without local code review** and **Allow tasks to queue their own pull request**. They count only when Nirux's own record has them too, and only a click puts one there: in Space Settings, on the setup card, on [a rule's card](#the-rule), or on Undo.
 
 The record is one Keychain item (`com.xikimay.nirux.rights`, this Mac only), read at launch, then only written. The mark stops a file edit, by mistake or on purpose. It isn't a wall against a program that sets out to forge it.
 
@@ -172,7 +172,7 @@ Every merge Nirux asks GitHub for goes through one function just before the call
 | else a right it was queued under, which still counts | it merges, "Allowed by your setting" |
 | none of these | nothing more is sent: the queue stops, and its train stays open to resume |
 
-**Each way into the queue states what it goes by**, in an argument without a default: the user's Start, Resume, click or typed yes by that yes; the Lead's and the tasks' calls by the rights they rest on. A Start of the Lead's with a pull request nobody reviewed rests on two, and both must still count at the merge. Turning a right off stops what goes by it, and nothing else.
+**Each way into the queue states what it goes by**, in an argument without a default: the user's Start, Resume, click or typed yes by that yes; the Lead's and the tasks' calls by the rights they rest on. A Start of the Lead's with a pull request nobody reviewed rests on two, and both must still count at the merge. Turning a right off stops what goes by it, and nothing else. So does [its end](#the-rule), which the stop names: "ended on January 30 at 3:49 PM".
 
 **A no holds until the user agrees again**: a yes to any version, a Start or a Resume of theirs, or 90 days. A push doesn't get past it, nor does the agent. Under a right, `queue_merge` asks about that pull request on the card and queues the others at once; `ask_again` brings back the card, never the merge. One a task queues goes to the card too.
 
@@ -187,6 +187,26 @@ Every merge Nirux asks GitHub for goes through one function just before the call
 **An older Nirux** reads a train stopped by the gate as interrupted. It doesn't resume one that a pull request was taken out of: Nirux saves it as closing, and that version starts a new one.
 
 An agent that runs `gh pr merge` itself doesn't go through the gate. The list shows what it merged.
+
+## The rule
+
+After the third yes in a row to merges, the agent's row offers **Always…**. It opens a card that says what it would allow and until when, and one click there allows it for 30 days. A rule is not a new thing: it is one of the three rights of [the mark](#the-mark-on-a-right), with an end. It has the same switch, the same gate and the same Undo.
+
+**Which right.** The one that would have spared the user those cards: the Lead's in a space that has a Lead, on the Lead's row; the tasks' in one that has none, on the row of the task whose merge was agreed to last.
+
+**Which yeses.** Those that the right would have made needless: Nirux applies the checks of a start without a click to what the card shows, and marks the yes once the queue starts with it. So a card that warned of something, a workflow file or a missing review (unless the Lead may merge without one) doesn't count, nor does a pull request they had said no to before, nor a Start of the user's own on the Board. A yes typed with no card does. A no ends the row, and so do a box unticked, an Undo, a Stop and a pull request taken off the queue's list. Only the yeses of the last 30 days count, once each: after a rule, it takes three new ones. The offer stays a day after the last yes and gives nothing. **Not Now** on its card puts it away for 90 days.
+
+**What the card says is what is given**: that right, until the minute it names, at most. The moment is set when the card opens, not at the click. A right that lasts longer already, or has no end, stays as it is. When the Keychain refuses, nothing is given and the card stays. A relaunch drops an open one, since its offer comes back.
+
+**The end is kept beside the right**, in a field of its own of Nirux's record (`GivenRights`), never in `defaults.json`. A Nirux from before the ends doesn't know that field and loses the right: it can't keep it for good. Undo, a save of the Defaults tab and any other setting carry the end along. Only the user's own switch gives a right for good: turned off, then on again.
+
+**At the end**, nobody has to click. Each merge reads the end itself, so a train queued before it stops at the gate and stays open to resume. What shows follows from a deadline (`atWallTime`), and at the next launch when Nirux was closed: the switch goes off, the file loses the right, and Space Settings › Lead says until when it was on. The record keeps the end, so the first yes after it offers **Always…** again, unless a no came in between.
+
+**A shorter end the Keychain refuses** takes the right out at once, and out of the file: the Keychain still has the later end, which would hold again at the next launch.
+
+**What You Agreed To…** starts with what is allowed now in the space, until when, and how many merges it let through since when, as far as the log goes back, once GitHub was read whole. It says so of a right without an end too. The row opens the switch.
+
+To open such a card with other rights or another end: `NiruxShellView.openRule(_:sparing:by:inSpace:)` with a `MergeRule`.
 
 ## Task starts and cleanups
 

@@ -104,7 +104,8 @@ extension NiruxShellView {
 
     func setupValues(ofSpace spaceID: String) -> SetupSetting.Values {
         .init(
-            space: spaceDefaults(spaceID), app: .effective(Persistence.load()?.settings), hasLead: leadWorkspace(inSpace: spaceID) != nil
+            space: spaceDefaults(spaceID), app: .effective(Persistence.load()?.settings), hasLead: leadWorkspace(inSpace: spaceID) != nil,
+            rightEnds: rightEnds(inSpace: spaceID)
         )
     }
 
@@ -119,7 +120,8 @@ extension NiruxShellView {
         var (missed, problems) = ([SetupSetting](), [String]())
         defer { updateSidebar() }
         if !spaces.isEmpty {
-            let problem = changeSpaceDefaults(spaceID: spaceID) { defaults in
+            let ends = spaces.compactMap(\.right).map { ($0, values.rightEnds[$0] ?? .distantFuture) }
+            let problem = changeSpaceDefaults(spaceID: spaceID, until: Dictionary(uniqueKeysWithValues: ends)) { defaults in
                 var now = SetupSetting.Values(space: defaults, app: old.app)
                 spaces.forEach { $0.copy(from: values, to: &now) }
                 defaults = now.space

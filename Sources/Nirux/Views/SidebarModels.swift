@@ -560,6 +560,7 @@ struct WorkspaceInfo: Hashable {
     var mergeReceipts: [SidebarMergeReceipt] = []
     /// What its agent just changed in Nirux's setup.
     var setupChange: SidebarSetupChange?
+    var ruleOffer: SidebarRuleOffer?
     /// Its pull request's automatic follow-up, when the row says it.
     var followUp: SidebarFollowUp?
     /// What one of its agents waits for, its turn over.

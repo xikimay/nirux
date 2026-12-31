@@ -18,27 +18,6 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
-    @MainActor
-    func ask(_ numbers: String, _ more: String = "", in shell: NiruxShellView) throws -> String {
-        let asked = try callQueueTool(#"{"prs":[\#(numbers)]\#(more)}"#, shell: shell)
-        XCTAssertFalse(asked.isError, asked.text)
-        XCTAssertNil(shell.mergeQueueConfirmation)
-        return asked.text
-    }
-
-    @MainActor
-    func card(in shell: NiruxShellView, file: StaticString = #filePath, line: UInt = #line) throws -> AskCard {
-        XCTAssertEqual(shell.askRequests.count, 1, file: file, line: line)
-        let kind = try XCTUnwrap(shell.askRequests.first?.kind, file: file, line: line)
-        guard case .ask(_, let card) = kind else { throw CocoaError(.featureUnsupported) }
-        return card
-    }
-
-    @MainActor
-    func answer(_ answer: AskAnswer, in shell: NiruxShellView) throws {
-        shell.answerRequest(try XCTUnwrap(shell.askRequests.first), .ask(answer), button: NSView())
-    }
-
     /// The last line the Lead gets, once `isOver`.
     @MainActor
     func news(in shell: NiruxShellView, file: StaticString = #filePath, line: UInt = #line) throws -> String {

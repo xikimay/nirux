@@ -153,6 +153,32 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(layout(info).corner?.action, .undoSetup(change: "c-1"))
     }
 
+    /// After what is needed and what can still be undone.
+    func testAlwaysWaitsForTheUndoAndForWhatIsNeeded() {
+        var lead = task([column()])
+        lead.isLead = true
+        lead.ruleOffer = SidebarRuleOffer(right: .leadStartsQueue, yeses: 3, ended: nil)
+        XCTAssertEqual(layout(lead).corner?.action, .always(.leadStartsQueue))
+        XCTAssertEqual(layout(lead).corner?.title, "Always…")
+        XCTAssertEqual(layout(lead).sentence?.whole, "You said yes 3 times in a row")
+        lead.dailyPassNote = "Daily pass · 6 PRs"
+        XCTAssertEqual(layout(lead).corner?.hidesUntilHover, false, "the day's note leaves it the row")
+        XCTAssertEqual(layout(lead).sentence?.whole, "You said yes 3 times in a row")
+        lead.leadLaunchIssue = .missingTools
+        XCTAssertEqual(layout(lead).corner?.action, .recoverLead(.missingTools))
+        lead.leadLaunchIssue = nil
+
+        var held = column()
+        held.waitingMessages = SidebarWaitingMessages(count: 1, since: 500, refusal: .noPromptYet, offersTypeNow: true, now: 800)
+        var waits = task([held], isOpen: true)
+        waits.ruleOffer = lead.ruleOffer
+        XCTAssertEqual(layout(waits).corner?.title, "Type it now")
+        XCTAssertEqual(layout(waits).sentence?.whole.contains("in a row"), false, "its words go with its button")
+
+        lead.mergeReceipts = [SidebarMergeReceipt(id: "one", repository: "acme/widgets", numbers: [9], titles: [])]
+        XCTAssertFalse(lead.offers(now: Date()).contains { $0.choices.contains { $0.action == .always(.leadStartsQueue) } })
+    }
+
     /// A question comes first: the row keeps its own buttons, and the menu the rest.
     func testAnAskingRowOffersTheRestInItsMenu() throws {
         var asking = column(1, .needsAttention, reason: .turnFinished)

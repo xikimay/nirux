@@ -319,7 +319,7 @@ extension NiruxShellView {
         candidate.details?.head ?? candidate.pullRequest?.headOid
     }
 
-    private func reviewGap(of candidate: MergeQueue.ConfirmationReading.Candidate?, in controller: MergeQueueController) -> String? {
+    func reviewGap(of candidate: MergeQueue.ConfirmationReading.Candidate?, in controller: MergeQueueController) -> String? {
         guard let candidate, let branch = candidate.pullRequest?.headRefName, let head = Self.head(of: candidate) else { return nil }
         return MergeQueue.reviewGap(branch: branch, head: head, tasks: controller.local.reviewTasks())
     }

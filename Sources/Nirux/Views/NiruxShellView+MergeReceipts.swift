@@ -122,6 +122,7 @@ extension NiruxShellView {
         guard note.word != .other, let agentUUID = note.place?.agentUUID else { return }
         let reader = Ask.Asker(workspaceID: workspace.id, agentUUID: agentUUID), spaceID = workspace.profileID
         if note.isBareNo {
+            try? changeAsks(inSpace: spaceID) { $0.endRow(at: note.at) }
             return note.refusesEveryMerge ? refuseOpenMerges(near: note, saidTo: reader, inSpace: spaceID)
                 : dropMergeYeses(near: note, saidTo: reader, inSpace: spaceID)
         }

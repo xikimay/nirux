@@ -141,39 +141,6 @@ extension MergeQueueBoardFlowTests {
 
     // MARK: - A typed answer
 
-    /// The task of `title` read its pull request on GitHub.
-    @MainActor
-    private func read(
-        _ title: String, _ number: Int, head: String, state: GitHub.PullRequestState = .open, at time: TimeInterval, in shell: NiruxShellView
-    ) throws {
-        let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
-        shell.refreshGitContextNow(for: task)
-        waitUntil("its branch") { task.gitContext?.branch != nil }
-        _ = task.applyPullRequestInfo(PRInfo(
-            number: number, state: state, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
-            url: "https://github.com/acme/widgets/pull/\(number)", additions: nil, deletions: nil, changedFiles: nil, headRefOid: head
-        ), for: try XCTUnwrap(task.gitContext), readStartedAt: time)
-    }
-
-    /// The user types `words` to the agent of `title`, whose turn ended on
-    /// `question` after each task read its own pull request.
-    @MainActor
-    func say(
-        _ words: String, to title: String, asked question: String, onceRead heads: [String: (number: Int, head: String)] = [:],
-        in shell: NiruxShellView
-    ) throws {
-        let now = Date().timeIntervalSince1970
-        for (task, version) in heads { try read(task, version.number, head: version.head, at: now - 60, in: shell) }
-        let workspace = try XCTUnwrap(shell.workspaces.first { $0.title == title })
-        try BoardConfigSuggestionsTests.git(["config", "branch.main.remote", "origin"], at: workspace.cwd)
-        shell.refreshGitContextNow(for: workspace)
-        waitUntil("its repository") { workspace.gitContext?.upstreamRepository != nil }
-        let pty = try XCTUnwrap(workspace.columns.first?.pty)
-        try XCTUnwrap(pty.onUserMessage)(PtySession.UserMessage(
-            at: Date().timeIntervalSince1970, text: words, question: .init(text: question, since: now, isYesNo: true)
-        ))
-    }
-
     /// It merges what the question named; the card goes on about the rest, and
     /// the agent's own call finds it under way.
     @MainActor

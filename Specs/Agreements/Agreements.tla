@@ -13,6 +13,8 @@
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeReceipts.swift
 \* Models: Sources/Nirux/Model/MergeGate.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeGate.swift
+\* Models: Sources/Nirux/Model/MergeRule.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+MergeRules.swift
 \*
 \* One action an agent wants done on one object (merge a pull request, start a
 \* task), the user's answer to it, and what Nirux writes down about both.
