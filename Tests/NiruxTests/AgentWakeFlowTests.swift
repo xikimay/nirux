@@ -539,7 +539,7 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = AgentWake(at: now + 60, reason: "renewal")
             shell.checkAgentWakes(now: now)
             XCTAssertNotNil(kept.task.wake, "not its time")
-            kept.pty.promptPatience = 0.3
+            shell.sideEffects.willPressEnter = { $0.promptPatience = 0.3 }
             shell.checkAgentWakes(now: now + 60)
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
             XCTAssertTrue(kept.claude.input.hasPrefix("\u{1B}[200~[Nirux] "), kept.claude.input)

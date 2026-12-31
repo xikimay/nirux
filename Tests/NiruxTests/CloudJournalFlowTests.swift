@@ -3979,9 +3979,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell
             let pty = try XCTUnwrap(task.columns.first?.pty)
-            pty.promptPatience = 1
             let offer = try RecordedClaudeScreen.named("offer narrow 28")
             let wait = try question(in: task, harness, cloud)
+            if isEntered { pty.shortenPatienceAtEnter(to: 1) } else { pty.promptPatience = 1 }
             let writer = shell.sideEffects.pasteCloudAnswer
             shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
                 writer(pty, bytes, owner) { result, typedAt in
@@ -4020,8 +4020,8 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             try withClaudeTask { harness, task, cloud, worker in
                 let shell = harness.shell
                 let pty = try XCTUnwrap(task.columns.first?.pty)
-                if !isTaken { pty.promptPatience = 0.3 }
                 let wait = try question(in: task, harness, cloud)
+                if !isTaken { pty.shortenPatienceAtEnter(to: 0.3) }
                 let writer = shell.sideEffects.pasteCloudAnswer
                 shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
                     writer(pty, bytes, owner) { result, typedAt in
@@ -6205,7 +6205,8 @@ final class DirectMidTurnFlowTests: XCTestCase {
         for (why, isMidTurn, box, patience, reason, presses) in cases {
             try withClaudeAtWork { turn in
                 if !isMidTurn { try rest(turn) }
-                (turn.shell.missionWaits.enterPatience, turn.pty.promptPatience) = (patience, 0.5)
+                turn.shell.missionWaits.enterPatience = patience
+                if presses.upperBound > 0 { turn.pty.shortenPatienceAtEnter(to: 0.5) } else { turn.pty.promptPatience = 0.5 }
                 try turn.printer.answer(paste: WorkingClaude.screen(box))
                 turn.cloud.directText = Self.text
                 if isMidTurn {
@@ -6229,7 +6230,8 @@ final class DirectMidTurnFlowTests: XCTestCase {
         for (box, isMidTurn) in [(Self.text, true), ("", false)] {
             try withClaudeAtWork { turn in
                 if !isMidTurn { try rest(turn) }
-                (turn.shell.missionWaits.enterPatience, turn.pty.promptPatience) = (0.02, 0.5)
+                turn.shell.missionWaits.enterPatience = 0.02
+                turn.pty.shortenPatienceAtEnter(to: 0.5)
                 try turn.printer.answer(paste: WorkingClaude.screen(box), enter: isMidTurn ? "\u{1B}[2J" : nil)
                 turn.cloud.directText = Self.text
                 enters(turn)

@@ -114,7 +114,8 @@ final class TypedLineFlowTests: XCTestCase {
         ]
         for (what, send) in senders {
             try withClaude { agent in
-                (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience) = (60, 0.3)
+                (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience) = (60, 60)
+                agent.shell.sideEffects.willPressEnter = { $0.promptPatience = 0.3 }
                 let text = what == "“continue”" ? "continue" : "Look at this"
                 try agent.printer.answer(paste: WorkingClaude.screen(text))
                 send(agent)

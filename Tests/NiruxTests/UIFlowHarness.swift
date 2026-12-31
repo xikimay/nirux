@@ -757,6 +757,16 @@ private struct IsolatedEnvironment {
 }
 
 extension PtySession {
+    /// `promptPatience` is `limit` from the Enter of the next pasted prompt on:
+    /// before it, a slow machine has all its time.
+    func shortenPatienceAtEnter(to limit: TimeInterval) {
+        let told = onUserMessage
+        onUserMessage = { [weak self] message in
+            self?.promptPatience = limit
+            told?(message)
+        }
+    }
+
     /// A prompt the user's click sends, its Enter with it.
     func typePromptFromUser(_ input: String) {
         notePromptFromClick()
