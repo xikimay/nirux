@@ -369,6 +369,8 @@ final class NiruxShellView: NSView {
     /// What agents changed with `change_setup`, by workspace, oldest first.
     var setupChanges: [String: [SetupChange]] = [:]
     var setupPhone = SetupPhone()
+    /// How long a call of an agent's waits for it: the Keychain may be asking a user who is away.
+    var setupPhonePatience = Duration.seconds(20)
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []

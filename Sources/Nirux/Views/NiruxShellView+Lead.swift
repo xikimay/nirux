@@ -349,14 +349,16 @@ extension NiruxShellView {
         var defaults = shown
         change(&defaults)
         let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != shown[keyPath: $0.key] }
-        // Any other change may be an agent's, with nobody there to answer the Keychain.
-        let read = Result { try rightsRecord(mayAsk: !changed.isEmpty) }, record = try? read.get()
+        let gives = changed.contains { defaults[keyPath: $0.key] == true }
+        // Any other change may be an agent's, with nobody there to answer the Keychain. Unread, the record loses later what
+        // the file loses now.
+        let read = Result { try rightsRecord(mayAsk: gives) }, record = try? read.get()
         let before = counted(loaded.defaults, inSpace: spaceID).mergeRights
         let given = before.subtracting(changed).union(changed.filter { defaults[keyPath: $0.key] == true }), taken = before.subtracting(given)
         // A right this change leaves alone stays as the file has it.
         for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
         var problem: SpaceDefaultsStore.SaveError?
-        if loaded.isWritable, record != nil || !changed.isEmpty {
+        if loaded.isWritable, record != nil || gives {
             do {
                 try keepRights(read.get().setting(given, inSpace: spaceID))
             } catch where !given.isSubset(of: before) {
