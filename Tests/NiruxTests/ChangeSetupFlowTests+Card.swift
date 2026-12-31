@@ -125,6 +125,7 @@ extension ChangeSetupFlowTests {
             XCTAssertFalse(own.isError, own.text)
             try answer(.no, shell)
             XCTAssertFalse(try change(["settings": ["generateTaskNames": true], "ask_again": true], from: elsewhere, harness).isError)
+            XCTAssertTrue(try change(["settings": ["generateTaskNames": true]], from: elsewhere, harness).text.contains("The same card waits"))
             shell.asks.books[tools]?.asks.last.map { shell.answerAsk($0.id, .yes) }
             XCTAssertEqual(Persistence.load()?.settings?.generateTaskNames, true)
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.generateTaskNames = false })

@@ -42,8 +42,8 @@ extension NiruxShellView {
         guard !ask.isEmpty else { return nil }
         guard !left.isEmpty else { return say("") }
         let card = left.card(state, inSpace: spaceID)
-        if let open = (try? askBook(ofSpace: spaceID))?.open.first(where: { $0.subject == card.subject }),
-           open.asker.agentUUID != request.agentUUID, liveColumn(where: { $0.agentUUID == open.asker.agentUUID }) != nil {
+        let open = (try? askBook(ofSpace: spaceID))?.open.first { $0.subject == card.subject }
+        if let open, open.asker.agentUUID != request.agentUUID, liveColumn(where: { $0.agentUUID == open.asker.agentUUID }) != nil {
             return say("Not asked: another agent’s setup card waits for the user in this space. Ask them to answer it, then call again.", true)
         }
         let asker = Ask.Asker(workspaceID: request.workspaceID, agentUUID: request.agentUUID)
@@ -52,7 +52,9 @@ extension NiruxShellView {
         let wait = (hears ? "End your turn: their answer comes here as a \(MissionPromptText.prefix) line."
             : "End your turn. Their answer isn’t brought to you: \(SetupTool.name) says what is set since.")
             + " Their yes in a message isn’t the click."
-        switch (again ? nil : refusedEverywhere(left.everywhere(inSpace: spaceID))) ?? openAsk(card, by: asker, inSpace: spaceID, again: again) {
+        // What waits on the card already was asked again since.
+        let unasked = again ? [] : left.everywhere(inSpace: spaceID).filter { open?.lines.contains($0) != true }
+        switch refusedEverywhere(unasked) ?? openAsk(card, by: asker, inSpace: spaceID, again: again) {
         case .asked(let replaced):
             let gone = SetupAsk(lines: replaced, inSpace: spaceID).titles(inSpace: spaceID)
             return say("Asked the user on a card, under “Needs you” on your row:\n" + titles.map { "- " + $0 }.joined(separator: "\n")
