@@ -74,6 +74,15 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(book.untold(at: 2).map(\.id), [])
     }
 
+    func testATickPutForAnotherAgentIsNotTheirs() {
+        var card = Self.card("dim@1"), book = AskBook([])
+        card.lines = [AskCard.Line(id: "dim@1", thing: "dim", title: "Dim", startsTicked: false)]
+        _ = ask(&book, card, id: "one")
+        book.tick("dim@1", of: "one")
+        _ = book.ask(card, by: .init(workspaceID: "w", agentUUID: "b"), id: "two", again: false, following: nil, at: 10)
+        XCTAssertEqual(book.cards["two"]?.lines.map(\.isTicked), [false])
+    }
+
     func testAYesNeedsATick() {
         var book = AskBook([])
         XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "one"), .asked(inPlaceOf: []))
