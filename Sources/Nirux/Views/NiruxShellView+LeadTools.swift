@@ -1158,7 +1158,9 @@ extension NiruxShellView {
             }
             let waiting: [MergeQueue.Entry] = controller.saved?.entries.filter { $0.step == .waiting } ?? []
             let behind: [Int] = waiting.map(\.number).filter(controller.selection.contains)
-            let takenBack: [Int] = controller.saved?.entries.filter { $0.isTakenBack && numbers.contains($0.number) }.map(\.number) ?? []
+            let agreedAgain = mergeAsks.yeses[controller.key].filter { $0.value.stage == .standing }
+            let takenBack: [Int] = controller.saved?.entries.filter { $0.isTakenBack && numbers.contains($0.number) && agreedAgain[$0.number] == nil }
+                .map(\.number) ?? []
             if let refusal = controller.resume(settings: settings, byLead: true) {
                 return answer("\(chosen.name)'s \(train.name) can't be resumed: \(refusal.message)", true)
             }

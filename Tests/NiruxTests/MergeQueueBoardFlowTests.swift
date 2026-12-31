@@ -1208,6 +1208,17 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             waitUntil("it stopped too") { !queue.isRunning }
             queue.clearSelection()
 
+            // Unless the user agreed again since.
+            try pause(.checksUnfinished)
+            queue.takeBack([14], agreed: [14], at: [Self.b], heardBy: [])
+            shell.mergeAsks.yeses.note([MergeVersion(number: 14, head: Self.b)], on: nil, by: nil, answer: "again", at: Date().timeIntervalSince1970,
+                                       as: .standing, in: queue.key)
+            let agreed = try callQueueTool(ask, shell: shell)
+            XCTAssertTrue(agreed.text.hasSuffix(" #14 isn't in this queue: queue it again now, for the train after."), agreed.text)
+            shell.stopMergeQueue(board: board, section: nil)
+            waitUntil("it stopped once more") { !queue.isRunning }
+            queue.clearSelection()
+
             // With other Board Settings the train isn't the Lead's to resume: its call is a Start like any other.
             var other = paused
             other.requiredChecks = ["another"]
