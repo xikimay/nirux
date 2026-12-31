@@ -21,6 +21,8 @@ final class SpaceSettingsLeadPane: NSObject {
         var startsMergeQueue = false
         var startsMergeQueueWithoutLocalReview = false
         var tasksQueuePullRequests = false
+        /// Why a right the file holds shows off here.
+        var uncountedRights: String?
         var agent = CodingAgent.claude
         /// "Daily pass" (`SpaceDefaults.leadDailyPass`) and the hour it is
         /// due after.
@@ -101,6 +103,7 @@ final class SpaceSettingsLeadPane: NSObject {
     let tasksQueuePullRequestsSwitch = NSSwitch()
     private let tasksQueuePullRequestsRow = NSStackView()
     private let mergeQueueSection = NSStackView()
+    let uncountedRightsLabel = NSTextField(wrappingLabelWithString: "")
     let manualMergeRow = alwaysRow("Merging a pull request", "your click in the merge queue")
     let dailyPassSwitch = NSSwitch()
     let dailyPassHourPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -154,6 +157,8 @@ final class SpaceSettingsLeadPane: NSObject {
         tasksQueuePullRequestsSwitch.state = model.tasksQueuePullRequests ? .on : .off
         tasksQueuePullRequestsSwitch.isEnabled = model.canChangeDefaults
         mergeQueueSection.isHidden = hidesLead
+        uncountedRightsLabel.stringValue = model.uncountedRights ?? ""
+        uncountedRightsLabel.isHidden = model.uncountedRights == nil
         manualMergeRow.isHidden = model.startsMergeQueue || model.tasksQueuePullRequests
         dailyPassSwitch.state = model.dailyPass ? .on : .off
         dailyPassSwitch.isEnabled = model.canChangeDefaults
@@ -359,7 +364,13 @@ final class SpaceSettingsLeadPane: NSObject {
                        title: "Allow tasks to queue their own pull request",
                        hint: "It rides the next merge train without your click, after the same checks and a code review of its last commit. Off, "
                            + "tasks only propose it in the Board’s list.")
-        mergeQueueSection.setViews([startsMergeQueueRow, startsMergeQueueWithoutLocalReviewRow, tasksQueuePullRequestsRow], in: .leading)
+        uncountedRightsLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        uncountedRightsLabel.textColor = .niruxWarning
+        uncountedRightsLabel.isSelectable = false
+        uncountedRightsLabel.preferredMaxLayoutWidth = Self.contentWidth
+        mergeQueueSection.setViews(
+            [uncountedRightsLabel, startsMergeQueueRow, startsMergeQueueWithoutLocalReviewRow, tasksQueuePullRequestsRow], in: .leading
+        )
         mergeQueueSection.orientation = .vertical
         mergeQueueSection.alignment = .leading
         mergeQueueSection.spacing = 10

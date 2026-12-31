@@ -38,6 +38,16 @@ struct SpaceDefaultsStore: Sendable {
         SpaceDefaultsStore(spaceID: spaceID, stateDirectory: stateDirectory)?.load().defaults ?? SpaceDefaults()
     }
 
+    /// Every space's, by id: nil when its file isn't read whole.
+    static func all(stateDirectory: URL = Persistence.stateDirectory) throws -> [String: SpaceDefaults?] {
+        let folder = stateDirectory.appendingPathComponent("projects", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [:] }
+        return try FileManager.default.contentsOfDirectory(atPath: folder.path).reduce(into: [:]) { all, id in
+            guard let loaded = SpaceDefaultsStore(spaceID: id, stateDirectory: stateDirectory)?.load() else { return }
+            all[id] = .some([.loaded, .missing].contains(loaded.status) ? loaded.defaults : nil)
+        }
+    }
+
     /// A deleted space's defaults (copies set aside included) and setup
     /// scripts, which may hold secrets, go with it, and the rules its Lead
     /// proposed, its prompts' log, its review findings and checklist log, its daily pass, its plan and its agreements;
@@ -178,9 +188,7 @@ struct SpaceDefaultsStore: Sendable {
         } else {
             return Loaded(defaults: defaults, status: .loaded, contents: data)
         }
-        defaults.leadStartsMergeQueue = nil
-        defaults.leadStartsMergeQueueWithoutLocalReview = nil
-        defaults.tasksQueuePullRequests = nil
+        for right in MergeRight.allCases { defaults[keyPath: right.key] = nil }
         return Loaded(defaults: defaults, status: .readOnly(readOnly), contents: data)
     }
 

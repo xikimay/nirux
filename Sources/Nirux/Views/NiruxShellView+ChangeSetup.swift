@@ -33,7 +33,13 @@ extension NiruxShellView {
         guard let (caller, space) = setupCaller(request, answer: answer) else { return }
         switch ChangeSetupTool.parse(request.argumentObject) {
         case .failure(let problem): answer(problem.message, true)
-        case .success(.settings(let asked)): changeSettings(asked, by: caller, in: space, answer: answer)
+        case .success(.settings(let asked)) where asked.steps.contains(.iPhone):
+            Task { [weak self] in
+                await self?.readSetupPhone()
+                guard let self, let (caller, space) = setupCaller(request, answer: answer) else { return }
+                changeSettings(asked, for: request, by: caller, in: space, answer: answer)
+            }
+        case .success(.settings(let asked)): changeSettings(asked, for: request, by: caller, in: space, answer: answer)
         case .success(.mergeQueue(let ask)): fillMergeQueue(ask, for: request, in: space, answer: answer)
         }
     }
@@ -47,40 +53,67 @@ extension NiruxShellView {
 
     // MARK: Settings
 
-    private func changeSettings(_ asked: [String: Any], by caller: WorkspaceState, in space: WorkspaceProfile, answer: LeadAnswer) {
+    private func changeSettings(
+        _ asked: ChangeSetupTool.SettingsAsk, for request: LeadChannel.Request, by caller: WorkspaceState, in space: WorkspaceProfile, answer: LeadAnswer
+    ) {
         let loaded = SpaceDefaultsStore(spaceID: space.id)?.load()
         if let problem = loaded?.problem { return answer("Nothing was changed: \(problem)", true) }
         let before = setupValues(ofSpace: space.id)
         let change: SetupSetting.Change
-        switch SetupSetting.apply(asked, to: before, inSpace: space.id) {
+        switch SetupSetting.apply(asked.values, proposed: asked.proposed, to: before, inSpace: space.id) {
         case .failure(let problem): return answer(problem.message, true)
         case .success(let asked): change = asked
         }
-        guard !change.changed.isEmpty else { return answer("Nothing to change: it is all set so already.", false) }
+        let isUnread = asked.steps.contains(.iPhone) && setupPhone.isPaired == nil
+        // Its card asks for it already: it stays there.
+        let isAsked = (try? askBook(ofSpace: space.id))?.shown.contains { $0.ask.lines.contains(SetupAsk.Step.iPhone.line) } == true
+        let steps = asked.steps.filter { !isUnread || isAsked || $0 != .iPhone }
+        let said: [(text: String, isError: Bool)] = [
+            isUnread ? ("Nirux can’t see whether an iPhone is paired. \(setupPhone.problem ?? "Its server changed just now.") "
+                + (isAsked ? "The card still asks for it." : "So it isn’t asked for: call again once that is over."), !isAsked) : nil,
+            change.already.isEmpty ? nil : ("Set so already: \(change.already.map { $0.line(before) }.joined(separator: "; ")).", false),
+            change.changed.isEmpty ? nil : setNow(change, from: before, by: caller, in: space),
+            openSetupAsk(SetupAsk(settings: change.asks, steps: steps), for: request, inSpace: space.id, again: asked.asksAgain),
+        ].compactMap(\.self)
+        answer(said.map(\.text).joined(separator: "\n\n"), said.contains(where: \.isError))
+    }
+
+    private func setNow(
+        _ change: SetupSetting.Change, from before: SetupSetting.Values, by caller: WorkspaceState, in space: WorkspaceProfile
+    ) -> (text: String, isError: Bool) {
         let (saved, problem) = save(change.changed, from: change.values, inSpace: space.id)
-        guard !saved.isEmpty else { return answer("Nothing was changed: \(problem ?? "")", true) }
-        let lines = saved.map { $0.line(change.values) }
-        note(SetupChange(
-            spaceID: space.id, title: lines.count == 1 ? lines[0] : "\(lines.count) settings", explanation: lines.joined(separator: "\n"),
-            undo: .settings(saved, before: before, after: change.values)
-        ), by: caller)
+        guard !saved.isEmpty else { return ("Nothing was changed: \(problem ?? "")", true) }
+        note(saved, before: before, after: change.values, inSpace: space.id, by: caller)
         let scope = saved.contains { !$0.place.isSpaces } ? " Those of Settings are for all of Nirux." : ""
-        answer("Set:\n" + saved.map { "- \($0.line(change.values)) (\($0.place.rawValue))" }.joined(separator: "\n")
+        return ("Set:\n" + saved.map { "- \($0.line(change.values)) (\($0.place.rawValue))" }.joined(separator: "\n")
             + "\n\(Self.undoNote)\(scope)" + (problem.map { "\nThe others weren't: \($0)" } ?? ""), problem != nil)
     }
 
-    private func setupValues(ofSpace spaceID: String) -> SetupSetting.Values {
-        .init(space: SpaceDefaultsStore.defaults(forSpace: spaceID), app: .effective(Persistence.load()?.settings))
+    func note(
+        _ saved: [SetupSetting], before: SetupSetting.Values, after: SetupSetting.Values, inSpace spaceID: String, by caller: WorkspaceState
+    ) {
+        let lines = saved.map { $0.line(after) }
+        note(SetupChange(
+            spaceID: spaceID, title: lines.count == 1 ? lines[0] : "\(lines.count) settings", explanation: lines.joined(separator: "\n"),
+            undo: .settings(saved, before: before, after: after)
+        ), by: caller)
+    }
+
+    func setupValues(ofSpace spaceID: String) -> SetupSetting.Values {
+        .init(
+            space: spaceDefaults(spaceID), app: .effective(Persistence.load()?.settings), hasLead: leadWorkspace(inSpace: spaceID) != nil
+        )
     }
 
     /// Writes `settings` as `values` has them, where Settings and Space
     /// Settings do, and has them followed as those do. Those written, and
     /// what stopped the others.
-    private func save(
+    func save(
         _ settings: [SetupSetting], from values: SetupSetting.Values, inSpace spaceID: String
     ) -> (saved: [SetupSetting], problem: String?) {
-        let old = setupValues(ofSpace: spaceID)
-        let (spaces, apps) = (settings.filter(\.place.isSpaces), settings.filter { !$0.place.isSpaces })
+        let old = setupValues(ofSpace: spaceID), staffing = settings.filter(\.isStaffing)
+        let (spaces, apps) = (settings.filter { $0.place.isSpaces && !$0.isStaffing }, settings.filter { !$0.place.isSpaces })
+        var (missed, problems) = ([SetupSetting](), [String]())
         defer { updateSidebar() }
         if !spaces.isEmpty {
             let problem = changeSpaceDefaults(spaceID: spaceID) { defaults in
@@ -88,23 +121,43 @@ extension NiruxShellView {
                 spaces.forEach { $0.copy(from: values, to: &now) }
                 defaults = now.space
             }
-            if let problem { return ([], problem.message) }
-            let new = SpaceDefaultsStore.defaults(forSpace: spaceID)
-            followSpaceDefaults(new, replacing: old.space, spaceID: spaceID)
-            if old.space.groupsResults, !new.groupsResults { typeMissionMessages() }
+            let new = setupValues(ofSpace: spaceID)
+            if let problem {
+                problems.append(problem.message)
+                missed += spaces.filter { !$0.isSame(new, values) }
+            }
+            followSpaceDefaults(new.space, replacing: old.space, spaceID: spaceID)
+            if old.space.groupsResults, !new.space.groupsResults { typeMissionMessages() }
             refreshSpaceSettingsLead()
             refreshSpaceSettingsSafety()
+            refreshSpaceSettingsGeneral()
         }
         if !apps.isEmpty {
             let isSaved = Persistence.updateSettings(liveLayout: persistedState()) { app in
                 var now = SetupSetting.Values(space: old.space, app: app)
                 apps.forEach { $0.copy(from: values, to: &now) }
                 app = now.app
+                // Choosing answers the offer, as in Settings.
+                if apps.contains(where: \.readsTurns) { app.turnReadingOfferDue = nil }
             }
-            guard isSaved else { return (spaces, "Nirux couldn’t write its settings file.") }
-            follow(setupValues(ofSpace: spaceID).app, replacing: old.app)
+            if isSaved {
+                follow(setupValues(ofSpace: spaceID).app, replacing: old.app)
+            } else {
+                problems.append("Nirux couldn’t write its settings file.")
+                missed += apps
+            }
         }
-        return (settings, nil)
+        if !staffing.isEmpty {
+            var wanted = old
+            staffing.forEach { $0.copy(from: values, to: &wanted) }
+            if wanted.space.hasTeam != old.space.hasTeam { setTeam(wanted.space.hasTeam, spaceID: spaceID) }
+            // Without a team, its Lead closed with it, or the user kept both.
+            if wanted.hasLead != old.hasLead, wanted.space.hasTeam { wanted.hasLead ? startLead(spaceID: spaceID) : stopLead(spaceID: spaceID) }
+            let now = setupValues(ofSpace: spaceID), kept = staffing.filter { !$0.isSame(now, wanted) }
+            problems += kept.prefix(1).map { "“\($0.line(now))” stays." }
+            missed += kept
+        }
+        return (settings.filter { setting in !missed.contains { $0.name == setting.name } }, problems.isEmpty ? nil : problems.joined(separator: " "))
     }
 
     private func follow(_ settings: PersistedSettings, replacing old: PersistedSettings) {
@@ -200,7 +253,7 @@ extension NiruxShellView {
     ) {
         let (read, name) = (fill.read, fill.read.section.name ?? fill.setup.repository)
         let facts = fill.setup.text(fill.config)
-        let next = fill.setup.isReady(fill.config) ? "\nIts settings are ready. \(Self.whoStartsQueue(inSpace: space.id))" : ""
+        let next = fill.setup.isReady(fill.config) ? "\nIts settings are ready. \(whoStartsQueue(inSpace: space.id))" : ""
         guard fill.config != read.section.config else { return answer("Nothing to change in \(name)'s merge queue:\n\(facts)\(next)", false) }
         if isEditingBoard(ofSpace: space.id) {
             return answer("Nothing was set: the user is changing these settings in Space Settings › Board. Ask them to save or revert, then call again.", true)
@@ -218,12 +271,14 @@ extension NiruxShellView {
     }
 
     /// A right given before the queue was set up takes effect with it.
-    private static func whoStartsQueue(inSpace spaceID: String) -> String {
-        let defaults = SpaceDefaultsStore.defaults(forSpace: spaceID)
+    private func whoStartsQueue(inSpace spaceID: String) -> String {
+        let rights = mergeRights(inSpace: spaceID)
         let allowed = [
-            defaults.leadCanStartMergeQueue ? "the Lead to start it" : nil, defaults.tasksCanQueuePullRequests ? "tasks to queue their own pull request" : nil,
+            rights.contains(.leadStartsQueue) ? "the Lead to start it" : nil, rights.contains(.tasksQueue) ? "tasks to queue their own pull request" : nil,
         ].compactMap(\.self)
-        guard !allowed.isEmpty else { return "Starting it is the user's, on the Board." }
+        guard !allowed.isEmpty else {
+            return "Starting it is the user's, on the Board. If they want the Lead to, \(MergeRight.leadStartsQueue.rawValue) in settings asks them."
+        }
         return "The user already allowed \(allowed.joined(separator: " and ")), which takes effect now: tell them."
     }
 

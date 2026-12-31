@@ -53,8 +53,8 @@ extension NiruxShellView {
             guard isSpaceLead(parent, spaceID: space.id) else {
                 return answer("This terminal no longer belongs to the space’s Lead.", true)
             }
-            let defaults = SpaceDefaultsStore.defaults(forSpace: space.id)
-            let enabled = defaults.leadCanStartMergeQueue
+            let rights = mergeRights(inSpace: space.id)
+            let enabled = rights.contains(.leadStartsQueue)
             if stop && !enabled {
                 return answer("Lead auto-start is off. Click Stop on the Board or enable it in Space Settings › Lead.", true)
             }
@@ -70,7 +70,7 @@ extension NiruxShellView {
             }
             let openPRs = board?.reads[repo.section.id]?.openPullRequests.map { Set($0.map(\.number)) }
             let problem = loaded.view(for: repo.section.slot).queueStartProblemForAgent
-            let allowWithoutLocalReview = defaults.leadCanStartMergeQueueWithoutLocalReview
+            let allowWithoutLocalReview = rights.contains(.leadSkipsLocalReview)
             let taskHold = taskQueueHolds[queue.key]?.reason
             Task { @MainActor in
                 let summary = await queue.leadStatus(

@@ -10,6 +10,14 @@ final class NiruxShellView: NSView {
     let requestsState = RequestsState()
     /// Nirux's own cards for the user (`openAsk`).
     let asks = AsksState()
+    var rightsStore: GivenRights.Store
+    /// Nil while the record can't be read.
+    var givenRights: GivenRights?
+    /// The record as last read or written.
+    var storedRights: GivenRights?
+    var rightsReadAt = Date()
+    /// macOS may be asking the user: nothing else reads the record meanwhile.
+    var isReadingRights = false
     var mergeAsks = MergeAsks()
     var inspectingFinishedTasks = false
     /// The user's choice and the window's width (see `SidebarFold`).
@@ -360,6 +368,7 @@ final class NiruxShellView: NSView {
     var keptFacts: [String: [KeptFact]] = [:]
     /// What agents changed with `change_setup`, by workspace, oldest first.
     var setupChanges: [String: [SetupChange]] = [:]
+    var setupPhone = SetupPhone()
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []
@@ -513,8 +522,14 @@ final class NiruxShellView: NSView {
         self.init(frame: frame, willRestoreState: false)
     }
 
-    init(frame: NSRect, willRestoreState: Bool, screenStore: LiveScreenAccess.Store = .keychain()) {
+    init(
+        frame: NSRect, willRestoreState: Bool, screenStore: LiveScreenAccess.Store = .keychain(),
+        rightsStore: GivenRights.Store = .file(in: Persistence.stateDirectory)
+    ) {
         screenAccess = LiveScreenAccess(store: screenStore)
+        self.rightsStore = rightsStore
+        givenRights = try? rightsStore.take()
+        storedRights = givenRights
         // How Nirux looks, from one read of the settings.
         let settings = Persistence.load()?.settings
         animatesInterface = settings?.animatesInterface ?? true
@@ -651,6 +666,7 @@ final class NiruxShellView: NSView {
             self?.openInbox(choosing: self?.requestsState.requests.first { $0.isAsk && $0.taskID == taskID })
         }
         asks.subjects[Self.mergeAskKind] = mergeAskSubject
+        asks.subjects[SetupAsk.kind] = setupAskSubject
         sidebar.header.onOpen = { [weak self] request in
             if request.isAsk { return self?.openInbox(choosing: request) ?? () }
             self?.beginRequestWalk()

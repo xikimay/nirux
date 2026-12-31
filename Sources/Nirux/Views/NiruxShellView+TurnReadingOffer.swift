@@ -3,9 +3,6 @@ import AppKit
 // MARK: - The offer of Sonnet reading turn ends
 
 extension NiruxShellView {
-    static let turnReadingOfferText = "Sonnet reads each Claude Code turn’s last message on your Claude subscription to show task status and "
-        + "alert you when Claude needs input."
-
     /// A new install's one offer, a day after its first save, while both
     /// options are still off (`PersistedSettings.offersTurnReading`). Once
     /// saved settings have no offer due, it never reads them again.
@@ -19,7 +16,7 @@ extension NiruxShellView {
         }
         guard settings.offersTurnReading(now: now) else { return }
         let card = WhatsNewCardView(
-            shipped: [], title: "Claude alerts and task status", subtitle: Self.turnReadingOfferText,
+            shipped: [], title: "Claude alerts and task status", subtitle: PersistedSettings.turnReadingText,
             linesPerKind: 0, actions: ("No Thanks", "Turn On"), floats: true
         )
         card.onSecondary = { [weak self] in self?.answerTurnReadingOffer(turnOn: false) }

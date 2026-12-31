@@ -279,6 +279,7 @@ extension NiruxShellView {
     func spaceSettingsLeadModel(for space: WorkspaceProfile) -> SpaceSettingsLeadPane.Model {
         let lead = leadWorkspace(inSpace: space.id)
         let defaults = SpaceDefaultsStore(spaceID: space.id)?.load()
+        let rights = mergeRights(inSpace: space.id)
         return SpaceSettingsLeadPane.Model(
             spaceName: space.name,
             isGeneral: !Self.spaceCanHaveLead(space.id),
@@ -286,9 +287,10 @@ extension NiruxShellView {
             hasLead: lead != nil,
             place: leadPlace(in: space, leadFolder: lead?.cwd),
             startsTasks: leadStartsTasksWithoutAsking(spaceID: space.id),
-            startsMergeQueue: defaults?.defaults.leadCanStartMergeQueue ?? false,
-            startsMergeQueueWithoutLocalReview: defaults?.defaults.leadCanStartMergeQueueWithoutLocalReview ?? false,
-            tasksQueuePullRequests: defaults?.defaults.tasksCanQueuePullRequests ?? false,
+            startsMergeQueue: rights.contains(.leadStartsQueue),
+            startsMergeQueueWithoutLocalReview: rights.contains(.leadSkipsLocalReview),
+            tasksQueuePullRequests: rights.contains(.tasksQueue),
+            uncountedRights: defaults.flatMap { uncountedRights(in: $0.defaults, ofSpace: space.id) },
             agent: defaults?.defaults.preferredLeadAgent ?? .claude,
             dailyPass: defaults?.defaults.dailyPassIsOn ?? false,
             dailyPassHour: defaults?.defaults.dailyPassHour ?? DailyPass.defaultHour,
@@ -335,21 +337,42 @@ extension NiruxShellView {
         updateSidebar()
     }
 
-    /// Saves `change` to the space's defaults.json at once. An unreadable
+    /// Saves `change` to the space's defaults.json at once, and records the merge rights it gives: only a click of the
+    /// user's may give one. An unreadable
     /// file is replaced (set aside first) even when nothing changes: what
     /// it held reads as unset until then. What stopped the save, which a
     /// toast says too.
     @discardableResult
     func changeSpaceDefaults(spaceID: String, _ change: (inout SpaceDefaults) -> Void) -> SpaceDefaultsStore.SaveError? {
         guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .couldNotWrite("The space’s folder can’t be named.") }
-        let loaded = store.load()
-        var defaults = loaded.defaults
+        let read = Result { try rightsRecord() }, record = try? read.get()
+        let loaded = store.load(), before = counted(loaded.defaults, inSpace: spaceID)
+        var defaults = before
         change(&defaults)
+        let given = defaults.mergeRights, taken = before.mergeRights.subtracting(given)
+        let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != before[keyPath: $0.key] }
+        // A right this change leaves alone stays as the file has it.
+        for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
         var problem: SpaceDefaultsStore.SaveError?
+        if loaded.isWritable, record != nil || !changed.isEmpty {
+            do {
+                try keepRights(read.get().setting(given, inSpace: spaceID))
+            } catch where !given.isSubset(of: before.mergeRights) {
+                let refused = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
+                showToast(refused.message, tone: .error)
+                problem = refused
+                if let record { try? keepRights(record.removing(taken, fromSpace: spaceID)) }
+                for right in given.subtracting(before.mergeRights) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
+            } catch {
+                showToast("The right to merge is off, but the Keychain still has it: \(error.localizedDescription)", tone: .error)
+            }
+        }
         if defaults != loaded.defaults || loaded.status == .unreadable,
            case .failure(let error) = store.save(defaults, replacing: loaded) {
             showToast(error.message, tone: .error)
             problem = error
+            // One taken back stays out.
+            if loaded.isWritable, let record { try? keepRights(record.removing(taken, fromSpace: spaceID)) }
         }
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         // The Defaults tab shows the file as it is now, under the variables

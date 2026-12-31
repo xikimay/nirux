@@ -165,7 +165,10 @@ final class UIFlowHarness {
         try Self.makeRepository(repo, worktree: worktree, branch: worktreeBranch)
 
         windowsBefore = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
-        shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell = NiruxShellView(
+            frame: NSRect(x: 0, y: 0, width: 1200, height: 800), willRestoreState: false,
+            rightsStore: .file(in: URL(fileURLWithPath: root).appendingPathComponent("rights"))
+        )
         shell.stopHeartbeat()
         shell.mergeQueueLockFolder = URL(fileURLWithPath: root).appendingPathComponent("locks")
         window = NSWindow(

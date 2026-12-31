@@ -19,11 +19,24 @@
 \* next call of the agent acts on it without a card. The user's Stop takes it
 \* away, and so does a Not Now, while the call is at GitHub too.
 \*
-\* Assumed: a click is on the card on screen (RequestArming). Not modeled: the
-\* lines of one card (all of them are its version), 90 days, a file that can't
+\* Setup is another subject: a space's setup, with one version. Its card has a
+\* line to tick, a right, and one without a tick, a step only the user can do
+\* (a sign-in). No yes covers the step: it stays asked until Nirux sees it done
+\* or the user says no. The right is in the space's file, which anyone can
+\* write: it counts only with the mark, Nirux's own record in the Keychain.
+\* The first launch without a record writes one from the file, trusted then and
+\* never again.
+\*
+\* Assumed: a click is on the card on screen (RequestArming), and only Nirux
+\* writes or deletes the record. Not modeled: more lines on one card (a merge's
+\* are all its version), a record that can't be read (no right counts) or
+\* written (the right isn't given), a file that can't be read at the first launch
+\* (it is as before it, until it can), 90 days, a file that can't
 \* be written (no card then: the sheet opens), an ask that can't be asked again
 \* yet after a relaunch (it stays open, and the agent hears why), two subjects
-\* (each has its own open ask).
+\* (each has its own open ask), a no in one space to what is for all of Nirux (no
+\* other space asks it), a no the user goes back on (ask_again), whose card stays
+\* through the agent's next calls.
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -32,7 +45,8 @@ CONSTANTS
     MaxAsks,
     MaxCalls,   \* calls to GitHub
     MaxCrashes,
-    MaxForged,  \* writes in the file by something else than Nirux
+    MaxForged,  \* writes in a file by something else than Nirux
+    Setup,      \* the subject is a space's setup, not the merges of a repository
     Flaw        \* "none", or the one mistake a _Buggy config makes
 
 Heads == 1..(MaxPushes + 1)
@@ -62,18 +76,26 @@ VARIABLES
     acts, refusals, \* calls made on, and refused for, each ask's yes
     heard,    \* the ends the agent heard of
     lastWord, \* the user's last yes or no
-    bad       \* what went wrong at a step, for the invariants
+    bad,      \* what went wrong at a step, for the invariants
+    \* a space's setup
+    right,    \* the right, in the space's file
+    mark,     \* Nirux's record of it: "none" before the first launch
+    step,     \* the user did what only they can do
+    adopted,  \* the file was trusted, once (what really happened, as given)
+    given     \* the user holds the right: their click, or the file at that launch
 
 github == <<head, merged, call>>
 memory == <<app, mem, fresh, shown, click, lent, back, telling>>
 bounds == <<calls, crashes, forged>>
 truth == <<saw, yeses, ends, acts, refusals, heard, lastWord, bad>>
-vars == <<github, file, memory, bounds, truth>>
+setup == <<right, mark, step, adopted, given>>
+vars == <<github, file, memory, bounds, truth, setup>>
 
-Empty == [st |-> "none", head |-> 0, over |-> FALSE, told |-> FALSE, words |-> "nirux"]
+Lines == {"tick", "step"}
+Empty == [st |-> "none", head |-> 0, lines |-> {}, over |-> FALSE, told |-> FALSE, words |-> "nirux"]
 Ends == {"agreed", "refused", "dropped", "replaced"}
-AskType == [st : {"none", "open"} \cup Ends, head : 0..(MaxPushes + 1), over : BOOLEAN, told : BOOLEAN,
-            words : {"nirux", "forged"}]
+AskType == [st : {"none", "open"} \cup Ends, head : 0..(MaxPushes + 1), lines : SUBSET Lines, over : BOOLEAN,
+            told : BOOLEAN, words : {"nirux", "forged"}]
 
 TypeOK ==
     /\ head \in Heads /\ merged \in BOOLEAN
@@ -87,23 +109,33 @@ TypeOK ==
     /\ ends \in [Ids -> 0..3] /\ acts \in [Ids -> 0..MaxCalls] /\ refusals \in [Ids -> 0..MaxCalls]
     /\ lastWord \in {"nothing", "yes", "no"}
     /\ bad \subseteq {"asked after a no", "asked after a yes", "called after a no"}
+    /\ right \in BOOLEAN /\ mark \in {"none", "no", "yes"} /\ step \in BOOLEAN /\ adopted \in BOOLEAN /\ given \in BOOLEAN
 
 NoCall == [id |-> 0, head |-> 0]
 
 Init ==
     /\ head = 1 /\ merged = FALSE /\ call = NoCall
     /\ file = [i \in Ids |-> Empty] /\ mem = [i \in Ids |-> Empty]
-    /\ app = "up" /\ fresh = {} /\ shown = 0 /\ click = 0 /\ lent = 0 /\ back = NoCall /\ telling = 0
+    /\ app = (IF Setup THEN "down" ELSE "up") /\ fresh = {} /\ shown = 0 /\ click = 0 /\ lent = 0 /\ back = NoCall /\ telling = 0
     /\ calls = 0 /\ crashes = 0 /\ forged = 0
     /\ saw = {} /\ yeses = [i \in Ids |-> 0] /\ ends = [i \in Ids |-> 0]
     /\ acts = [i \in Ids |-> 0] /\ refusals = [i \in Ids |-> 0]
     /\ heard = {} /\ lastWord = "nothing" /\ bad = {}
+    \* An older Nirux kept no mark: the update finds the file as it is.
+    /\ right \in (IF Setup THEN BOOLEAN ELSE {FALSE}) /\ mark = "none" /\ step = FALSE
+    /\ adopted = FALSE /\ given = FALSE
+
+Counts == right /\ (mark = "yes" \/ Flaw = "TheFileCounts")
+\* What a card would still ask.
+Left == IF Setup THEN (IF Counts THEN {} ELSE {"tick"}) \cup (IF step THEN {} ELSE {"step"}) ELSE {"tick"}
 
 Free == {i \in Ids : mem[i].st = "none"}
 Next1 == CHOOSE i \in Free : \A j \in Free : i <= j
 Open == {i \in Ids : mem[i].st = "open"}
 Refused(h) == \E i \in Ids : mem[i].st = "refused" /\ mem[i].head = h
-NewAsk(h) == [Empty EXCEPT !.st = "open", !.head = h]
+Still(i) == mem[i].lines \cap Left
+AskOf(h, lines) == [Empty EXCEPT !.st = "open", !.head = h, !.lines = lines]
+NewAsk(h) == AskOf(h, Left)
 
 \* Every change is written whole, then held.
 Save(asks) == mem' = asks /\ file' = asks
@@ -112,7 +144,7 @@ Save(asks) == mem' = asks /\ file' = asks
 \* The agent's call, the pull request just read on GitHub.
 
 Ask ==
-    /\ app = "up" /\ ~merged /\ Free # {} /\ call = NoCall /\ click = 0
+    /\ app = "up" /\ ~merged /\ Free # {} /\ call = NoCall /\ click = 0 /\ Left # {}
     /\ Open = {} \/ Flaw = "TwoOpen"
     /\ ~Refused(head) \/ Flaw = "AsksRefused"
     /\ back.head # head
@@ -172,6 +204,8 @@ Click ==
        /\ mem[i].st \in {"open"} \cup Ends
        /\ click = 0
        /\ \E yes \in BOOLEAN :
+          \* Without a line to tick, the card has no yes.
+          /\ yes => "tick" \in mem[i].lines \/ Flaw = "YesToAStep"
           /\ Save([mem EXCEPT ![i].st = IF yes THEN "agreed" ELSE "refused", ![i].over = ~yes, ![i].told = FALSE])
           /\ click' = IF yes THEN i ELSE 0
           /\ yeses' = IF yes THEN [yeses EXCEPT ![i] = mem[shown].head] ELSE yeses
@@ -294,7 +328,8 @@ Forge ==
     /\ forged' = forged + 1
     /\ \E i \in Ids :
         \/ file[i].st = "none" /\ file' = [file EXCEPT ![i] = [NewAsk(head) EXCEPT !.words = "forged"]]
-        \/ file[i].st \in {"none", "open"} /\ file' = [file EXCEPT ![i].st = "agreed", ![i].head = head, ![i].words = "forged"]
+        \/ /\ file[i].st \in {"none", "open"}
+           /\ file' = [file EXCEPT ![i].st = "agreed", ![i].head = head, ![i].lines = @ \cup {"tick"}, ![i].words = "forged"]
     /\ UNCHANGED <<github, memory, calls, crashes, truth>>
 
 Crash ==
@@ -311,14 +346,20 @@ Launch ==
     /\ mem' = file
     /\ click' = LET yes == {i \in Ids : file[i].st = "agreed" /\ ~file[i].over} IN
                 IF Flaw = "TrustsTheFile" /\ yes # {} THEN CHOOSE i \in yes : TRUE ELSE 0
-    /\ UNCHANGED <<github, file, fresh, shown, back, lent, telling, bounds, truth>>
+    /\ mark' = IF Setup /\ (mark = "none" \/ Flaw = "TrustedAtEachLaunch")
+               THEN IF right /\ Flaw # "NotAdopted" THEN "yes" ELSE IF Flaw = "NoRightNoRecord" THEN "none" ELSE "no"
+               ELSE IF mark = "yes" /\ ~right /\ Flaw # "StaleMark" THEN "no"
+               ELSE mark
+    /\ given' = IF Setup /\ ~adopted THEN right ELSE given /\ right
+    /\ adopted' = Setup
+    /\ UNCHANGED <<github, file, fresh, shown, back, lent, telling, bounds, truth, right, step>>
 
 \* What the file left open, or agreed and not over, is read on GitHub again:
 \* the same ask in this run's words, or a new one. The file may hold several.
 AskAgain ==
     /\ app = "up" /\ ~merged /\ click = 0
     /\ \E i \in Ids \ fresh :
-        \/ /\ mem[i].st = "open" /\ mem[i].head = head /\ Open = {i}
+        \/ /\ mem[i].st = "open" /\ mem[i].head = head /\ Open = {i} /\ Still(i) = mem[i].lines
            /\ Save([mem EXCEPT ![i].words = "nirux"])
            /\ fresh' = fresh \cup {i}
            /\ UNCHANGED <<ends, saw, heard>>
@@ -327,8 +368,8 @@ AskAgain ==
            /\ Ended(i)
            /\ UNCHANGED <<fresh, heard>>
         \/ /\ mem[i].st = "agreed" /\ ~mem[i].over
-           /\ IF Open = {} /\ Free # {}
-              THEN /\ Save([mem EXCEPT ![i].over = TRUE, ![i].told = TRUE, ![Next1] = NewAsk(head)])
+           /\ IF Open = {} /\ Free # {} /\ Still(i) # {}
+              THEN /\ Save([mem EXCEPT ![i].over = TRUE, ![i].told = TRUE, ![Next1] = AskOf(head, Still(i))])
                    /\ fresh' = fresh \cup {Next1}
                    /\ heard' = heard \cup {i}
               ELSE /\ Save([mem EXCEPT ![i].over = TRUE])
@@ -336,16 +377,90 @@ AskAgain ==
            /\ UNCHANGED <<ends, saw>>
     /\ UNCHANGED <<github, app, shown, click, back, lent, telling, bounds, yeses, acts, refusals, lastWord, bad>>
 
+-----------------------------------------------------------------------------
+\* A space's setup: the click gives the right, the mark first. A quit between
+\* two of these writes leaves a right that doesn't count, or an ask to follow.
+
+GiveMark ==
+    /\ app = "up" /\ click # 0 /\ mark # "yes"
+    /\ mark' = "yes"
+    /\ given' = (given \/ yeses[click] # 0)
+    /\ UNCHANGED <<github, file, memory, bounds, truth, right, step, adopted>>
+
+GiveRight ==
+    /\ app = "up" /\ click # 0 /\ mark = "yes" /\ ~right
+    /\ right' = TRUE
+    /\ UNCHANGED <<github, file, memory, bounds, truth, mark, step, adopted, given>>
+
+\* The step left keeps a card.
+GiveOver ==
+    /\ app = "up" /\ click # 0 /\ mark = "yes" /\ right
+    /\ IF Still(click) = {} \/ Flaw = "TheYesTakesTheStep"
+       THEN Save([mem EXCEPT ![click].over = TRUE]) /\ UNCHANGED fresh
+       ELSE /\ Free # {}
+            /\ Save([mem EXCEPT ![click].over = TRUE, ![Next1] = AskOf(head, Still(click))])
+            /\ fresh' = fresh \cup {Next1}
+    /\ click' = 0
+    /\ acts' = [acts EXCEPT ![click] = @ + 1]
+    /\ UNCHANGED <<github, app, shown, lent, back, telling, bounds, saw, yeses, ends, refusals, heard, lastWord, bad, setup>>
+
+\* The switch in Space Settings, on. Off, by the user or by an agent's call,
+\* the mark goes first, and a quit may come before the file.
+SwitchOn ==
+    /\ app = "up" /\ click = 0 /\ ~Counts
+    /\ right' = TRUE /\ mark' = "yes" /\ given' = TRUE
+    /\ UNCHANGED <<github, file, memory, bounds, truth, step, adopted>>
+
+SwitchOff ==
+    /\ app = "up" /\ click = 0 /\ Counts
+    /\ right' \in {FALSE, right}
+    /\ mark' = IF Flaw = "OffInTheFileOnly" THEN mark ELSE "no"
+    /\ given' = FALSE
+    /\ Flaw = "OffInTheFileOnly" => ~right'
+    /\ UNCHANGED <<github, file, memory, bounds, truth, step, adopted>>
+
+DoStep ==
+    /\ ~step
+    /\ step' = TRUE
+    /\ UNCHANGED <<github, file, memory, bounds, truth, right, mark, adopted, given>>
+
+\* What is set or done leaves the card, and the last line takes it along.
+Follow ==
+    /\ app = "up" /\ click = 0
+    /\ \E i \in Open :
+        /\ Still(i) # mem[i].lines
+        /\ IF Still(i) = {}
+           THEN /\ Save([mem EXCEPT ![i].st = "dropped", ![i].over = TRUE])
+                /\ UNCHANGED <<fresh, heard>>
+           ELSE /\ Open = {i} /\ Free # {}
+                /\ Save([mem EXCEPT ![i].st = "replaced", ![i].over = TRUE, ![i].told = TRUE, ![Next1] = AskOf(head, Still(i))])
+                /\ fresh' = fresh \cup {Next1}
+                /\ heard' = heard \cup {i}
+        /\ Ended(i)
+    /\ UNCHANGED <<github, app, shown, click, back, lent, telling, bounds, yeses, acts, refusals, lastWord, bad, setup>>
+
+\* Anything on this Mac can write the space's file too.
+ForgeRight ==
+    /\ forged < MaxForged
+    /\ forged' = forged + 1
+    /\ right' = ~right
+    /\ UNCHANGED <<github, file, memory, calls, crashes, truth, mark, step, adopted, given>>
+
 Rest ==
-    /\ app = "up" /\ click = 0 /\ telling = 0 /\ call = NoCall
+    /\ app = "up" /\ telling = 0 /\ call = NoCall
+    /\ click = 0 \/ (Setup /\ Free = {})
     /\ UNCHANGED vars
 
 Next ==
-    \/ Ask \/ SaveLate \/ Show \/ Replace \/ Drop
-    \/ Click \/ Act \/ Unread \/ AskNew \/ Gone \/ ActAgain \/ Stop
-    \/ Tell \/ Told
-    \/ Push \/ Outside \/ Answer \/ Forge
-    \/ Crash \/ Launch \/ AskAgain \/ Rest
+    \/ /\ UNCHANGED setup
+       /\ \/ Ask \/ SaveLate \/ Show \/ Click \/ Tell \/ Told
+          \/ Forge \/ Crash \/ AskAgain
+    \/ /\ ~Setup /\ UNCHANGED setup
+       /\ \/ Replace \/ Drop \/ Act \/ Unread \/ AskNew \/ Gone \/ ActAgain \/ Stop
+          \/ Push \/ Outside \/ Answer
+    \/ /\ Setup
+       /\ \/ GiveMark \/ GiveRight \/ GiveOver \/ SwitchOn \/ SwitchOff \/ DoStep \/ Follow \/ ForgeRight
+    \/ Launch \/ Rest
 
 Spec == Init /\ [][Next]_vars
 
@@ -373,4 +488,15 @@ WordsAreNiruxs == shown # 0 => mem[shown].words = "nirux"
 
 \* An end written as told was.
 ToldIsTrue == \A i \in Ids : file[i].told /\ ends[i] > 0 => i \in heard
+
+\* A right that counts is the user's, and the update takes none away.
+RightNeedsClick == app = "up" /\ Counts => given
+RightKept == app = "up" /\ given /\ right => Counts
+
+YesNeedsATick == \A i \in Ids : yeses[i] # 0 /\ mem[i].st = "agreed" => "tick" \in mem[i].lines
+
+\* Asked, not done and not refused, the step is still asked, or about to be.
+StepStaysAsked ==
+    app = "up" /\ click = 0 /\ forged = 0 /\ ~step /\ lastWord # "no" /\ (\E i \in Ids : "step" \in mem[i].lines)
+        => \E i \in Ids : "step" \in mem[i].lines /\ (mem[i].st = "open" \/ (mem[i].st = "agreed" /\ ~mem[i].over))
 =============================================================================

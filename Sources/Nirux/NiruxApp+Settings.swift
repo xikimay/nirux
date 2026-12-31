@@ -89,7 +89,7 @@ extension NiruxApp {
                 ),
                 turnReading,
                 SettingsForm.hint(
-                    NiruxShellView.turnReadingOfferText,
+                    PersistedSettings.turnReadingText,
                     under: turnReading
                 )
             ],
@@ -572,6 +572,7 @@ extension NiruxApp {
             )
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
+        pane.onTokenSaved = { [weak self] in self?.shell?.setupPhone = SetupPhone() }
         pane.devices?.screens = shell?.screenAccess
         pane.devices?.canShareScreen = { [weak self] in self?.shell?.liveScreenEnabled == true }
         pane.devices?.screenServer = { [weak self] in self?.shell?.prepareScreenLinks($0) }
@@ -585,6 +586,7 @@ extension NiruxApp {
             $0.liveScreenConsent = nil
             $0.leadShares = nil
         }) else { return false }
+        shell?.setupPhone = SetupPhone()
         if let center = shell?.cloudJournalCenter {
             shell?.screenAccess.select(nil)
             shell?.liveScreens.installation = nil
@@ -926,6 +928,7 @@ extension NiruxApp {
         let alerts = settings.alertOnlyWhenClaudeAsks == old.alertOnlyWhenClaudeAsks ? nil : settings.alertOnlyWhenClaudeAsks
         let status = settings.showTurnStatus == old.showTurnStatus ? nil : settings.showTurnStatus
         if alerts != nil || status != nil { applyTurnReading(alerts: alerts, status: status) }
+        if settings.triageCIFailures, !old.triageCIFailures { Self.prepareCITriageModel() }
 
         for (checkbox, isOn) in [
             (settingsAnimationsCheckbox, settings.animatesInterface), (settingsNoFlickerCheckbox, settings.claudeNoFlicker != false),

@@ -473,6 +473,21 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// Written in the file, the Lead's right isn't one: the question stays the user's.
+    @MainActor
+    func testARightNobodyGaveStopsNoCard() throws {
+        try withTasks(allowed: false, leadStarts: false) { shell, board, _, _ in
+            let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: board.projectID))
+            var forged = store.load().defaults
+            forged.leadStartsMergeQueue = true
+            _ = try store.save(forged).get()
+            let proposed = try queueOwn("login", shell: shell)
+            XCTAssertTrue(proposed.text.contains("Nirux asks them on a card"), proposed.text)
+            passTaskQueues(shell, in: 0)
+            XCTAssertEqual(try card(in: shell).lines.map(\.thing), ["#12"])
+        }
+    }
+
     /// What a stop left is asked about again, unless the user stopped it.
     @MainActor
     private func stopTrain(byUser isUsers: Bool, _ body: (NiruxShellView, MergeQueueController) throws -> Void) throws {
