@@ -281,7 +281,7 @@ extension NiruxShellView {
     /// user allowed the Lead says nothing of them.
     func whyOnlyProposed(_ controller: MergeQueueController, settings: BoardConfig.QueueSettings) -> String? {
         guard controller.client.allowsLeadStart else { return "this build’s queue needs the user’s click" }
-        guard hasTeam(inSpace: controller.projectID), SpaceDefaultsStore.defaults(forSpace: controller.projectID).tasksCanQueuePullRequests else {
+        guard hasTeam(inSpace: controller.projectID), mergeRights(inSpace: controller.projectID).contains(.tasksQueue) else {
             return "“Allow tasks to queue their own pull request” is off in Space Settings › Lead"
         }
         return MergeQueue.Confirmation.unavailability(of: .train, settings: settings).map { "tasks only ride trains: \($0)" }

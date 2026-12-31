@@ -139,10 +139,10 @@ final class RequestCardView: NSView {
     /// Where to answer, or the decision on its way.
     let noteLabel = NSTextField(labelWithString: "")
     private(set) var answerButtons: [RequestChoice: NiruxButton] = [:]
-    /// What its container arms: the answers, and an ask's boxes.
+    /// What its container arms: the answers, and an ask's boxes and steps.
     var armedViews: [RequestChoice: NSView] {
-        let boxes = askLines.isHidden ? [:] : askLines.boxes
-        return boxes.reduce(into: answerButtons as [RequestChoice: NSView]) { $0[.ask(.tick(line: $1.key))] = $1.value }
+        let lines = askLines.isHidden ? [:] : askLines.armedViews
+        return lines.reduce(into: answerButtons as [RequestChoice: NSView]) { $0[.ask($1.key)] = $1.value }
     }
     /// The answers in their order, left to right; a quiet one stands apart
     /// on the left.
@@ -195,8 +195,8 @@ final class RequestCardView: NSView {
         for view in views {
             addSubview(view)
         }
-        askLines.onTick = { [weak self] line, box in self?.onAnswer?(.ask(.tick(line: line)), box) }
-        askLines.canTick = { [weak self] line in self?.canAnswer?(.ask(.tick(line: line))) == true }
+        askLines.onAnswer = { [weak self] answer, view in self?.onAnswer?(.ask(answer), view) }
+        askLines.canAnswer = { [weak self] answer in self?.canAnswer?(.ask(answer)) == true }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }

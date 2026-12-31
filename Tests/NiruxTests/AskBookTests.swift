@@ -32,6 +32,17 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "six", at: 70 + 91 * Self.day), .asked(inPlaceOf: []))
     }
 
+    /// Asked again at the user's word, it stays asked when the agent adds to the card.
+    func testAnOldNoDoesntCloseWhatWaits() {
+        var book = AskBook([])
+        _ = ask(&book, Self.card("dim@1"), id: "one")
+        XCTAssertNotNil(book.answer("one", isYes: false, at: 10))
+        _ = ask(&book, Self.card("dim@1"), id: "two", again: true, at: 20)
+        XCTAssertEqual(ask(&book, Self.card("dim@1", "paint@1"), id: "three", at: 30), .asked(inPlaceOf: []))
+        XCTAssertNotNil(book.answer("three", isYes: false, at: 40))
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "four", at: 50), .refused(lines: ["dim@1"], at: 40))
+    }
+
     func testAnotherCardKeepsTheUsersTicks() {
         var book = AskBook([])
         XCTAssertEqual(ask(&book, Self.card("dim@1", "paint@1"), id: "one"), .asked(inPlaceOf: []))
@@ -43,6 +54,44 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(answered?.ask.yes, ["dim@2"])
         XCTAssertEqual(answered?.ask.no, ["paint@2"], "its new version doesn't tick it again")
         XCTAssertEqual(answered?.card.lines.map(\.id), ["dim@2"])
+    }
+
+    /// Their tick was for what the line said then.
+    func testATickGoesWhenItsLineWarnsOfMore() {
+        func card(_ warnings: String...) -> AskCard {
+            var card = Self.card("dim@1")
+            card.lines = [AskCard.Line(id: "dim@1", thing: "dim", title: "Dim", warnings: warnings, startsTicked: false)]
+            return card
+        }
+        var book = AskBook([])
+        _ = ask(&book, card("Hot."), id: "one")
+        book.tick("dim@1", of: "one")
+        _ = ask(&book, card("Hot.", "Loud."), id: "two")
+        XCTAssertEqual(book.cards["two"]?.lines.map(\.isTicked), [false])
+        book.tick("dim@1", of: "two")
+        _ = ask(&book, card("Loud."), id: "three")
+        XCTAssertEqual(book.cards["three"]?.lines.map(\.isTicked), [true])
+    }
+
+    /// The answer goes to who asks now: the first agent may be gone.
+    func testAnotherAgentsSameCardIsTheirs() {
+        var book = AskBook([])
+        let card = Self.card("dim@1", "paint@1"), other = Ask.Asker(workspaceID: "w", agentUUID: "b")
+        _ = ask(&book, card, id: "one")
+        book.tick("paint@1", of: "one")
+        XCTAssertEqual(book.ask(card, by: other, id: "two", again: false, following: nil, at: 1), .asked(inPlaceOf: []))
+        XCTAssertEqual(book.open.map(\.asker), [other])
+        XCTAssertEqual(book.answer("two", isYes: true, at: 2)?.ask.yes, ["dim@1"], "with the user's ticks")
+        XCTAssertEqual(book.untold(at: 2).map(\.id), [])
+    }
+
+    func testATickPutForAnotherAgentIsNotTheirs() {
+        var card = Self.card("dim@1"), book = AskBook([])
+        card.lines = [AskCard.Line(id: "dim@1", thing: "dim", title: "Dim", startsTicked: false)]
+        _ = ask(&book, card, id: "one")
+        book.tick("dim@1", of: "one")
+        _ = book.ask(card, by: .init(workspaceID: "w", agentUUID: "b"), id: "two", again: false, following: nil, at: 10)
+        XCTAssertEqual(book.cards["two"]?.lines.map(\.isTicked), [false])
     }
 
     func testAYesNeedsATick() {

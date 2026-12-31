@@ -123,9 +123,9 @@ final class SpaceDefaultsTests: XCTestCase {
 
     func testLeadQueueStartRequiresAnExplicitReadableOptIn() throws {
         let store = try store()
-        XCTAssertFalse(store.load().defaults.leadCanStartMergeQueue)
+        XCTAssertFalse(store.load().defaults.mergeRights.contains(.leadStartsQueue))
         _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true)).get()
-        XCTAssertTrue(store.load().defaults.leadCanStartMergeQueue)
+        XCTAssertTrue(store.load().defaults.mergeRights.contains(.leadStartsQueue))
         _ = try store.save(SpaceDefaults(leadStartsMergeQueue: false)).get()
         XCTAssertFalse(try String(contentsOf: store.fileURL, encoding: .utf8).contains("leadStartsMergeQueue"))
         for contents in ["{", #"{"leadStartsMergeQueue":"yes"}"#,
@@ -133,37 +133,37 @@ final class SpaceDefaultsTests: XCTestCase {
                          #"{"schemaVersion":"2","leadStartsMergeQueue":true}"#,
                          #"{"futureQueuePolicy":true,"leadStartsMergeQueue":true}"#] {
             try Data(contents.utf8).write(to: store.fileURL)
-            XCTAssertFalse(store.load().defaults.leadCanStartMergeQueue, contents)
+            XCTAssertFalse(store.load().defaults.mergeRights.contains(.leadStartsQueue), contents)
         }
     }
 
     func testLeadQueueWithoutLocalReviewRequiresAnExplicitReadableOptIn() throws {
         let store = try store()
-        XCTAssertFalse(store.load().defaults.leadCanStartMergeQueueWithoutLocalReview)
+        XCTAssertFalse(store.load().defaults.mergeRights.contains(.leadSkipsLocalReview))
         _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true, leadStartsMergeQueueWithoutLocalReview: true)).get()
-        XCTAssertTrue(store.load().defaults.leadCanStartMergeQueueWithoutLocalReview)
+        XCTAssertTrue(store.load().defaults.mergeRights.contains(.leadSkipsLocalReview))
         _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true, leadStartsMergeQueueWithoutLocalReview: false)).get()
-        XCTAssertFalse(store.load().defaults.leadCanStartMergeQueueWithoutLocalReview)
+        XCTAssertFalse(store.load().defaults.mergeRights.contains(.leadSkipsLocalReview))
         XCTAssertFalse(try String(contentsOf: store.fileURL, encoding: .utf8).contains("leadStartsMergeQueueWithoutLocalReview"))
         for contents in ["{", #"{"leadStartsMergeQueueWithoutLocalReview":"yes"}"#,
                          #"{"schemaVersion":2,"leadStartsMergeQueueWithoutLocalReview":true}"#,
                          #"{"schemaVersion":"2","leadStartsMergeQueueWithoutLocalReview":true}"#,
                          #"{"futureQueuePolicy":true,"leadStartsMergeQueueWithoutLocalReview":true}"#] {
             try Data(contents.utf8).write(to: store.fileURL)
-            XCTAssertFalse(store.load().defaults.leadCanStartMergeQueueWithoutLocalReview, contents)
+            XCTAssertFalse(store.load().defaults.mergeRights.contains(.leadSkipsLocalReview), contents)
         }
     }
 
     func testTasksQueueingRequiresItsOwnReadableOptIn() throws {
         let store = try store()
         _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true)).get()
-        XCTAssertFalse(store.load().defaults.tasksCanQueuePullRequests, "the Lead's switch isn't theirs")
+        XCTAssertFalse(store.load().defaults.mergeRights.contains(.tasksQueue), "the Lead's switch isn't theirs")
         _ = try store.save(SpaceDefaults(tasksQueuePullRequests: true)).get()
-        XCTAssertTrue(store.load().defaults.tasksCanQueuePullRequests)
+        XCTAssertTrue(store.load().defaults.mergeRights.contains(.tasksQueue))
         for contents in [#"{"tasksQueuePullRequests":"yes"}"#, #"{"schemaVersion":2,"tasksQueuePullRequests":true}"#,
                          #"{"futureQueuePolicy":true,"tasksQueuePullRequests":true}"#] {
             try Data(contents.utf8).write(to: store.fileURL)
-            XCTAssertFalse(store.load().defaults.tasksCanQueuePullRequests, contents)
+            XCTAssertFalse(store.load().defaults.mergeRights.contains(.tasksQueue), contents)
         }
     }
 
@@ -289,6 +289,24 @@ final class SpaceDefaultsTests: XCTestCase {
         try isAsItWas("a locked file")
     }
 
+    /// Whose word a merge right is (`GivenRights.keeping`): a file gone holds none, one that isn't read whole says nothing.
+    func testWhatEverySpacesFileHolds() throws {
+        let files = ["held": #"{"leadStartsMergeQueue": true}"#, "gone": nil, "torn": "{", "newer": #"{"schemaVersion": 99, "leadStartsMergeQueue": true}"#]
+        for (id, text) in files {
+            let url = try XCTUnwrap(SpaceDefaultsStore(spaceID: id, stateDirectory: stateDirectory)).fileURL
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.map { try Data($0.utf8).write(to: url) }
+        }
+        let all = try SpaceDefaultsStore.all(stateDirectory: stateDirectory)
+        XCTAssertEqual(all, ["held": SpaceDefaults(leadStartsMergeQueue: true), "gone": SpaceDefaults(), "torn": nil, "newer": nil])
+
+        let projects = stateDirectory.appendingPathComponent("projects").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: projects)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: projects) }
+        XCTAssertThrowsError(try SpaceDefaultsStore.all(stateDirectory: stateDirectory), "not the same as no space")
+        XCTAssertEqual(try SpaceDefaultsStore.all(stateDirectory: stateDirectory.appendingPathComponent("new")), [:])
+    }
+
     func testALinkIsNeitherReadNorReplaced() throws {
         let store = try store()
         let folder = store.fileURL.deletingLastPathComponent()
@@ -352,7 +370,7 @@ final class SpaceDefaultsTests: XCTestCase {
         let loaded = main.load()
         XCTAssertEqual(loaded.status, .loaded)
         XCTAssertTrue(loaded.defaults.plansTheDay)
-        XCTAssertTrue(loaded.defaults.leadCanStartMergeQueue)
+        XCTAssertTrue(loaded.defaults.mergeRights.contains(.leadStartsQueue))
         var changed = loaded.defaults
         changed.leadDailyPassHour = 8
         _ = try main.save(changed, replacing: loaded).get()

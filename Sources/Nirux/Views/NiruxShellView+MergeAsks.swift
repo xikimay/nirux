@@ -706,7 +706,7 @@ extension NiruxShellView {
 
     /// Where the space keeps the Start for the user, and a card can show.
     func asksAboutProposals(inSpace spaceID: String) -> Bool {
-        !SpaceDefaultsStore.defaults(forSpace: spaceID).leadCanStartMergeQueue && (try? askBook(ofSpace: spaceID)) != nil
+        !mergeRights(inSpace: spaceID).contains(.leadStartsQueue) && (try? askBook(ofSpace: spaceID)) != nil
     }
 
     /// The Lead heard that the user is asked about them, who isn't any more.

@@ -31,6 +31,7 @@ extension NiruxShellView {
                 return refuseSpaceSwitch("Save or revert the changes in this space’s settings first", in: open)
             }
         }
+        _ = try? rightsRecord()
         let settings = spaceSettings.flatMap { $0.spaceID == profileID ? $0 : nil } ?? makeSpaceSettings(for: space)
         // The one it replaces is told first (`onClose`).
         settingsWindow.setSpace(settings)
@@ -132,7 +133,10 @@ extension NiruxShellView {
         var defaultsActions = SpaceSettingsDefaultsPane.Actions()
         defaultsActions.save = { [weak self] defaults, loaded in
             let saved = store.map { $0.save(defaults, replacing: loaded) } ?? .failure(.couldNotWrite("The space’s folder can’t be named."))
-            if case .success = saved { self?.followSpaceDefaults(defaults, replacing: loaded.defaults, spaceID: spaceID) }
+            if case .success = saved {
+                self?.followRights(in: defaults, ofSpace: spaceID)
+                self?.followSpaceDefaults(defaults, replacing: loaded.defaults, spaceID: spaceID)
+            }
             return saved
         }
         defaultsActions.reload = { store?.load() ?? unread }

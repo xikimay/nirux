@@ -781,6 +781,9 @@ struct PersistedSettings: Codable {
         return settings
     }
 
+    static let turnReadingText = "Sonnet reads each Claude Code turn’s last message on your Claude subscription to show task status and "
+        + "alert you when Claude needs input."
+
     /// The offer of Sonnet reading turn ends shows: it is due, and both
     /// options are still off.
     func offersTurnReading(now: Date) -> Bool {

@@ -6,6 +6,9 @@
 \* Models: Sources/Nirux/Model/AskStore.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+Asks.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeAsks.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+SetupAsks.swift
+\* Models: Sources/Nirux/Model/GivenRights.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+GivenRights.swift
 \* Models: Sources/Nirux/Model/MergeYeses.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeReceipts.swift
 \*
