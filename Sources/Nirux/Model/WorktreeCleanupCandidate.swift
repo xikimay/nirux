@@ -188,6 +188,13 @@ struct WorktreeCleanupCandidate: Equatable {
         return lines
     }
 
+    /// What closing its workspaces alone ends, and what stays.
+    func closeAnywayLines() -> [String] {
+        ["", "You can still close \(workspacePhrase ?? "its workspace") alone: "
+            + (inspection == .folderMissing ? "the folder no longer exists." : "the folder and its branch stay.")]
+            + (agents.isEmpty ? [] : [WorkspaceClosePolicy.agentDetail(agents, closing: closingTarget)])
+    }
+
     /// The bulk confirmation's recap of the checked candidates, in full.
     static func summaryLines(for selected: [WorktreeCleanupCandidate]) -> [String] {
         var lines: [String] = []
@@ -213,6 +220,7 @@ struct WorktreeCleanupCandidate: Equatable {
             if !candidate.agents.isEmpty {
                 let agents = candidate.agents.map { "\($0.agent.name) \($0.statusDescription)" }
                 agentLines.append("• \(agents.joined(separator: ", ")) in \(quotedList(candidate.workspaces.map(\.title)))")
+                agentLines += WorkspaceClosePolicy.unsentDetails(candidate.agents).map { "    " + $0 }
             }
         }
         if !agentLines.isEmpty {

@@ -1093,6 +1093,11 @@ final class WorktreeCleanupCandidateTests: XCTestCase {
         )
     }
 
+    func testClosingAloneSaysWhetherTheFolderStays() {
+        XCTAssertEqual(candidate(plan()).closeAnywayLines().last?.hasSuffix("the folder and its branch stay."), true)
+        XCTAssertEqual(candidate(nil, unsavedEditors: ["feat/x"]).closeAnywayLines().last?.hasSuffix("the folder no longer exists."), true)
+    }
+
     func testBusyOrUntrustedAgentIsOfferedButNotPreselected() {
         let ready = plan()
         for status in [AgentStatus.working, .needsAttention, nil] {

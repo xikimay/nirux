@@ -59,6 +59,26 @@ final class WorktreeCleanupFlowTests: XCTestCase {
         }
     }
 
+    /// A worktree that can't go yet keeps its folder; its workspace closes
+    /// from the same notice.
+    func testTheNoticeOfAWorktreeThatStaysClosesItsWorkspace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            _ = try harness.stubCleanupTools()
+            shell.addWorkspace(title: "Flow work", cwd: harness.worktree)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Flow work" })
+            for closes in [false, true] {
+                harness.alertResponses = closes ? [.alertSecondButtonReturn] : []
+                shell.requestWorktreeCleanup(path: harness.worktree)
+                harness.waitUntil("the notice", timeout: .gitWork) { shell.worktreeCleanupsInFlight.isEmpty }
+                XCTAssertEqual(harness.alertDetails.last?.contains("“Flow work” alone: the folder and its branch stay."), true,
+                               harness.alertDetails.last ?? "no notice")
+                XCTAssertEqual(task.isClosing, closes)
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: harness.worktree))
+        }
+    }
+
     /// A process still working in the folder, which no workspace holds
     /// (one that outlived a stopped clean-up, say), ends before git runs.
     func testGitRunsOnceNothingWorksInTheFolder() throws {

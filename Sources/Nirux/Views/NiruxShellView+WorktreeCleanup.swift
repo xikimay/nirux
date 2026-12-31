@@ -236,11 +236,11 @@ extension NiruxShellView {
         case .checking:
             completion()
         case .blocked(let problems):
-            showWorktreeCleanupNotice(message: "Can’t clean up \(candidate.title)", lines: problems)
+            offerToCloseOnly(candidate, message: "Can’t clean up \(candidate.title)", lines: problems)
             completion()
         case .notMerged(let reason):
-            showWorktreeCleanupNotice(
-                message: "\(candidate.title) isn’t merged yet", lines: candidate.report?.problems ?? [reason]
+            offerToCloseOnly(
+                candidate, message: "\(candidate.title) isn’t merged yet", lines: candidate.report?.problems ?? [reason]
             )
             completion()
         case .closeOnly:
@@ -250,7 +250,8 @@ extension NiruxShellView {
                 confirmTitle: "Close Workspace"
             ) {
                 let kept = closeWorkspaces(of: candidate)
-                if !kept.isEmpty { showKeptOpenNotice(kept) }
+                if !kept.isEmpty { showKeptOpenNotice(kept, of: candidate) }
+                offerToCopy(from: [candidate])
             }
             completion()
         case .ready(let plan, _):
@@ -262,9 +263,32 @@ extension NiruxShellView {
             executeWorktreeCleanup(plan, of: candidate, as: clickedCleanup(plan, of: candidate)) { [weak self] outcome in
                 defer { completion() }
                 guard let self, let outcome else { return }
-                self.reportWorktreeCleanup(outcome, plan: plan)
+                self.reportWorktreeCleanup(outcome, of: candidate, plan: plan)
+                self.offerToCopy(from: [candidate])
             }
         }
+    }
+
+    /// Says why the worktree stays, and closes its workspaces all the same if
+    /// the user wants: not one that closes only elsewhere (a Lead, a kept
+    /// agent, an online task).
+    func offerToCloseOnly(_ candidate: WorktreeCleanupCandidate, message: String, lines: [String]) {
+        let open = worktreeWorkspaces(of: candidate)
+        guard !open.isEmpty, candidate.leads.isEmpty, candidate.keptAgents.isEmpty, candidate.cloudTasks.isEmpty else {
+            return showWorktreeCleanupNotice(message: message, lines: lines)
+        }
+        guard confirmDestructiveClose(message: message, details: lines + candidate.closeAnywayLines(), confirmTitle: "Close Workspace Only")
+        else { return }
+        afterUnsavedEdits(in: open.flatMap(\.openColumns)) { [weak self] in
+            self?.closeWorkspaces(open, of: candidate)
+            self?.offerToCopy(from: [candidate])
+        }
+    }
+
+    /// Text the prompts of those whose workspaces closed held.
+    func offerToCopy(from candidates: [WorktreeCleanupCandidate]) {
+        let open = Set(workspaces.filter { !$0.isClosing }.map(\.id))
+        offerToCopy(candidates.filter { !open.isSuperset(of: $0.workspaceIDs) }.flatMap(\.agents).compactMap(\.unsent))
     }
 
     private func clickedCleanup(_ plan: WorktreeCleanup.Plan, of candidate: WorktreeCleanupCandidate) -> OwnAct {
@@ -359,13 +383,11 @@ extension NiruxShellView {
         }
     }
 
-    private func reportWorktreeCleanup(_ outcome: CleanupOutcome, plan: WorktreeCleanup.Plan) {
+    private func reportWorktreeCleanup(_ outcome: CleanupOutcome, of candidate: WorktreeCleanupCandidate, plan: WorktreeCleanup.Plan) {
         if !outcome.succeeded {
-            let kept = outcome.keptOpen.isEmpty ? [] : [Self.keptOpenText(outcome.keptOpen) + "."]
-            showWorktreeCleanupNotice(message: "Clean-up of \(plan.branch) stopped", lines: [outcome.message] + kept)
-        } else if !outcome.keptOpen.isEmpty {
-            showKeptOpenNotice(outcome.keptOpen)
+            showWorktreeCleanupNotice(message: "Clean-up of \(plan.branch) stopped", lines: [outcome.message])
         }
+        if !outcome.keptOpen.isEmpty { showKeptOpenNotice(outcome.keptOpen, of: candidate) }
     }
 
     struct CleanupOutcome {
@@ -420,6 +442,7 @@ extension NiruxShellView {
             queue.cancelAllOperations()
             guard let self else { return }
             if self.worktreeCleanupPanel === panel { self.worktreeCleanupPanel = nil }
+            self.offerToCopy(from: panel?.candidates ?? [])
             self.focusActiveTerminal(in: self.window)
         }
         let candidates = worktreeCleanupCandidates()
@@ -577,8 +600,12 @@ extension NiruxShellView {
     func closeWorkspaces(of candidate: WorktreeCleanupCandidate) -> [String] {
         let affected = worktreeWorkspaces(of: candidate)
         let kept = affected.filter { Self.holdsUnsavedEdits($0) }
-        let closing = affected.filter { workspace in !kept.contains { $0 === workspace } }
-        guard !closing.isEmpty else { return kept.map(\.title) }
+        closeWorkspaces(affected.filter { workspace in !kept.contains { $0 === workspace } }, of: candidate)
+        return kept.map(\.title)
+    }
+
+    private func closeWorkspaces(_ closing: [WorkspaceState], of candidate: WorktreeCleanupCandidate) {
+        guard !closing.isEmpty else { return }
         if workspaceStore.remainingWorkspaceCount <= closing.count {
             // Never in the folder going away.
             let folder = defaultFolder(forSpace: workspaceStore.targetProfileID(for: nil))
@@ -596,7 +623,6 @@ extension NiruxShellView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.saveState()
         }
-        return kept.map(\.title)
     }
 
     /// The workspaces open in the candidate's folder: those confirmed, and
@@ -615,11 +641,17 @@ extension NiruxShellView {
         "Kept open for unsaved editor changes: \(WorktreeCleanupCandidate.quotedList(titles))"
     }
 
-    func showKeptOpenNotice(_ titles: [String]) {
-        showWorktreeCleanupNotice(
+    func showKeptOpenNotice(_ titles: [String], of candidate: WorktreeCleanupCandidate) {
+        let kept = worktreeWorkspaces(of: candidate)
+        let snapshot = ProcessSnapshot()
+        let agents = kept.flatMap(\.openColumns).compactMap { $0.liveAgent(snapshot: snapshot) }
+        guard confirmDestructiveClose(
             message: "Some workspaces stayed open",
-            lines: [Self.keptOpenText(titles) + ". Their folder is gone: save the changes elsewhere."]
-        )
+            details: [Self.keptOpenText(titles) + ". Their folder is gone: save the changes elsewhere, or close and lose them."]
+                + (agents.isEmpty ? [] : [WorkspaceClosePolicy.agentDetail(agents, closing: kept.count == 1 ? "workspace" : "workspaces")]),
+            confirmTitle: "Close Without Saving"
+        ) else { return }
+        closeWorkspaces(kept.filter { !$0.isClosing }, of: candidate)
     }
 
     func showWorktreeCleanupNotice(message: String, lines: [String]) {

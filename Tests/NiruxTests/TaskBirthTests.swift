@@ -168,9 +168,12 @@ final class TaskBirthTests: UIFlowTestCase {
 
         // From the ⌘N sheet: it opens as the picture lands, on the layers'
         // clock.
+        let before = CACurrentMediaTime()
         sidebar.noteBirth(workspaceID: "under", delay: NiruxShellView.taskBirthRowDelay)
+        let after = CACurrentMediaTime()
         let delayed = try XCTUnwrap(rail.itemViews["under"]?.layer?.animation(forKey: SidebarView.birthKey))
-        XCTAssertEqual(delayed.beginTime, CACurrentMediaTime() + NiruxShellView.taskBirthRowDelay, accuracy: 0.1)
+        let noted = delayed.beginTime - NiruxShellView.taskBirthRowDelay
+        XCTAssertTrue((before...after).contains(noted), "\(noted) is not in \(before)...\(after)")
 
         // Born before its row is listed: it plays once the rail shows it.
         sidebar.noteBirth(workspaceID: "late")

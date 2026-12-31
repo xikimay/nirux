@@ -158,7 +158,7 @@ extension MergeQueueBoardFlowTests {
     /// The user types `words` to the agent of `title`, whose turn ended on
     /// `question` after each task read its own pull request.
     @MainActor
-    private func say(
+    func say(
         _ words: String, to title: String, asked question: String, onceRead heads: [String: (number: Int, head: String)] = [:],
         in shell: NiruxShellView
     ) throws {
@@ -231,8 +231,8 @@ extension MergeQueueBoardFlowTests {
             XCTAssertEqual(receipts(in: shell), ["You agreed to merge #14"])
             try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
             XCTAssertEqual(receipts(in: shell), [])
-            _ = try ask("14", in: shell)
-            XCTAssertEqual(try card(in: shell).question, "Merge #14 Change 14?", "it names no version to refuse")
+            XCTAssertTrue(try callQueueTool(#"{"prs":[14]}"#, shell: shell).text.hasPrefix("The user said no to #14 at bbbbbbb ("))
+            _ = try ask("14", #","ask_again":true"#, in: shell)
 
             try say("no", to: "widgets", asked: asked, in: shell)
             XCTAssertEqual(shell.askRequests, [], "as Not Now")

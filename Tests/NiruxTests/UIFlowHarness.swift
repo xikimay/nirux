@@ -73,6 +73,8 @@ final class UIFlowHarness {
     private(set) var alertMenuTitles: [[String]] = []
     /// Every alert's default (Return) button, "" for none, in order.
     private(set) var alertDefaultButtons: [String] = []
+    /// Texts put on the clipboard, in order.
+    private(set) var copiedTexts: [String] = []
     /// Links opened in the default browser, in order.
     private(set) var openedURLs: [URL] = []
     /// Folders the folder picker double returns, in order; Cancel once
@@ -296,6 +298,7 @@ final class UIFlowHarness {
             guard let self, !chosenFolders.isEmpty else { return completion(nil) }
             completion(chosenFolders.removeFirst())
         }
+        shell.sideEffects.copyText = { [weak self] in self?.copiedTexts.append($0) }
         shell.sideEffects.runModal = { [weak self] alert in
             guard let self else { return .alertFirstButtonReturn }
             alerts.append(alert.messageText)

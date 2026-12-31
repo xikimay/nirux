@@ -100,4 +100,14 @@ extension AgentStatusMachine {
     var hasDraft: Bool {
         lastDraftInputAt > (boxEmptiedAt ?? 0)
     }
+
+    /// Some of those keys may have left words (`mayLeaveText`), or put a prompt back (Esc).
+    var mayHoldText: Bool {
+        max(lastTextInputAt, lastCancelKeyAt) > (boxEmptiedAt ?? 0)
+    }
+
+    /// Keys typed at a shell since its last Enter.
+    var mayHoldCommand: Bool {
+        lastTextInputAt > lastSubmitAt
+    }
 }

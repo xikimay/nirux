@@ -82,10 +82,13 @@ final class MergeQueueController {
     var onChange: (() -> Void)?
     /// A queue starts, takes or resumes these, before its first step.
     var onQueued: (([MergeVersion]) -> Void)?
-    /// Before GitHub is asked to merge these, a train's each, and again if it
-    /// refuses: their numbers and the heads that are one version to the
-    /// queue, and whether their task queued them. Never in a dry run.
-    var onMerge: ((_ merges: [(number: Int, heads: [String], isAskedByTask: Bool)], _ isRefused: Bool) -> Void)?
+    /// Just before GitHub is asked to merge these, all that one call merges:
+    /// nil once it may be. Never in a dry run.
+    private let gate: ([MergeQueue.MergePart]) -> MergeQueue.Withheld?
+    /// GitHub refused to merge these.
+    var onMergeRefused: (([MergeQueue.MergePart]) -> Void)?
+    /// What allows each of the queue that runs, since it was queued or resumed.
+    private var passes: [Int: MergePass] = [:]
 
     private(set) var hasJournalFile = false
     private var journalCheckedAt: TimeInterval?
@@ -104,8 +107,10 @@ final class MergeQueueController {
         client: any MergeQueueGitHub,
         local: MergeQueueLocalAccess,
         stateDirectory: URL = Persistence.stateDirectory,
-        lockFolder: URL = MergeQueueLock.defaultFolder
+        lockFolder: URL = MergeQueueLock.defaultFolder,
+        gate: @escaping ([MergeQueue.MergePart]) -> MergeQueue.Withheld?
     ) {
+        self.gate = gate
         self.projectID = projectID
         queueRepository = repository
         self.client = client
@@ -231,7 +236,7 @@ final class MergeQueueController {
         _ = left.takeBack(numbers)
         saved = left
         let names = MergeQueue.Engine.numbers(numbers.sorted())
-        let note = MergeQueue.Note(number: nil, step: "queue", message: "The user took back their yes to \(names)")
+        let note = MergeQueue.Note(number: nil, step: "queue", message: "The user said no to \(names)")
         write(lines: [MergeQueue.Journal.line(note, at: clock.date())], saved: left)
         Self.writeOffMain { lock?.release() }
     }
@@ -317,16 +322,16 @@ final class MergeQueueController {
     /// Adds a confirmed list to the running train's queue, which rides
     /// them in the train after it. Returns why not, if it can't.
     @discardableResult
-    func add(_ confirmation: MergeQueue.Confirmation, askedBy asker: MergeQueue.NextList.Author = .user) -> StartRefusal? {
+    func add(_ confirmation: MergeQueue.Confirmation, askedBy asker: MergeQueue.NextList.Author = .user, pass: MergePass) -> StartRefusal? {
         guard confirmation.canStart else { return .invalidSettings(confirmation.refusals) }
         if let reason = confirmation.refusal(for: .train) { return .invalidSettings([reason]) }
-        return add(settings: confirmation.settings, entries: confirmation.entries, askedBy: asker)
+        return add(settings: confirmation.settings, entries: confirmation.entries, askedBy: asker, pass: pass)
     }
 
     /// As `startUnattended`, for a train that runs: the same checks.
     func addUnattended(
         _ reading: MergeQueue.ConfirmationReading, numbers: [Int], by author: MergeQueue.NextList.Author = .lead,
-        allowWithoutLocalReview: Bool = false
+        allowWithoutLocalReview: Bool = false, pass: MergePass
     ) -> StartRefusal? {
         guard client.allowsLeadStart else { return .invalidSettings(["This build requires manual confirmation."]) }
         let confirmation = MergeQueue.confirmation(reading)
@@ -335,7 +340,7 @@ final class MergeQueueController {
         ) {
             return .invalidSettings([reason])
         }
-        return add(settings: confirmation.settings, entries: confirmation.entries, askedBy: author, confirmedBy: author)
+        return add(settings: confirmation.settings, entries: confirmation.entries, askedBy: author, confirmedBy: author, pass: pass)
     }
 
     /// Why the running train's queue wouldn't take these.
@@ -352,7 +357,7 @@ final class MergeQueueController {
     /// The user may have confirmed what the Lead asked for in its sheet.
     func add(
         settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry], askedBy asker: MergeQueue.NextList.Author = .user,
-        confirmedBy author: MergeQueue.NextList.Author = .user
+        confirmedBy author: MergeQueue.NextList.Author = .user, pass: MergePass
     ) -> StartRefusal? {
         if let refusal = refusal(adding: entries, settings: settings) { return refusal }
         guard let driver else { return nil }
@@ -360,6 +365,7 @@ final class MergeQueueController {
         let fresh = entries.map(\.number).filter { !hasEntry($0) }
         nextList.append(fresh, by: author)
         queueTaskAsks(entries.map(\.number), by: author)
+        entries.forEach { passes[$0.number] = pass }
         onQueued?(entries.map(MergeVersion.init))
         driver.send(.add(entries, by: asker))
         return nil
@@ -437,15 +443,15 @@ final class MergeQueueController {
     /// Returns why not, if it can't. `others`: what tasks proposed and it
     /// leaves waiting.
     @discardableResult
-    func start(_ confirmation: MergeQueue.Confirmation, leaving others: Set<Int> = []) -> StartRefusal? {
+    func start(_ confirmation: MergeQueue.Confirmation, leaving others: Set<Int> = [], pass: MergePass) -> StartRefusal? {
         guard confirmation.canStart else { return .invalidSettings(confirmation.refusals) }
-        return start(settings: confirmation.settings, entries: confirmation.entries, cadence: confirmation.cadence, leaving: others)
+        return start(settings: confirmation.settings, entries: confirmation.entries, cadence: confirmation.cadence, leaving: others, pass: pass)
     }
 
     /// Without a sheet: only what one would show no warning of.
     func startUnattended(
         _ reading: MergeQueue.ConfirmationReading, numbers: [Int], cadence: MergeQueue.Cadence,
-        by author: MergeQueue.NextList.Author = .lead, allowWithoutLocalReview: Bool = false
+        by author: MergeQueue.NextList.Author = .lead, allowWithoutLocalReview: Bool = false, pass: MergePass
     ) -> StartRefusal? {
         guard client.allowsLeadStart else { return .invalidSettings(["This build requires manual confirmation."]) }
         let confirmation = MergeQueue.confirmation(reading)
@@ -454,15 +460,16 @@ final class MergeQueueController {
         ) {
             return .invalidSettings([reason])
         }
-        return start(settings: confirmation.settings, entries: confirmation.entries, cadence: cadence, by: author)
+        return start(settings: confirmation.settings, entries: confirmation.entries, cadence: cadence, by: author, pass: pass)
     }
 
-    func start(settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry]) -> StartRefusal? {
-        start(settings: settings, entries: entries, cadence: .standard)
+    func start(settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry], pass: MergePass) -> StartRefusal? {
+        start(settings: settings, entries: entries, cadence: .standard, pass: pass)
     }
 
     func start(settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry],
-               cadence: MergeQueue.Cadence, by author: MergeQueue.NextList.Author = .user, leaving others: Set<Int> = []) -> StartRefusal? {
+               cadence: MergeQueue.Cadence, by author: MergeQueue.NextList.Author = .user, leaving others: Set<Int> = [],
+               pass: MergePass) -> StartRefusal? {
         guard !isRunning else { return .alreadyRunning }
         guard settings.gitHubRepository == queueRepository else { return .otherRepository }
         guard files != nil else { return .noProjectFolder }
@@ -494,6 +501,7 @@ final class MergeQueueController {
             nextList.append(numbers, by: .task)
             journal("Started for the tasks that asked")
         }
+        passes = numbers.reduce(into: [:]) { $0[$1] = pass }
         if let left = replaced?.leftBehind { journal("Started in place of \(replaced?.name ?? "a train") left to resume." + left) }
         onQueued?(entries.map(MergeVersion.init))
         driver.start()
@@ -505,7 +513,8 @@ final class MergeQueueController {
     /// anything else. Returns why not, if it can't. Other settings, or a
     /// list its pull requests left, go through a Start again.
     @discardableResult
-    func resume(settings: BoardConfig.QueueSettings, byLead: Bool = false) -> StartRefusal? {
+    func resume(settings: BoardConfig.QueueSettings, pass: MergePass) -> StartRefusal? {
+        let byLead = pass != .yes
         guard !isRunning else { return .alreadyRunning }
         guard settings.gitHubRepository == queueRepository else { return .otherRepository }
         guard files != nil else { return .noProjectFolder }
@@ -529,6 +538,7 @@ final class MergeQueueController {
         if byLead { journal("Resumed by Lead") }
         let resumed = driver.engine.entries.filter { !$0.step.isOver }
         queueTaskAsks(resumed.map(\.number), by: nil)
+        passes = driver.engine.toMerge.reduce(into: [:]) { $0[$1.number] = pass }
         onQueued?(resumed.map { MergeVersion(number: $0.number, head: $0.confirmedHead) })
         driver.send(.resume)
         return nil
@@ -566,7 +576,7 @@ final class MergeQueueController {
             return .failure(refusal)
         }
         runsElsewhere = false
-        let driver = MergeQueueDriver(engine: engine, client: client, local: local, clock: clock)
+        let driver = MergeQueueDriver(engine: engine, client: client, local: local, clock: clock) { [weak self] in self?.keepBack($0) }
         driver.onUpdate = { [weak self] engine, notes in self?.update(engine, notes: notes) }
         driver.onMutation = { [weak self] mutation, command, result in
             self?.journal(mutation, command: command, result: result)
@@ -655,15 +665,29 @@ final class MergeQueueController {
         activity = nil
     }
 
+    /// Those the user refused are the queue's no more, and their tasks hear it.
+    private func keepBack(_ mutation: MergeQueue.Mutation) -> MergeQueue.Withheld? {
+        guard !isDryRun, case .merge(let number, _, _) = mutation, let withheld = gate(parts(mergedWith: number)) else { return nil }
+        nextList.remove(where: withheld.refused.contains)
+        endTaskAsks(withheld.refused, .declined)
+        return withheld
+    }
+
+    /// What merging `number` merges: a train's pull requests, or itself.
+    private func parts(mergedWith number: Int) -> [MergeQueue.MergePart] {
+        let numbers = engine?.train.flatMap { $0.number == number ? $0.parts.map(\.number) : nil } ?? [number]
+        let asked = Set(taskAsks.filter { $0.queuedBy == .task }.map(\.number))
+        return numbers.map { number in
+            let heads = engine?.entries.first { $0.number == number }?.heads ?? []
+            return MergeQueue.MergePart(number: number, heads: heads, isAskedByTask: asked.contains(number), pass: passes[number])
+        }
+    }
+
     private func journal(_ mutation: MergeQueue.Mutation, command: String, result: MergeQueue.MutationResult?) {
-        if !isDryRun, case .merge(let number, _, _) = mutation, let engine {
-            let parts = engine.train.flatMap { $0.number == number ? $0.parts.map(\.number) : nil } ?? [number]
-            let asked = Set(taskAsks.filter { $0.queuedBy == .task }.map(\.number))
-            let merges = engine.entries.filter { parts.contains($0.number) }.map { ($0.number, $0.heads, asked.contains($0.number)) }
+        if !isDryRun, case .merge(let number, _, _) = mutation {
             switch result {
-            case nil: onMerge?(merges, false)
-            case .refused, .rateLimited: onMerge?(merges, true)
-            case .sent, .uncertain, .dryRun: break
+            case .refused, .rateLimited: onMergeRefused?(parts(mergedWith: number))
+            case nil, .sent, .uncertain, .dryRun, .withheld: break
             }
         }
         let subject = engine?.subject

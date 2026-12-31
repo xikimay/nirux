@@ -120,6 +120,11 @@ struct MergeYeses {
         }
     }
 
+    /// When the user agreed to this merge, if nothing used that yet.
+    func agreedAt(_ part: MergeQueue.MergePart, in key: MergeQueueKey) -> TimeInterval? {
+        yeses[key]?[part.number].flatMap { $0.stage != .used && !Set($0.heads).isDisjoint(with: part.heads) ? $0.at : nil }
+    }
+
     /// The user's no to these; nil: to all of the queue.
     mutating func takeBack(_ numbers: Set<Int>?, in key: MergeQueueKey) {
         yeses[key] = numbers.flatMap { numbers in yeses[key]?.filter { !numbers.contains($0.key) } }

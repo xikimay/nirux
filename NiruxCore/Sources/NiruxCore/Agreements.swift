@@ -201,6 +201,9 @@ public enum Agreement {
         /// "Don't merge" is about a merge, whatever was asked.
         var isAboutAMerge: Bool { Self.refusesMerge(words) }
 
+        /// "Don't merge": "stop the merge queue" may mean that queue alone.
+        public var refusesEveryMerge: Bool { isBareNo && isAboutAMerge && words.map(AgreementPhrases.negates) == true }
+
         private static func refusesMerge(_ message: String?) -> Bool {
             message.map { AgreementPhrases.word($0, answering: .somethingElse) } == .no
         }
@@ -214,7 +217,7 @@ public enum Agreement {
 
         func isNear(_ subject: Judged.Subject) -> Bool {
             switch subject {
-            case .merge(let merge, _, _): isNear(merge.pullRequest)
+            case .merge(let merge, _, _, _): isNear(merge.pullRequest)
             case .act(let act): isNear(act)
             }
         }
@@ -232,13 +235,18 @@ public enum Agreement {
         public let isRefused: Bool
         /// Its own task queued it, which is no word of the user's. Nil in a log from before tasks could.
         public let isAskedByTask: Bool?
+        /// A setting of the space's let it through, not a yes. Nil otherwise.
+        public let isBySetting: Bool?
 
-        public init(at time: TimeInterval, pullRequest: PullRequest, heads: [String], isRefused: Bool, isAskedByTask: Bool = false) {
+        public init(
+            at time: TimeInterval, pullRequest: PullRequest, heads: [String], isRefused: Bool, isAskedByTask: Bool = false, isBySetting: Bool = false
+        ) {
             at = time
             self.pullRequest = pullRequest
             self.heads = heads.map { $0.lowercased() }
             self.isRefused = isRefused
             self.isAskedByTask = isAskedByTask
+            self.isBySetting = isBySetting ? true : nil
         }
 
         func isOf(_ merge: Merge) -> Bool { pullRequest == merge.pullRequest && heads.contains(merge.head) }
@@ -280,12 +288,12 @@ public enum Agreement {
 
     public struct Judged: Codable, Equatable, Sendable {
         public enum Subject: Equatable, Sendable {
-            case merge(Merge, isByQueue: Bool, isAskedByTask: Bool?)
+            case merge(Merge, isByQueue: Bool, isAskedByTask: Bool?, isBySetting: Bool? = nil)
             case act(Act)
 
             var id: String {
                 switch self {
-                case .merge(let merge, _, _): "\(merge.pullRequest.repository)#\(merge.pullRequest.number)"
+                case .merge(let merge, _, _, _): "\(merge.pullRequest.repository)#\(merge.pullRequest.number)"
                 case .act(let act): act.id
                 }
             }
@@ -293,7 +301,7 @@ public enum Agreement {
             /// When it was merged, started or cleaned up.
             public var at: TimeInterval {
                 switch self {
-                case .merge(let merge, _, _): merge.mergedAt
+                case .merge(let merge, _, _, _): merge.mergedAt
                 case .act(let act): act.at
                 }
             }
@@ -312,7 +320,7 @@ public enum Agreement {
         }
 
         /// A merge's keys are those of the logs from before acts were noted.
-        private enum CodingKeys: String, CodingKey { case at, merge, isByQueue, isAskedByTask, act, verdict, note, later }
+        private enum CodingKeys: String, CodingKey { case at, merge, isByQueue, isAskedByTask, isBySetting, act, verdict, note, later }
 
         public init(from decoder: Decoder) throws {
             let line = try decoder.container(keyedBy: CodingKeys.self)
@@ -322,7 +330,8 @@ public enum Agreement {
             } else {
                 .merge(
                     try line.decode(Merge.self, forKey: .merge), isByQueue: try line.decode(Bool.self, forKey: .isByQueue),
-                    isAskedByTask: try line.decodeIfPresent(Bool.self, forKey: .isAskedByTask)
+                    isAskedByTask: try line.decodeIfPresent(Bool.self, forKey: .isAskedByTask),
+                    isBySetting: try line.decodeIfPresent(Bool.self, forKey: .isBySetting)
                 )
             }
             verdict = try line.decode(Verdict.self, forKey: .verdict)
@@ -334,10 +343,11 @@ public enum Agreement {
             var line = encoder.container(keyedBy: CodingKeys.self)
             try line.encode(at, forKey: .at)
             switch subject {
-            case .merge(let merge, let isByQueue, let isAskedByTask):
+            case .merge(let merge, let isByQueue, let isAskedByTask, let isBySetting):
                 try line.encode(merge, forKey: .merge)
                 try line.encode(isByQueue, forKey: .isByQueue)
                 try line.encodeIfPresent(isAskedByTask, forKey: .isAskedByTask)
+                try line.encodeIfPresent(isBySetting, forKey: .isBySetting)
             case .act(let act):
                 try line.encode(act, forKey: .act)
             }
@@ -450,7 +460,7 @@ extension Agreement {
             var done = Set(judged.map(\.subject.id))
             let merged = merges.filter { $0.mergedAt >= began ?? .infinity }.map { merge in
                 let call = calls.last { $0.made(merge) }
-                return Judged.Subject.merge(merge, isByQueue: call != nil, isAskedByTask: call?.isAskedByTask)
+                return Judged.Subject.merge(merge, isByQueue: call != nil, isAskedByTask: call?.isAskedByTask, isBySetting: call?.isBySetting)
             }
             let over = acts.filter { $0.state == .done || $0.state == .underway && !underway.contains($0.id) }.map(Judged.Subject.act)
             return (merged + over).sorted { $0.at < $1.at }.filter { done.insert($0.id).inserted }.map { subject in
@@ -464,7 +474,7 @@ extension Agreement {
 
         private func verdict(on subject: Judged.Subject) -> (Verdict, Note?) {
             switch subject {
-            case .merge(let merge, _, _): verdict(on: merge)
+            case .merge(let merge, _, _, _): verdict(on: merge)
             case .act(let act): verdict(on: act)
             }
         }

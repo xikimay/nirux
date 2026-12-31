@@ -1,4 +1,35 @@
 import Foundation
+import NiruxCore
+
+/// Text typed at an agent's prompt and not sent, which ending its session
+/// loses.
+enum UnsentText: Equatable {
+    /// As Claude's box shows it, where its own suggestion reads the same.
+    case read(String)
+    /// Keys that may have left text, at a prompt Nirux can't read.
+    case unread
+
+    /// For the user, before the close.
+    func sentence(at agent: CodingAgent) -> String {
+        switch self {
+        case .read(let text):
+            "“\(AgentText.clean(text, maxLength: 200) ?? text)”, left at \(agent.name)’s prompt and not sent, goes with it."
+        case .unread:
+            "Nirux can’t read \(agent.name)’s prompt: any text typed there and not sent goes with it."
+        }
+    }
+
+    /// For the agent that closed it, without the words: the user sent them
+    /// to no model.
+    func report(at agent: CodingAgent) -> String {
+        switch self {
+        case .read:
+            "Text left at \(agent.name)’s prompt and not sent went with it: Nirux offers it to the user in a banner (Copy Text)."
+        case .unread:
+            "Nirux can’t read \(agent.name)’s prompt: any text typed there and not sent went with it."
+        }
+    }
+}
 
 /// Pure decision logic for the close paths that kill live PTY sessions:
 /// ⌘W on a column, ⌘W on a workspace's last column, and the sidebar's
@@ -17,6 +48,7 @@ enum WorkspaceClosePolicy {
         /// A restored agent that hasn't resumed yet: nothing runs, closing
         /// drops the session from the layout.
         var isPaused = false
+        var unsent: UnsentText?
 
         var statusDescription: String {
             if isPaused { return "paused" }
@@ -30,7 +62,10 @@ enum WorkspaceClosePolicy {
     }
 
     struct Context: Equatable {
-        var totalWorkspaceCount: Int
+        /// The last one open: Nirux keeps one, so another takes its place.
+        var isLast = false
+        /// Its worktree is being made.
+        var isStarting = false
         var columnCount: Int
         /// Agents in the workspace's columns, any status.
         var liveAgents: [LiveAgent]
@@ -39,28 +74,25 @@ enum WorkspaceClosePolicy {
     }
 
     enum Decision: Equatable {
-        /// Last remaining workspace — closing is not allowed.
-        case blocked
         /// No agent session or other column at stake — close without ceremony.
         case close
         /// Ask first; `details` are the informative lines for the alert.
         case confirm(details: [String])
     }
 
-    /// The `closeWorkspace(at:)` guard (fed the remaining count), also used
-    /// to disable the sidebar's Close Workspace item.
-    static func canClose(totalWorkspaceCount: Int) -> Bool {
-        totalWorkspaceCount > 1
-    }
-
     static func decision(for context: Context) -> Decision {
-        guard canClose(totalWorkspaceCount: context.totalWorkspaceCount) else { return .blocked }
         var details: [String] = []
         if !context.liveAgents.isEmpty {
             details.append(agentDetail(context.liveAgents, closing: "workspace"))
         }
         if context.columnCount > 1 {
             details.append("All \(context.columnCount) columns will be closed.")
+        }
+        if context.isStarting {
+            details.append("It is starting — closing it stops that. A worktree already made for it stays on disk.")
+        }
+        if context.isLast {
+            details.append("Nirux keeps one workspace open: a new one opens in its place.")
         }
         guard !details.isEmpty else { return .close }
         if context.isWorktreeBacked {
@@ -77,12 +109,19 @@ enum WorkspaceClosePolicy {
     }
 
     static func agentDetail(_ agents: [LiveAgent], closing target: String) -> String {
+        let ends: String
         if agents.count == 1 {
             let agent = agents[0]
-            return "\(agent.agent.name) is \(agent.statusDescription) — closing the \(target) ends its session."
+            ends = "\(agent.agent.name) is \(agent.statusDescription) — closing the \(target) ends its session."
+        } else {
+            let list = agents.map { "\($0.agent.name) \($0.statusDescription)" }.joined(separator: ", ")
+            ends = "\(agents.count) agents are running (\(list)) — closing the \(target) ends their sessions."
         }
-        let list = agents.map { "\($0.agent.name) \($0.statusDescription)" }.joined(separator: ", ")
-        return "\(agents.count) agents are running (\(list)) — closing the \(target) ends their sessions."
+        return ([ends] + unsentDetails(agents)).joined(separator: " ")
+    }
+
+    static func unsentDetails(_ agents: [LiveAgent]) -> [String] {
+        agents.compactMap { agent in agent.unsent?.sentence(at: agent.agent) }
     }
 }
 

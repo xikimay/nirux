@@ -508,7 +508,16 @@ extension MergeQueue {
             for index in leaving { entries[index].step = .stopped(.takenBack) }
             nextBatch.removeAll(where: leaving.contains)
             groups = Array(groups.prefix(1)) + groups.dropFirst().map { $0.filter { !leaving.contains($0) } }.filter { !$0.isEmpty }
-            note("The user took back their yes to \(Self.numbers(leaving.map { entries[$0].number }))")
+            note("The user said no to \(Self.numbers(leaving.map { entries[$0].number }))")
+        }
+
+        /// GitHub wasn't asked for the merge: those the user refused leave as at an Undo, and a stop keeps the train to resume.
+        private mutating func keptBack(_ withheld: Withheld) {
+            purpose = nil
+            takeBack(withheld.refused)
+            guard let reason = withheld.stop else { return }
+            train?.step = withheld.refused.isEmpty ? .waitingForChecks : .closing(.takenBack)
+            stop(reason)
         }
 
         /// What the queue does now is still for a pull request the user took back.
@@ -1257,7 +1266,7 @@ extension MergeQueue {
                                            url: pullRequest.url))
                 }
                 again(&self)
-            case .refused, .rateLimited, .dryRun:
+            case .refused, .rateLimited, .dryRun, .withheld:
                 stop(StopReason(kind: .merge, message: "GitHub refused to merge #\(number): \(Self.describe(result))",
                                 url: pullRequest.url))
             }
@@ -1377,6 +1386,7 @@ extension MergeQueue {
                 return stop(StopReason(kind: .dryRun, message: "Dry run: this build doesn’t change GitHub, because "
                     + "\(reason). It stopped before running: \(command)"))
             }
+            if case .withheld(let withheld) = result { return keptBack(withheld) }
             if case .train(let step) = purpose { return trainMutated(result, step, now: now) }
             guard let index = current else { return missingAnswer() }
             let number = entries[index].number
@@ -1395,7 +1405,7 @@ extension MergeQueue {
                     // Asynchronous on GitHub's side: polled as if accepted.
                     note("The branch update got no clear answer (\(message)): watching for its new head")
                     read([.pullRequest(number)], after: Limits.updatePollInterval, for: .updatePoll(from: from))
-                case .dryRun:
+                case .dryRun, .withheld:
                     break
                 }
             case .rerun(let head, let replaced):
@@ -1410,7 +1420,7 @@ extension MergeQueue {
                     // Its new runs take a moment to show.
                     read([.checks(head)], after: Limits.pollInterval,
                          for: .rerunCheck(head: head, replaced: replaced, message: message))
-                case .dryRun:
+                case .dryRun, .withheld:
                     break
                 }
             case .fullRun(let head):
@@ -1427,7 +1437,7 @@ extension MergeQueue {
                 case .refused(_, let message), .rateLimited(let message):
                     stop(StopReason(kind: .checks, message: "GitHub refused the label \(MergeQueue.fullRunLabel) on #\(number), "
                         + "which asks for the full run of its required checks: \(message)"))
-                case .dryRun:
+                case .dryRun, .withheld:
                     break
                 }
             case .merge(let head, let baseTip):
@@ -1479,6 +1489,7 @@ extension MergeQueue {
             case .uncertain(let message): return "no clear answer: \(message)"
             case .rateLimited(let message): return "rate limited: \(message)"
             case .dryRun(let command, let reason): return "not sent, a dry run because \(reason): \(command)"
+            case .withheld: return "not sent"
             }
         }
     }

@@ -29,7 +29,8 @@ final class MergeQueueBoardTests: XCTestCase {
         let controller = MergeQueueController(
             projectID: "project", repository: repository, client: client,
             local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
-            stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks")
+            stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks"),
+            gate: { _ in nil }
         )
         controller.beginActivity = { NSObject() }
         controller.endActivity = { _ in }
@@ -52,7 +53,7 @@ final class MergeQueueBoardTests: XCTestCase {
         XCTAssertEqual(changes, 3)
 
         queue.addToSelection(3, repository: widgets)
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))]))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], pass: .yes))
         XCTAssertEqual(queue.selection(for: widgets), [7], "the confirmed list: what the sheet left out leaves it")
         queue.addToSelection(9, repository: widgets)
         queue.pruneSelection(keepingOpen: [])
@@ -62,7 +63,7 @@ final class MergeQueueBoardTests: XCTestCase {
 
         XCTAssertNil(queue.start(settings: MQ.settings(), entries: [
             MQ.entry(9, head: MQ.sha("b")), MQ.entry(7, head: MQ.sha("a"))
-        ]))
+        ], pass: .yes))
         queue.stop()
         queue.addToSelection(8, repository: widgets)
         XCTAssertEqual(queue.selection(for: widgets), [9, 7, 8], "after the user's order, additions go at the end")
@@ -80,7 +81,7 @@ final class MergeQueueBoardTests: XCTestCase {
     func testATrainThatRunsTakesPullRequestsForTheTrainAfterItAndKeepsItsOwn() {
         let queue = controller()
         let widgets = MQ.widgets
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], cadence: .train))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], cadence: .train, pass: .yes))
         XCTAssertTrue(queue.takesAdditions)
         queue.addToSelection(9, repository: widgets)
         queue.addToSelection(3, repository: widgets)
@@ -89,12 +90,12 @@ final class MergeQueueBoardTests: XCTestCase {
         queue.removeFromSelection(3)
         XCTAssertEqual(queue.selection(for: widgets), [7, 9], "the queue’s own stay in the list")
 
-        XCTAssertEqual(queue.add(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))]),
+        XCTAssertEqual(queue.add(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], pass: .yes),
                        .invalidEntry("#7 is already in this queue."))
-        XCTAssertEqual(queue.add(settings: MQ.settings(postMergeWorkflow: nil), entries: [MQ.entry(9, head: MQ.sha("b"))]),
+        XCTAssertEqual(queue.add(settings: MQ.settings(postMergeWorkflow: nil), entries: [MQ.entry(9, head: MQ.sha("b"))], pass: .yes),
                        .invalidSettings(["Board Settings changed since this queue started: add these once it ends."]))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [7])
-        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(11, head: MQ.sha("c")), MQ.entry(9, head: MQ.sha("b"))]))
+        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(11, head: MQ.sha("c")), MQ.entry(9, head: MQ.sha("b"))], pass: .yes))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [7, 11, 9])
         XCTAssertEqual(queue.selection(for: widgets), [7, 11, 9], "as confirmed")
         XCTAssertEqual(queue.additions, [])
@@ -103,7 +104,7 @@ final class MergeQueueBoardTests: XCTestCase {
 
         queue.stop()
         XCTAssertFalse(queue.takesAdditions)
-        XCTAssertEqual(queue.add(settings: MQ.settings(), entries: [MQ.entry(13, head: MQ.sha("d"))]),
+        XCTAssertEqual(queue.add(settings: MQ.settings(), entries: [MQ.entry(13, head: MQ.sha("d"))], pass: .yes),
                        .invalidEntry("The train ended before these were added: Cancel, then start a queue with them."))
     }
 
@@ -249,7 +250,7 @@ final class MergeQueueBoardTests: XCTestCase {
     @MainActor
     func testAQuitLeavesTheListAsItWasUnlessItGivesUpOnTheQueue() {
         let queue = controller()
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], cadence: .standard, by: .lead))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], cadence: .standard, by: .lead, pass: .rights([.leadStartsQueue])))
         queue.stop(quitting: true)
         MergeQueueController.waitForFiles()
         XCTAssertEqual(controller().selection, [7])
@@ -265,7 +266,8 @@ final class MergeQueueBoardTests: XCTestCase {
         let live = MergeQueueController(
             projectID: "project", repository: MQ.widgets, client: FakeQueueClient(),
             local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
-            stateDirectory: root.appendingPathComponent("state"), lockFolder: lockFolder
+            stateDirectory: root.appendingPathComponent("state"), lockFolder: lockFolder,
+            gate: { _ in nil }
         )
         var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(4, head: MQ.sha("a"))])
         _ = engine.handle(.start, now: 0)
@@ -304,7 +306,7 @@ final class MergeQueueBoardTests: XCTestCase {
             inspected.append(folders)
             return .success(MergeQueue.LocalInspection())
         }
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(4, head: MQ.sha("a"))]))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(4, head: MQ.sha("a"))], pass: .yes))
         // The space deleted, or its last workspace closed, mid-queue.
         folders.value = ["/tmp/other"]
         let deadline = Date().addingTimeInterval(10)
@@ -541,12 +543,12 @@ final class MergeQueueBoardTests: XCTestCase {
                                                      allowWithoutLocalReview: true))
         }
         XCTAssertNil(group.leadStartRefusal(confirmation: MergeQueue.confirmation(group), numbers: [1225, 1227, 1226], cadence: .train))
-        XCTAssertNil(queue.startUnattended(reading([1225, 1227]), numbers: [1225, 1227], cadence: .train))
+        XCTAssertNil(queue.startUnattended(reading([1225, 1227]), numbers: [1225, 1227], cadence: .train, pass: .rights([.leadStartsQueue])))
         var uncertain = reading([1226])
         uncertain.candidates[0].details?.allPathsKnown = false
-        XCTAssertNotNil(queue.addUnattended(uncertain, numbers: [1226]))
+        XCTAssertNotNil(queue.addUnattended(uncertain, numbers: [1226], pass: .yes))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1227])
-        XCTAssertNil(queue.addUnattended(reading([1226]), numbers: [1226]))
+        XCTAssertNil(queue.addUnattended(reading([1226]), numbers: [1226], pass: .rights([.leadStartsQueue])))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1227, 1226])
     }
 
@@ -606,8 +608,8 @@ final class MergeQueueBoardTests: XCTestCase {
         let queue = controller(FakeQueueClient(world: world))
         defer { queue.stop() }
         XCTAssertNil(small.leadStartRefusal(confirmation: MergeQueue.confirmation(small), numbers: [1231], cadence: .train))
-        XCTAssertNil(queue.startUnattended(group, numbers: [1225, 1231, 1227], cadence: .train))
-        XCTAssertNil(queue.addUnattended(addition, numbers: [1226]))
+        XCTAssertNil(queue.startUnattended(group, numbers: [1225, 1231, 1227], cadence: .train, pass: .yes))
+        XCTAssertNil(queue.addUnattended(addition, numbers: [1226], pass: .yes))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1231, 1227, 1226])
     }
 

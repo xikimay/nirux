@@ -37,6 +37,11 @@ extension MergeQueueController {
         }
     }
 
+    /// Nothing queues these by itself any more: they are asked about.
+    func proposeTaskAsks(_ numbers: Set<Int>) {
+        moveTaskAsks(to: .proposed) { $0.stage == .due && numbers.contains($0.number) }
+    }
+
     /// Those a word on these heads is about: one the queue has, whatever it
     /// updated since, but none asked again at another head.
     func taskAsks(about numbers: Set<Int>, at heads: Set<String>) -> [MergeQueue.TaskAsk] {
@@ -74,12 +79,12 @@ extension MergeQueueController {
         guard !runsElsewhere else { return }
         for ask in taskAsks where ask.stage == .queued {
             guard let outcome = saved.map({ $0.outcome(of: ask.number) }) ?? .stopped(.interrupted) else { continue }
-            guard case .stopped = outcome else {
-                endTaskAsks([ask.number], outcome)
-                continue
+            switch outcome {
+            case .stopped, .withheld:
+                moveTaskAsks(to: .due) { $0.number == ask.number }
+                onTaskOutcome?(ask, outcome)
+            default: endTaskAsks([ask.number], outcome)
             }
-            moveTaskAsks(to: .due) { $0.number == ask.number }
-            onTaskOutcome?(ask, outcome)
         }
     }
 }

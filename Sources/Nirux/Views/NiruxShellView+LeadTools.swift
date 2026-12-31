@@ -1146,6 +1146,14 @@ extension NiruxShellView {
         let asksAgain = LeadTools.optionalFlag(arguments, "ask_again") == true
         let heads = numbers.map { number in (number, reads?.openPullRequests?.first { $0.number == number }?.headOid) }
         if let underWay = mergesUnderWay(heads, in: controller) { return answer(underWay, false) }
+        // Only a no the setting gives way to: with no right the user is asked anyway.
+        var refused: [Int] = []
+        if automatic {
+            do { refused = try numbers.filter { try mergeRefusedAt($0, in: controller.key) != nil && !controller.holds($0) } } catch {
+                return answer("Nothing was queued. \(Self.unreadRefusals(error)) Tell the user.", true)
+            }
+            leaveOutRefused(controller)
+        }
         // A train that waits to be resumed goes on as it was confirmed when the Lead asks for its pull requests again.
         // With other Board Settings it isn't resumed: these go through a Start, as any others.
         if cadence == .train, let train = controller.resumableTrain(with: settings), let riding = controller.saved?.riding,
@@ -1156,12 +1164,17 @@ extension NiruxShellView {
             guard train.resumes < MergeQueue.Limits.leadResumes else {
                 return answer(waits + ", and was \(train.resumes) times already: tell the user, who presses Resume on the Board.", true)
             }
+            let pass = leadResumePass(controller)
+            guard covers(pass, resuming: controller) else {
+                return answer(waits + ". One has no local code review, and “\(MergeRight.leadSkipsLocalReview.title)” is off in Space Settings › Lead: "
+                    + "tell the user, who presses Resume on the Board.", true)
+            }
             let waiting: [MergeQueue.Entry] = controller.saved?.entries.filter { $0.step == .waiting } ?? []
             let behind: [Int] = waiting.map(\.number).filter(controller.selection.contains)
             let agreedAgain = mergeAsks.yeses[controller.key].filter { $0.value.stage == .standing }
             let takenBack: [Int] = controller.saved?.entries.filter { $0.isTakenBack && numbers.contains($0.number) && agreedAgain[$0.number] == nil }
                 .map(\.number) ?? []
-            if let refusal = controller.resume(settings: settings, byLead: true) {
+            if let refusal = controller.resume(settings: settings, pass: pass) {
                 return answer("\(chosen.name)'s \(train.name) can't be resumed: \(refusal.message)", true)
             }
             dismissedMergeQueueNotices.remove(controller.key)
@@ -1170,15 +1183,31 @@ extension NiruxShellView {
             let resumed: String = riding.count == train.parts.count
                 ? "Resumed \(chosen.name)'s \(train.name) with \(named(riding)) on its commit: its checks are read again, "
                     + "nothing is composed anew."
-                : "Resumed \(chosen.name)'s queue: \(train.name) closes, for the pull requests whose yes the user took back, and "
+                : "Resumed \(chosen.name)'s queue: \(train.name) closes, for the pull requests the user said no to, and "
                     + "\(named(riding)) ride\(riding.count == 1 ? "s" : "") a new one."
             let after: String = behind.isEmpty ? "" : " \(named(behind)) ride\(behind.count == 1 ? "s" : "") the train after."
             let again: String = others.isEmpty ? ""
                 : others.count == 1 ? " \(named(others)) isn't in this queue: queue it again now, for the train after."
                 : " \(named(others)) aren't in this queue: queue them again now, for the train after."
             let out: String = takenBack.isEmpty ? ""
-                : " The user took back their yes to \(named(takenBack)): leave \(takenBack.count == 1 ? "it" : "them") out unless they bring it up."
+                : " The user said no to \(named(takenBack)): leave \(takenBack.count == 1 ? "it" : "them") out unless they bring it up."
             return answer(resumed + after + again + out, false)
+        }
+        // What the user said no to is asked on a card, and the others leave at once: `ask_again` brings back the card only.
+        if !refused.isEmpty {
+            let others = numbers.filter { !refused.contains($0) }
+            let queueOthers: LeadAnswer = { [self] asked, isError in
+                guard !others.isEmpty else { return answer(asked, isError) }
+                var rest = arguments
+                rest["prs"] = others
+                let queue = { [self] in
+                    leadQueueMerge(rest, in: space, parent: parent, afterRead: true) { answer($0 + " " + asked, $1) }
+                }
+                pendingQueuePreflights.contains(place.key) ? mergeAsks.afterRead[place.key, default: []].append(queue) : queue()
+            }
+            return askToMerge(refused, cadence: cadence, at: place, for: parent, again: asksAgain, orSheet: {
+                queueOthers("The user said no to \(refused.map { "#\($0)" }.joined(separator: ", ")), and no card can ask them again now: tell them.", true)
+            }, answer: queueOthers)
         }
         if controller.takesAdditions, cadence == .train, let engine = controller.engine {
             // What rides or landed is the queue's own. One that waits for a later train, or left one, is read again:
@@ -1272,13 +1301,14 @@ extension NiruxShellView {
             if let problem = leadQueuePermissionProblem(parent, spaceID: key.projectID) ?? problem { return answer(problem, true) }
             controller.refreshSavedForLead()
             let left = controller.saved?.resumableTrain?.leftBehind ?? ""
+            let rights = mergeRights(inSpace: key.projectID)
             guard controller.nextList == previousList, !controller.isRepositoryBusy(key.repository),
                   !controller.runsElsewhere, !controller.isRunning else {
                 return answer("The queue or its selection changed during preflight. Review it on the Board.", true)
             }
             if let refusal = controller.startUnattended(
-                reading, numbers: numbers, cadence: cadence,
-                allowWithoutLocalReview: mergeRights(inSpace: key.projectID).contains(.leadSkipsLocalReview)
+                reading, numbers: numbers, cadence: cadence, allowWithoutLocalReview: rights.contains(.leadSkipsLocalReview),
+                pass: Self.leadPass(lacksReview: reading.lacksReview)
             ) {
                 if replace, case .invalidSettings = refusal {
                     return presentLeadQueueProposal(controller, board: board, section: section, numbers: numbers, cadence: cadence) { text, error in
@@ -1315,8 +1345,8 @@ extension NiruxShellView {
         let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: numbers, cadence: .train) { [self] reading, problem in
             if let problem = leadQueuePermissionProblem(parent, spaceID: key.projectID) ?? problem { return answer(problem, true) }
             if let refusal = controller.addUnattended(
-                reading, numbers: numbers,
-                allowWithoutLocalReview: mergeRights(inSpace: key.projectID).contains(.leadSkipsLocalReview)
+                reading, numbers: numbers, allowWithoutLocalReview: mergeRights(inSpace: key.projectID).contains(.leadSkipsLocalReview),
+                pass: Self.leadPass(lacksReview: reading.lacksReview)
             ) {
                 return answer("The Lead couldn’t add to the running train. " + refusal.message, true)
             }

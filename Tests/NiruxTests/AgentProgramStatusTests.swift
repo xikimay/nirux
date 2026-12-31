@@ -106,6 +106,11 @@ final class AgentProgramStatusTests: XCTestCase {
             report(.done, at: 5)
             XCTAssertFalse(machine.hasDraft)
             XCTAssertNil(machine.hold)
+            for (key, mayHoldText) in [("\u{7F}", false), ("\u{1B}", true)] {
+                var pressed = machine
+                pressed.noteKeystroke(now: t0 + 5.5, keys: Data(key.utf8))
+                XCTAssertEqual(pressed.mayHoldText, mayHoldText, "Esc may put a prompt back")
+            }
 
             type("second prompt\r", at: 6)
             type("next draft", at: 7)

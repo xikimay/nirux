@@ -187,6 +187,10 @@ extension MergeQueue {
         let kind: Kind
         let message: String
         private let checksTimedOut: Bool?
+        private let withheld: Bool?
+
+        /// Nirux's own gate kept a merge back.
+        var isWithheld: Bool { withheld == true }
 
         var isChecksTimeout: Bool {
             // Queues saved before the timeout flag carry only the diagnostic.
@@ -201,14 +205,19 @@ extension MergeQueue {
         func appending(_ text: String?) -> StopReason {
             guard let text else { return self }
             let sentence = message.last.map { ".!?".contains($0) } == true ? message : message + "."
-            return StopReason(kind: kind, message: sentence + text, url: url, checksTimedOut: checksTimedOut)
+            return saying(sentence + text)
+        }
+
+        func saying(_ message: String) -> StopReason {
+            StopReason(kind: kind, message: message, url: url, checksTimedOut: checksTimedOut, withheld: withheld)
         }
 
         /// A token that a gh error echoes never reaches the saved queue.
-        init(kind: Kind, message: String, url: String? = nil, checksTimedOut: Bool? = nil) {
+        init(kind: Kind, message: String, url: String? = nil, checksTimedOut: Bool? = nil, withheld: Bool? = nil) {
             self.kind = kind
             self.message = MergeQueue.redacted(message)
             self.checksTimedOut = checksTimedOut
+            self.withheld = withheld
             self.url = url
         }
     }
@@ -357,6 +366,8 @@ extension MergeQueue {
         /// The dry-run client didn't send it: the command it would run, and
         /// why this build is a dry run.
         case dryRun(command: String, reason: String)
+        /// Nirux's gate kept the merge back: it wasn't sent.
+        case withheld(Withheld)
 
         var isUncertain: Bool {
             if case .uncertain = self { return true }

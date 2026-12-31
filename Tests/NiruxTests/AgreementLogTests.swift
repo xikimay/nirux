@@ -212,7 +212,7 @@ final class AgreementLogTests: XCTestCase {
         starts(text([answer("yes", head: "h0")]), "Changed since your yes at \(time)")
         starts(text([answer("hello there")]), "You wrote to the Lead at \(time)")
         starts(text([answer("no")]), "You said no at \(time)")
-        starts(text([]), "No agreement found")
+        starts(text([]), "Nirux wasn’t asked")
         func click(_ word: Agreement.Word, onCard: Bool = false) -> Agreement.Note {
             Agreement.Note(queueAt: at, word, [.init(Self.lamp, head: "h1")], onCard: onCard)
         }
@@ -224,6 +224,31 @@ final class AgreementLogTests: XCTestCase {
         var log = Agreement.Log([.began(at: at - 20), .intent(queued)])
         let line = log.judge([merge], at: at + 2).first?.text(agent: { _ in "the Lead" }, now: now)
         XCTAssertEqual(line?.hasPrefix("No agreement found · queued by its task · merged "), true, line ?? "")
+    }
+
+    /// The user's own word reads first; a setting answers for the rest, and nobody is accused of a merge made elsewhere.
+    func testAMergeUnderASettingSaysSo() throws {
+        let now = 1_790_000_000 as TimeInterval
+        let place = Agreement.Note.Place(workspaceID: "w", agentUUID: "a", isLead: true, pullRequest: nil)
+        let merge = Agreement.Merge(pullRequest: Self.lamp, title: "Lamp", url: "", head: "h1", openedAt: now - 80, mergedAt: now - 10)
+        func row(_ message: String?, isByQueue: Bool = true) throws -> (words: String, symbol: String) {
+            let note = message.map {
+                Agreement.Line.note(.init(at: now - 60, message: $0, place: place, question: .toMerge([.init(Self.lamp, head: "h1")])))
+            }
+            let intent = Agreement.Line.intent(.init(at: now - 11, pullRequest: Self.lamp, heads: ["h1"], isRefused: false, isBySetting: true))
+            let lines: [Agreement.Line] = [.began(at: now - 99)] + (note.map { [$0] } ?? []) + (isByQueue ? [intent] : [])
+            var log = Agreement.Log(lines)
+            let judged = try XCTUnwrap(log.judge([merge], at: now).first)
+            let words = judged.text(agent: { _ in "the Lead" }, now: Date(timeIntervalSince1970: now)).components(separatedBy: " · ")
+            return (try XCTUnwrap(words.first), judged.symbol)
+        }
+        XCTAssertTrue(try row(nil) == ("Allowed by your setting", "gearshape"))
+        XCTAssertTrue(try row("how is it going?") == ("Allowed by your setting", "gearshape"))
+        XCTAssertTrue(try row("yes").words.hasPrefix("You agreed "))
+        XCTAssertTrue(try row("no").words.hasPrefix("You said no "))
+        XCTAssertEqual(try row("no").symbol, "hand.raised")
+        XCTAssertEqual(try row(nil, isByQueue: false).words, "Nirux wasn’t asked")
+        XCTAssertEqual(try row(nil, isByQueue: false).symbol, "arrow.up.forward.circle")
     }
 
     func testAnActSaysWhatNiruxDidAndWhoAsked() {

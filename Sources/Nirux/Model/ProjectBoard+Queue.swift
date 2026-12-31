@@ -97,8 +97,8 @@ extension ProjectBoard {
     /// Why an entry stopped, in a word or two; the tooltip has the rest.
     static func queueStopLabel(_ reason: MergeQueue.StopReason, workflow: String?) -> String {
         switch reason.kind {
-        case .user: return reason == .takenBack ? "taken back" : "by you"
-        case .interrupted: return "interrupted"
+        case .user: return reason == .takenBack ? "you said no" : "by you"
+        case .interrupted: return reason.isWithheld ? "not allowed" : "interrupted"
         case .dryRun: return "dry run"
         case .setup, .github: return "GitHub"
         case .notMergeable: return "can’t merge"

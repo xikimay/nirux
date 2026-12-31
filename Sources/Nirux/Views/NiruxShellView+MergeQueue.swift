@@ -40,7 +40,10 @@ extension NiruxShellView {
                 },
                 isTriageOn: { [weak self] in self?.ciTriageCenter.isEnabled ?? false }
             ),
-            lockFolder: mergeQueueLockFolder
+            lockFolder: mergeQueueLockFolder,
+            gate: { [weak self] parts in
+                self.map { $0.passMerges(parts, in: key) } ?? .init(stop: .withheld("Nirux is closing."))
+            }
         )
         // One queue per repository in this Nirux; the lock covers the others.
         controller.isRepositoryBusy = { [weak self, weak controller] repository in
@@ -48,10 +51,7 @@ extension NiruxShellView {
             return self.mergeQueues.values.contains { $0 !== controller && $0.isRunning && $0.repository == repository }
         }
         controller.onChange = { [weak self] in self?.mergeQueueDidChange(projectID: projectID) }
-        controller.onMerge = { [weak self] merges, isRefused in
-            Self.noteMerges(merges, isRefused: isRefused, in: repository, spaceID: projectID)
-            self?.mergeAsks.yeses.use(merges.map { ($0.number, $0.heads) }, isRefused: isRefused, in: key)
-        }
+        controller.onMergeRefused = { [weak self] in self?.giveBackMerges($0, in: key) }
         controller.onQueued = { [weak self] versions in self?.mergeAsks.yeses.lend(versions, to: key) }
         controller.onTaskOutcome = { [weak self, weak controller] ask, outcome in
             guard let self, let controller else { return }
@@ -110,8 +110,17 @@ extension NiruxShellView {
     /// branch it was recorded on, in whatever workspace it ran.
     static func reviewTasks(of workspaces: [WorkspaceState]) -> [MergeQueue.ReviewTask] {
         workspaces.filter { !$0.isClosing }.map { workspace in
-            MergeQueue.ReviewTask(branch: workspace.gitContext?.branchName, runs: workspace.reviewRuns)
+            // Reopened in the background, Nirux hasn't read git for most: with no branch, no review would be missing.
+            let branch = if let context = workspace.gitContext { context.branchName } else { checkedOutBranch(in: workspace.focusedWorkingDirectory) }
+            return MergeQueue.ReviewTask(branch: branch, runs: workspace.reviewRuns)
         }
+    }
+
+    /// From the folder's own files, without git.
+    private static func checkedOutBranch(in folder: String) -> String? {
+        AgentSessionRecord.checkoutRoot(containing: folder)
+            .flatMap { GitRepositoryLayout.resolve(worktreeRoot: $0).gitDirectory }
+            .flatMap(headBranch(gitDir:))
     }
 
     /// Queues running in this Nirux, in sidebar order of their projects.
@@ -344,12 +353,11 @@ extension NiruxShellView {
         guard mergeQueueConfirmation == nil, mergeQueueQuit == nil, let section = board.section(id: id),
               let settings = board.loaded(for: section)?.queueSettings,
               case let controller = mergeQueue(projectID: board.projectID, repository: settings.gitHubRepository),
-              controller.resumableTrain != nil
+              case _ = leaveOutRefused(controller), controller.resumableTrain != nil
         else { return requestMergeQueueStart(board: board, section: id) }
-        guard let refusal = controller.resume(settings: settings) else {
+        guard let refusal = controller.resume(settings: settings, pass: .yes) else {
             noteClick(.yes, on: controller)
-            forgetRefusals(of: (controller.engine?.entries ?? []).filter { !$0.step.isOver }.map { MergeVersion(number: $0.number, head: $0.confirmedHead).line },
-                           in: Self.mergeSubject(controller.queueRepository), inSpace: controller.projectID)
+            agreeToResumed(controller)
             dismissedMergeQueueNotices.remove(controller.key)
             return mergeQueueDidChange(projectID: board.projectID)
         }
@@ -472,8 +480,8 @@ extension NiruxShellView {
             if controller.nextList.isLeads { controller.proposeSelection(numbers, repository: controller.queueRepository) }
             leadQueueProposals[Self.queueProposalKey(controller.key)] = numbers
         }
-        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, askedBy: askedByLead ? .lead : .user)
-            : controller.start(confirmation, leaving: others) { return refusal }
+        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, askedBy: askedByLead ? .lead : .user, pass: .yes)
+            : controller.start(confirmation, leaving: others, pass: .yes) { return refusal }
         if confirmation.joinsRunningTrain { forecastNextTrain(controller) }
         dismissedMergeQueueNotices.remove(controller.key)
         mergeQueueDidChange(projectID: controller.projectID)

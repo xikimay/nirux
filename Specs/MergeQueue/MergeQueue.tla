@@ -19,7 +19,9 @@
 \* again, and stops while it still reads armed. Agents push to the branches,
 \* other merges move the base, CI ends green or red and a check can run
 \* again, and Nirux can quit or crash at any step and be opened again. A
-\* Start always reads the pull requests again in its sheet; only the run
+\* Start always reads the pull requests again in its sheet. The gate before a
+\* merge (../Agreements/Gate.tla) looks at it as it is sent: what it keeps back
+\* is, here, an Undo or a Stop that came just before. Only the run
 \* holding the repository's lock acts (MergeQueueLock), and the kernel frees
 \* the lock with the process.
 \*

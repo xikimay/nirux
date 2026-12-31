@@ -56,6 +56,20 @@ extension NiruxShellView {
         task.cloudTask != nil || cloudMoves[task.id] != nil
     }
 
+    /// A close aimed at a task Nirux Cloud holds: closed here, its work
+    /// there would never come back.
+    func refuseClosingOnlineTask(_ task: WorkspaceState) {
+        guard cloudMoves[task.id] == nil else {
+            return showToast("“\(task.title)” is on its way to or from Nirux Cloud. Close it once that ends.", tone: .error)
+        }
+        presentBanner("Nirux Cloud holds “\(task.title)”. Close it once it is back here.", actions: [
+            ActionBanner.Action(title: cloudLine(task)?.action ?? SidebarView.resumeHereTitle) { [weak self] _ in
+                self?.dismissBanner()
+                self?.resumeHere(task)
+            }
+        ])
+    }
+
     func cloudTaskCount(on server: URL) -> Int {
         workspaces.filter { ($0.cloudTask?.server ?? cloudMoves[$0.id]?.sendingTo) == server }.count
     }

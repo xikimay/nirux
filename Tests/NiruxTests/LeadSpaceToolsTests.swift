@@ -34,7 +34,7 @@ final class LeadSpaceToolsTests: XCTestCase {
         let queue = shell.mergeQueue(projectID: spaceID, repository: MQ.widgets)
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))]))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], pass: .yes))
         return queue
     }
 
