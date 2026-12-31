@@ -348,7 +348,7 @@ final class AgentTalkFlowTests: XCTestCase {
             harness.waitUntil("the question delivered") {
                 taxes.column?.wakeTurn != nil && taxes.claude.input.contains("about “Moving costs”")
             }
-            XCTAssertFalse(taxes.claude.input.contains(note.words))
+            XCTAssertFalse(taxes.claude.typed.contains(note.words))
             XCTAssertNil(taxes.task.mergeTold)
         }
     }

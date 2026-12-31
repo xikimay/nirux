@@ -68,16 +68,30 @@ extension NiruxShellView {
     private func resumeFirstCutTurn(network: NetworkAnswer) {
         let (snapshot, now) = (readsProcesses(), Date().timeIntervalSince1970)
         guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now, network: network), let pty = column.pty else { return }
-        if let refusal = pty.resumeFailedTurn(snapshot: snapshot, now: now, byItself: true) {
+        if let refusal = pty.startResume(snapshot: snapshot, now: now, byItself: true) {
             return note(.refused(refusal), of: column, in: task)
         }
-        Self.cutTurnLog.notice("sent on task=\(task.id.prefix(8), privacy: .public)")
-        if task.isResident {
-            column.wakeWent(at: now)
-            task.wokeAt = AgentWake(at: now, reason: "Its turn was cut").counted(in: task.wokeAt, at: now, timeZone: .current)
-            saveState()
+        typeContinue(into: pty, snapshot: snapshot, byItself: true, for: task.title) { [weak self, weak task, weak column] in
+            guard let self, let task, let column else { return }
+            Self.cutTurnLog.notice("sent on task=\(task.id.prefix(8), privacy: .public)")
+            if task.isResident {
+                column.wakeWent(at: now)
+                task.wokeAt = AgentWake(at: now, reason: "Its turn was cut").counted(in: task.wokeAt, at: now, timeZone: .current)
+                saveState()
+            }
+            updateSidebar(snapshot: snapshot)
         }
-        updateSidebar(snapshot: snapshot)
+    }
+
+    /// Types `continue` once `PtySession.startResume` allowed it.
+    func typeContinue(
+        into pty: PtySession, snapshot: ProcessSnapshot, byItself: Bool, for title: String, sent: @escaping @MainActor @Sendable () -> Void = {}
+    ) {
+        guard let front = pty.foregroundProcess(snapshot: snapshot) else { return }
+        typeLine("continue", into: pty, of: front, typedByNirux: byItself, what: "“continue”", for: title) {
+            pty.noteResumeTyped(byItself: byItself)
+            sent()
+        }
     }
 
     /// The first cut turn Nirux may send on now, `network` nil before it is asked.

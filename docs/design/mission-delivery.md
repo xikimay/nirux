@@ -20,7 +20,8 @@ message while its TUI stays the user's: the user can still type to any agent.
 - **hook**: a hook of the agent takes it from its mailbox (below).
 - **queue**: the agent's own queue starts it once its turn ends
   (`codex queue --thread`, #664).
-- **typed**: the paste and Enter of today, kept as the fallback.
+- **typed**: a paste, then Enter once the prompt shows it
+  (docs/design/mission-tell.md, 2026-12-31), kept as the fallback.
 
 `MissionDeliveryPolicy.transport(carriers:typingRefused:)` takes the most
 wanted transport the recipient has now, and typing only when none other does

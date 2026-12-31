@@ -375,18 +375,6 @@ final class PtySession: @unchecked Sendable {
         state.machine.isCurrentTurnEnd(turnEndedAt)
     }
 
-    /// Types a quick answer (Yes, No, a reply) to the turn end of
-    /// `turnEndedAt` when it may go in (`AgentStatusMachine
-    /// .acceptsQuickAnswer`), as a prompt the user's click sends; false,
-    /// and nothing typed, otherwise.
-    func typeQuickAnswer(
-        _ terminalInput: String, words: String? = nil, to turnEndedAt: TimeInterval, foreground: ForegroundProcess?
-    ) -> Bool {
-        guard acceptsQuickAnswer(to: turnEndedAt, foreground: foreground) else { return false }
-        typePromptFromUser(terminalInput, words: words)
-        return true
-    }
-
     /// See `AgentStatusMachine.acceptsQuickAnswer`.
     func acceptsQuickAnswer(to turnEndedAt: TimeInterval, foreground: ForegroundProcess?) -> Bool {
         readTranscriptPrompts()
@@ -424,13 +412,12 @@ final class PtySession: @unchecked Sendable {
         ) && !showsClaudeOffer(of: foreground)
     }
 
-    /// Types a prompt the user's click sends into this agent (see
-    /// `AgentStatusMachine.notePromptFromUser`). `words`: what they answered,
-    /// nil for a prompt Nirux wrote.
-    func typePromptFromUser(_ terminalInput: String, words: String? = nil) {
+    /// The user's click sends this agent a prompt (see
+    /// `AgentStatusMachine.notePromptFromUser`), typed next. `words`: what
+    /// they answered, nil for a prompt Nirux wrote.
+    func notePromptFromClick(words: String? = nil) {
         tellUserMessage(words, isClicked: true)
         state.machine.notePromptFromUser()
-        sendRaw(terminalInput)
     }
 
     /// See `AgentStatusMachine.awaitsVerdict`.
@@ -659,21 +646,21 @@ final class PtySession: @unchecked Sendable {
         return promptShows(nil, of: foreground) ? nil : .notAtPrompt
     }
 
-    /// Resume a turn that failed on an API error: `continue` and Enter,
-    /// typed only when `agentResumeRefusal` allows it. Returns the refusal
+    /// Resume a turn that failed on an API error: `continue`, typed next,
+    /// only when `agentResumeRefusal` allows it. Returns the refusal
     /// otherwise. `byItself`: no click sent it, so the turn stays whoever's
     /// it was (`agentLastPromptTyper`).
-    func resumeFailedTurn(snapshot: ProcessSnapshot, now: TimeInterval, byItself: Bool = false) -> AgentResumeRefusal? {
+    func startResume(snapshot: ProcessSnapshot, now: TimeInterval, byItself: Bool = false) -> AgentResumeRefusal? {
         state.recordPendingTerminalInput()
         let foreground = foregroundProcess(snapshot: snapshot)
         if let refusal = agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) { return refusal }
-        guard let input = TypedPromptSanitizer.terminalInput(for: "continue") else { return .notStopped }
         if !byItself { tellUserMessage(nil) }
         state.machine.markResumeSent(now: now)
-        sendRaw(input, typedByNirux: byItself)
-        state.machine.noteResumeTyped(byItself: byItself)
         return nil
     }
+
+    /// The Enter of that `continue` went in.
+    func noteResumeTyped(byItself: Bool) { state.machine.noteResumeTyped(byItself: byItself) }
 
     var waitsToGoOn: Bool { agentTurnFailure?.waitsToGoOn == true }
 
@@ -771,13 +758,14 @@ final class PtySession: @unchecked Sendable {
     /// queue, with when the paste counted as typed (`lastInputAt` then:
     /// later input is someone's).
     func pasteInBackground(
-        _ text: String, keepingInFront process: ProcessInstance?, cancelled: @escaping @Sendable () -> Bool,
+        _ text: String, keepingInFront process: ProcessInstance?, typedByNirux: Bool = false,
+        cancelled: @escaping @Sendable () -> Bool,
         done: @escaping @MainActor @Sendable (_ result: PasteResult, _ typedAt: TimeInterval) -> Void
     ) {
         let data = Data(text.utf8)
         // Gone already, it reads as no group: nothing is written.
         let group = process.map { getpgid($0.pid) }
-        let fd = hasExited ? nil : state.descriptorForWrite(of: data)
+        let fd = hasExited ? nil : state.descriptorForWrite(of: data, byNirux: typedByNirux)
         let typedAt = lastInputAt
         let pasting = state.pasting
         pasting.withLock { $0 += 1 }
@@ -787,14 +775,23 @@ final class PtySession: @unchecked Sendable {
         }
     }
 
-    /// `isAgain`: the same message, whose last Enter did nothing.
+    /// The Enter of the user's message, told as theirs. `isAgain`: see `pressEnter`.
     @discardableResult
     func submitPastedPrompt(keepingInFront process: ProcessInstance, isAgain: Bool = false) -> Bool {
-        let enter: UInt8 = 13
         let isTold = !isAgain && tellUserMessage(nil)
-        guard press(enter, keepingInFront: process) else { return false }
+        guard pressEnter(keepingInFront: process, isTold: isTold, isAgain: isAgain) else { return false }
         state.machine.notePromptFromUser()
-        state.noteTypedInput(Data([enter]), isTold: isTold, sendsPaste: true)
+        return true
+    }
+
+    /// The Enter of a paste. `isTold`: nobody needs to hear of the user's
+    /// message. `isAgain`: the last one did nothing, and counts for both.
+    func pressEnter(
+        keepingInFront process: ProcessInstance, typedByNirux: Bool = false, isTold: Bool = true, isAgain: Bool = false
+    ) -> Bool {
+        let enter: UInt8 = 13
+        guard press(enter, keepingInFront: process) else { return false }
+        if !isAgain { state.noteTypedInput(Data([enter]), byNirux: typedByNirux, isTold: isTold, sendsPaste: true) }
         state.machine.noteUserInput(now: state.now)
         return true
     }
@@ -1037,12 +1034,12 @@ final class PtySession: @unchecked Sendable {
     /// its Enter for the prompt to show it, and Nirux for Claude to take that
     /// Enter (the others start a turn: `MissionWaitState.startWait`).
     var promptPatience: TimeInterval = 5
-    /// How long Claude at rest may leave a text unshown, or an Enter unanswered,
-    /// before the next Enter.
-    var enterPatience: TimeInterval = 1
     /// The same for Codex, the server's check included: a dialog that opens
     /// behind its prompt shows 1 s after the last key, and Enter approves it.
     var codexPatience: TimeInterval = 0.8
+    /// How long the prompt hook of a command may take: past it, its box empty
+    /// again says that one without a hook went.
+    var commandPatience: TimeInterval = 4
 
     /// Whether `front`, an agent in the middle of a turn, may be typed to: it
     /// says so through its terminal as by its hooks, and shows no dialog. Not
@@ -1152,9 +1149,16 @@ final class PtySession: @unchecked Sendable {
     /// `text`: it started a turn, or Claude's hook told of a prompt, at work
     /// too. That one may be another's: `text` left the box, where only that
     /// Enter could take it (`provesByBox`), or else a prompt typed there did.
+    /// A command may start none (`commandPatience`).
     func enterThatSent(_ text: String, provesByBox: Bool, since time: TimeInterval, by front: ForegroundProcess) -> TimeInterval? {
         guard front.interactiveAgent == .claude else { return startedTurn(since: time, by: front.instance) ? time : nil }
-        guard let toldAt = agentLastPromptAt, toldAt > time, terminalSession.pendingOutputByteCount == 0, !promptShows(text, of: front) else { return nil }
+        guard let toldAt = agentLastPromptAt, toldAt > time else {
+            guard provesByBox, TypedPromptSanitizer.readsAsCommand(text),
+                  state.now.timeIntervalSince1970 - lastInputAt >= commandPatience, promptShows(nil, of: front) else { return nil }
+            state.machine.noteBoxEmptied(byEnterOf: lastInputAt)
+            return lastInputAt
+        }
+        guard terminalSession.pendingOutputByteCount == 0, !promptShows(text, of: front) else { return nil }
         if provesByBox, claudePromptBox != nil { return lastInputAt <= toldAt ? lastInputAt : time }
         readTranscriptPrompts()
         return state.machine.boxEmptiedAt.flatMap { $0 >= time ? $0 : nil }
@@ -1173,7 +1177,7 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// Codex read the prompt sent with the Enter of `time`.
-    func noteCodexRead(enteredAt time: TimeInterval) { state.machine.noteCodexRead(enteredAt: time) }
+    func noteCodexRead(enteredAt time: TimeInterval) { state.machine.noteBoxEmptied(byEnterOf: time) }
 
     /// The session record of `process`, a `claude`, in the config folder
     /// its own environment names, else Nirux's, which its terminal inherits
@@ -1794,6 +1798,24 @@ final class PtySession: @unchecked Sendable {
         if state.childPid > 0 { kill(state.childPid, SIGHUP) }
     }
 
+    /// Hangs its shell up, then once more if, until cancelled, that very shell
+    /// comes to its prompt after it: a bash still starting can miss the first.
+    /// Any other takes it, and a second would cut its exit trap short.
+    @MainActor
+    func hangUpAgainIfMissed() -> Task<Void, Never> {
+        let front = foregroundInstance(snapshot: ProcessSnapshot())
+        let starting = front?.pid == shellPID && !readsKeysAsTyped ? front : nil
+        hangUp()
+        return Task { [weak self] in
+            while let starting, (try? await Task.sleep(for: .seconds(1))) != nil, let self {
+                guard readsKeysAsTyped, foregroundInstance(snapshot: ProcessSnapshot()) == starting else { continue }
+                // Reaped on the main queue only, it still has its pid here.
+                kill(starting.pid, SIGHUP)
+                return
+            }
+        }
+    }
+
     /// A start scheduled before, or asked for later, then forks nothing.
     func markClosed() { state.isClosed = true }
 
@@ -2101,8 +2123,8 @@ private final class PtyState: @unchecked Sendable {
     /// main thread: noted as typed, as `sendRaw` notes it. Nil once the
     /// terminal closed. One of its own: the terminal's may close, and its
     /// number go to another file, while the write goes on.
-    func descriptorForWrite(of data: Data) -> Int32? {
-        noteTypedInput(data)
+    func descriptorForWrite(of data: Data, byNirux: Bool) -> Int32? {
+        noteTypedInput(data, byNirux: byNirux)
         machine.noteUserInput(now: now)
         return duplicateDescriptor()
     }

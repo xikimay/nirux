@@ -1042,7 +1042,7 @@ say why and change nothing for it. Then say what you did for each number.
   by the scalar filter of `TypedPromptSanitizer`, factored out: keep `\n` and
   `\t`, turn `\r` and `\r\n` into `\n`, drop the other C0 controls, DEL and
   C1. Not its `sanitize` as is, which also trims and caps at 8,000 Unicode
-  scalars, nor its `terminalInput`, which appends a Return:
+  scalars:
   the message is wrapped in `ESC[200~` and `ESC[201~` with nothing after, as
   `sendSelectionToAgent` does. A file named with an ESC[201~ can't end the
   paste and inject a Return. In the sheet, bidi and

@@ -227,8 +227,8 @@ extension NiruxShellView {
             }
             if let send {
                 send(column, text)
-            } else if let input = TypedPromptSanitizer.terminalInput(for: text) {
-                column.pty?.sendRaw(input)
+            } else if let pty = column.pty, let front = pty.foregroundProcess(snapshot: snapshot ?? ProcessSnapshot()) {
+                typeLine(text, into: pty, of: front, what: "what you decided about a rule", for: lead.title)
                 missionWaits.noteTyped(into: column, at: Date().timeIntervalSince1970)
             }
         }

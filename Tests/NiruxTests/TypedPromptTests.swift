@@ -43,10 +43,9 @@ final class TypedPromptTests: XCTestCase {
     func testPromptSanitizerDropsTerminalControlBytesAndFramesPaste() {
         let input = "  explain\u{1B}[31m this\u{0}\r\ncarefully  "
         XCTAssertEqual(TypedPromptSanitizer.sanitize(input), "explain[31m this\ncarefully")
-        let framed = TypedPromptSanitizer.terminalInput(for: input)
-        XCTAssertEqual(framed, "\u{1B}[200~explain[31m this\ncarefully\u{1B}[201~\r")
+        XCTAssertEqual(TypedPromptSanitizer.bracketedPaste(for: input), "\u{1B}[200~explain[31m this\ncarefully\u{1B}[201~")
         XCTAssertEqual(TypedPromptSanitizer.bracketedPaste(for: "in C:\\"), "\u{1B}[200~in C:\\ \u{1B}[201~", "Enter would add a line")
-        XCTAssertNil(TypedPromptSanitizer.terminalInput(for: "\u{1B}\u{0}"))
+        XCTAssertNil(TypedPromptSanitizer.bracketedPaste(for: "\u{1B}\u{0}"))
         XCTAssertEqual(TypedPromptSanitizer.sanitize("call \u{202A}06 12\u{202C} \u{2066}now\u{2069}\u{200F}"), "call 06 12 now", "direction marks")
     }
 }

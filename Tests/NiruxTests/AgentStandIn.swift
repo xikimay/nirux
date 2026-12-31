@@ -40,8 +40,16 @@ struct AgentStandIn {
 
     private static let lineModeOff = "set +m; stty -icanon min 1 time 0; "
 
-    /// What it was sent so far.
+    /// What it was sent so far, without a paste still waiting for its Enter.
     var input: String {
+        let typed = typed
+        guard let paste = typed.range(of: "\u{1B}[200~", options: .backwards) else { return typed }
+        let end = typed.range(of: "\u{1B}[201~", options: .backwards)?.upperBound ?? paste.lowerBound
+        return end > paste.lowerBound && end < typed.endIndex ? typed : String(typed[..<paste.lowerBound])
+    }
+
+    /// All that was typed into it.
+    var typed: String {
         (try? String(contentsOf: received, encoding: .utf8)) ?? ""
     }
 

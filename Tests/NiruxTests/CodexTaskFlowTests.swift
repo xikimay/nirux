@@ -282,7 +282,7 @@ extension CodexTaskFlowTests {
             try report("state=idle:app=codex", to: b)
             XCTAssertNotEqual(try row(second).rowSummary.mark, .needsYou)
             XCTAssertFalse(shell.taskListHead(second, in: space, parentTitle: nil, snapshot: ProcessSnapshot()).contains("Needs you"))
-            XCTAssertTrue(standIn.input.isEmpty)
+            XCTAssertTrue(standIn.typed.isEmpty)
         }
     }
 }

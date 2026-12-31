@@ -138,6 +138,9 @@ struct MissionWaitState {
     var typingPassSoon = false
     /// A pass waits for the offers of turns just ended (`typeAgainOnceOffersDrew`).
     var offerPassSoon = false
+    /// How long Claude at rest may leave a text unshown, or an Enter unanswered,
+    /// before the next Enter (`submitPaste`).
+    var enterPatience: TimeInterval = 1
     /// How long Codex or Antigravity may take to start a message Nirux
     /// handed it at a free prompt before its sender hears it hasn't
     /// (`checkStarted`).

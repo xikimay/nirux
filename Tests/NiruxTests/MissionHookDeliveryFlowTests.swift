@@ -139,7 +139,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             try parent.hook(.stop)
             waitUntil("read") { shell.pendingLeadNotices.isEmpty }
             XCTAssertNil(parent.mailbox.places()[notice.waitID])
-            XCTAssertFalse(standIn.input.contains("The merge queue"), "never typed")
+            XCTAssertFalse(standIn.typed.contains("The merge queue"), "never typed")
             withExtendedLifetime(waiter) {}
         }
     }
@@ -182,7 +182,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             let marker = "end-of-delivery"
             try XCTUnwrap(parent.column.pty).sendRaw(marker)
             waitUntil("the Lead read the trailing marker") { standIn.input.contains(marker) }
-            XCTAssertFalse(standIn.input.contains("didn't start"), "never typed")
+            XCTAssertFalse(standIn.typed.contains("didn't start"), "never typed")
             withExtendedLifetime(waiter) {}
         }
     }
@@ -518,7 +518,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             XCTAssertNil(task.shell.missionWaits.handedToHooks[unrecorded], "the stuck watch has it typed")
             task.shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + NiruxShellView.missionWaitLogAge)
             harness.waitUntil("typed after all") { task.standIn.input.contains("Then the docs.") }
-            XCTAssertFalse(task.standIn.input.contains(task.tell.message), task.standIn.input)
+            XCTAssertFalse(task.standIn.typed.contains(task.tell.message), task.standIn.typed)
             withExtendedLifetime(waiter) {}
         }
     }
@@ -740,7 +740,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             shell.pendingLeadNotices = []
             shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970)
             XCTAssertNil(parent.mailbox.places()[notice.waitID])
-            XCTAssertFalse(standIn.input.contains("The merge queue"))
+            XCTAssertFalse(standIn.typed.contains("The merge queue"))
             withExtendedLifetime(waiter) {}
         }
     }
@@ -898,7 +898,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             shell.typeLeadNotices()
             harness.waitUntil("pasted") { standIn.input.contains("landed end.") }
             harness.waitUntil("nothing owed") { parent.mailbox.places()[notice.waitID] == nil }
-            XCTAssertFalse(standIn.input.contains("end.\u{1B}[201~\r"), "no Enter")
+            XCTAssertFalse(standIn.typed.contains("end.\u{1B}[201~\r"), "no Enter")
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
         }
     }

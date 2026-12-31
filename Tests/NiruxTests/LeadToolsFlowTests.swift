@@ -921,13 +921,13 @@ final class LeadToolsFlowTests: XCTestCase {
             lead.pty.sendRaw("half a thought")
             lead.turn()
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-            XCTAssertFalse(standIn.input.contains(text), "never over a draft")
+            XCTAssertFalse(standIn.typed.contains(text), "never over a draft")
             XCTAssertTrue(lead.shell.pendingLeadNotices.contains { $0.text == text })
 
             lead.pty.sendRaw("\r")
             lead.turn()
             harness.waitUntil("the notice in its prompt") { standIn.input.contains(text) }
-            XCTAssertFalse(standIn.input.contains("earlier conversation"))
+            XCTAssertFalse(standIn.typed.contains("earlier conversation"))
             XCTAssertTrue(lead.shell.pendingLeadNotices.isEmpty, "the other conversation's is dropped")
         }
     }

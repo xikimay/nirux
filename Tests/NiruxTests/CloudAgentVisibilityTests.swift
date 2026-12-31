@@ -175,7 +175,7 @@ final class CloudAgentVisibilityTests: XCTestCase {
             XCTAssertEqual(phone.digests, original)
             XCTAssertEqual(phone.notes.value.text("task_0", wait: "turn-10000"), "reply")
             XCTAssertNil(tasks.last?.cloudJournal)
-            XCTAssertTrue(workers.allSatisfy { $0.input.isEmpty })
+            XCTAssertTrue(workers.allSatisfy { $0.typed.isEmpty })
             XCTAssertEqual(cloud.writes["task_0"], [.role(role), .space(space)])
             XCTAssertEqual(cloud.writes["task_1"], [.role(role)])
             for id in ["task_2", "task_3"] { XCTAssertEqual(cloud.writes[id], [.speaks(.mac, version: 7)]) }
