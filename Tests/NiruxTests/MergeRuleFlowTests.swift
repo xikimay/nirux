@@ -3,7 +3,7 @@ import XCTest
 @testable import Nirux
 
 /// "Always…" (docs/design/agreements.md, "The rule"), from the yeses that bring it to the merges it lets through.
-extension MergeQueueBoardFlowTests {
+final class MergeRuleFlowTests: MergeQueueBoardTestCase {
     private static let train = #","cadence":"train""#
 
     // MARK: - The offer
