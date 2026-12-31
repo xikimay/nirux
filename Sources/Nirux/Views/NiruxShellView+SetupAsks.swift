@@ -107,6 +107,8 @@ extension NiruxShellView {
         guard let spaceID = asks.space(of: ask.id) else { return }
         let asked = SetupAsk(ask, ask.lines.filter { ask.no?.contains($0) != true }, inSpace: spaceID)
         if asked.steps.contains(.iPhone), !setupPhone.isReading, !setupPhone.isLocked, Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval {
+            // Now, for the other spaces' cards.
+            setupPhone.isReading = true
             Task { await readSetupPhone(again: true) }
         }
         // Unread, the file says nothing of what is set.

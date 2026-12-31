@@ -181,6 +181,7 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(try card(shell).lines.map(\.button), ["Pair iPhone…"])
             shell.setupPhone.readAt = nil
             shell.followAsks()
+            XCTAssertTrue(shell.setupPhone.isReading, "one reading for the cards of every space")
             harness.waitUntil("the phones read again") { shell.setupPhone.readAt != nil }
             XCTAssertEqual(reads.withLock { $0 }, 1, "the Keychain once, however long the card waits")
             let token = shell.sideEffects.cloudToken
@@ -426,6 +427,28 @@ extension ChangeSetupFlowTests {
             XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { ($0.leadStartsMergeQueue, $0.tasksQueuePullRequests) = (nil, true) })
             let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
             _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true), replacing: store.load()).get()
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+        }
+    }
+
+    /// The Keychain kept the right taken back. Another space's file, still to be read, isn't a reason to ask it again.
+    func testARightTakenBackStaysOutWhileAFileIsUnread() throws {
+        try withTask { harness, lead, _ in
+            let shell = harness.shell, rights = harness.root + "/rights"
+            let other = shell.workspaceStore.createProfile(named: "Other", anchors: [], select: false).id
+            let torn = try XCTUnwrap(SpaceDefaultsStore(spaceID: other)), store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
+            _ = try torn.save(SpaceDefaults()).get()
+            try Data("{".utf8).write(to: torn.fileURL)
+            _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true), replacing: store.load()).get()
+            shell.givenRights = nil
+            try FileManager.default.removeItem(atPath: rights + "/given-rights.json")
+            XCTAssertEqual(try shell.rightsRecord().unread, [other])
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: rights)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rights) }
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = nil }
+            _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true), replacing: store.load()).get()
+            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
         }
     }

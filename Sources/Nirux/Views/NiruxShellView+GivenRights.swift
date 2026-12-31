@@ -42,8 +42,11 @@ extension NiruxShellView {
             givenRights = rights
             return rights
         }
-        if !known.unread.isEmpty, let rights = try? rightsStore.take() { givenRights = rights }
-        return givenRights ?? known
+        guard !known.unread.isEmpty, let files = try? SpaceDefaultsStore.all() else { return known }
+        let rights = known.keeping(files)
+        guard rights != known, (try? rightsStore.save(rights)) != nil else { return known }
+        givenRights = rights
+        return rights
     }
 
     /// A right taken back is out for this run even when that can't be written.
