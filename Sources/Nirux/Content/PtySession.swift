@@ -1039,7 +1039,7 @@ final class PtySession: @unchecked Sendable {
     var codexPatience: TimeInterval = 0.8
     /// How long the prompt hook of a command may take: past it, its box empty
     /// again says that one without a hook went.
-    var commandPatience: TimeInterval = 1
+    var commandPatience: TimeInterval = 4
 
     /// Whether `front`, an agent in the middle of a turn, may be typed to: it
     /// says so through its terminal as by its hooks, and shows no dialog. Not

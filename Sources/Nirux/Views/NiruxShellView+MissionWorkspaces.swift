@@ -591,7 +591,7 @@ extension NiruxShellView {
         switch typed {
         case .left:
             break
-        case .sent, .inPrompt, .beforeOffer, .cut, .endedBeforeEnter:
+        case .sent, .inPrompt, .beforeOffer, .userPressedEnter, .cut, .endedBeforeEnter:
             let recorded = typed != .sent && delivery.event.kind == .instruction
                 ? store.noteInstructions(heldNotice: [], expired: [id], at: Date().timeIntervalSince1970)
                 : store.markTyped(delivery, at: takenAt ?? (delivery.event.kind == .question ? timestamp : Date().timeIntervalSince1970))
@@ -621,6 +621,10 @@ extension NiruxShellView {
             user = "All of \(what) for “\(recipient)” is in its prompt, unsent: Claude Code makes an offer there. Answer the offer, then press Enter to send it."
             writer = "Your message to “\(recipient)” is in its prompt but wasn't sent: Claude Code makes an offer there, which Enter would accept. "
                 + "It waits there for someone to answer the offer, then press Enter or clear it."
+        case .userPressedEnter:
+            user = "Enter was pressed at the prompt of “\(recipient)” before Nirux sent \(what): look there whether it went."
+            writer = "Your message to “\(recipient)” was typed into its prompt, where someone typed too and pressed Enter: it may have gone "
+                + "with their words. Look at “\(recipient)” before sending it again."
         case .cut:
             user = "Only the start of \(what) for “\(recipient)” went into its prompt: it stopped taking it. Clear it there."
             writer = "Your message to “\(recipient)” was cut off: only its start reached its prompt, and Nirux won't type it again. "
@@ -655,6 +659,9 @@ extension NiruxShellView {
         /// All of it is in the prompt, beside an offer of Claude Code's that
         /// came up since and would take the Enter (`ClaudePromptScreen`).
         case beforeOffer
+        /// All of it went in, then words and an Enter of the user's: what it
+        /// starts is theirs.
+        case userPressedEnter
         /// Only its start reached the prompt.
         case cut
         /// All of it went in, and its agent ended before Enter.
@@ -696,13 +703,7 @@ extension NiruxShellView {
                 switch end {
                 case .taken: if !isSent { done(.sent) }
                 case .unconfirmed: unanswered()
-                case .left where isSent: break
-                case .left:
-                    let typed = self.unsent(in: pty, of: front)
-                    // An Enter of the user's may have sent it.
-                    guard case .inPrompt = typed, pty.lastEnter(since: typedAt) != nil else { return done(typed) }
-                    done(.sent)
-                    unanswered()
+                case .left: if !isSent { done(self.unsent(in: pty, of: front, since: typedAt)) }
                 }
             }
         }
@@ -713,8 +714,9 @@ extension NiruxShellView {
     }
 
     /// Why a message all pasted at the prompt of `front` got no Enter.
-    private func unsent(in pty: PtySession, of front: ForegroundProcess) -> TypedMessage {
+    private func unsent(in pty: PtySession, of front: ForegroundProcess, since typedAt: TimeInterval) -> TypedMessage {
         guard isOpen(pty) else { return .left }
+        if pty.lastEnter(since: typedAt) != nil { return .userPressedEnter }
         let snapshot = readsProcesses()
         if snapshot.isEmpty { return .inPrompt(why: "Nirux couldn't read the running processes") }
         if !snapshot.contains(front.instance) { return .endedBeforeEnter }
@@ -722,7 +724,7 @@ extension NiruxShellView {
         if PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) {
             return .inPrompt(why: "Claude Code shows a screen of its own")
         }
-        return .inPrompt(why: "someone typed meanwhile or a dialog opened")
+        return .inPrompt(why: "something else came up there, or Nirux couldn't read it")
     }
 
     /// The column a Mission message is typed into: the parent's for a

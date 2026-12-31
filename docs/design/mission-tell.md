@@ -280,11 +280,12 @@ wrote for the messages from a phone:
   5 seconds. It is the same Enter for the rest of Nirux: the turn stays that
   line's, the message is recorded once.
 - Taken: Claude Code's prompt hook ran and the line left the prompt. A skill
-  runs that hook, `/compact` doesn't: after a second without it, an empty
+  runs that hook, `/compact` doesn't: after 4 seconds without it, an empty
   prompt says that the command went. Antigravity says it works, within 20
   seconds.
 - Nothing says so in time: a toast, and a Mission's sender hears that the line
-  may still be there.
+  may still be there. Words and an Enter of the user's before Nirux's make the
+  turn theirs: the line may have gone with them, and both hear that instead.
 - **Recorded at the first Enter, as before,** not once taken: Nirux closing in
   between would type it twice (`Specs/MissionMailbox`,
   `_Buggy_TypingCrash`). It closing in the second before the next Enter loses

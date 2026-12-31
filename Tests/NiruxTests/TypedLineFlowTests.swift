@@ -63,7 +63,7 @@ final class TypedLineFlowTests: XCTestCase {
     func testADroppedEnterIsPressedAgain() throws {
         for text in ["Look at /tmp/page.png", "/compact"] {
             try withClaude { agent in
-                (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience) = (0.5, 60)
+                (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience, agent.pty.commandPatience) = (0.5, 60, 0.6)
                 try agent.printer.answer(paste: WorkingClaude.screen(text))
                 guard case .sent = agent.shell.sendTypedPrompt(agentUUID: agent.uuid, prompt: text) else { return XCTFail("refused") }
                 agent.harness.waitUntil("a second Enter") { agent.received(text, enters: 2) }
@@ -139,15 +139,18 @@ final class TypedLineFlowTests: XCTestCase {
         }
     }
 
-    /// Words and an Enter of the user's, before Nirux's: it may have gone with them.
-    func testALineTheUserSendsIsNotSaidUnsent() throws {
+    /// Words and an Enter of the user's, before Nirux's: it may have gone with
+    /// them, and the turn is theirs.
+    func testALineTheUserSendsIsTheirs() throws {
         try withClaude { agent in
             (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience) = (60, 60)
-            agent.shell.typeLine("Look at this", into: agent.pty, of: agent.front, what: "your message", for: "Reader")
+            agent.shell.typeLine("Look at this", into: agent.pty, of: agent.front, typedByNirux: true, what: "a line", for: "Reader") {
+                XCTFail("sent by Nirux")
+            }
             agent.harness.waitUntil("pasted") { agent.received("Look at this", enters: 0) && !agent.pty.isPasting }
             agent.pty.sendRaw(" please\r")
             agent.harness.waitUntil("said") { agent.shell.toast != nil }
-            XCTAssertEqual(agent.shell.toast?.message, "Nothing says that “Reader” took your message: it may still be in its prompt, unsent.")
+            XCTAssertEqual(agent.shell.toast?.message, "Enter was pressed at the prompt of “Reader” before Nirux sent a line: look there whether it went.")
         }
     }
 
