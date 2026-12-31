@@ -247,14 +247,20 @@ final class AskBookTests: XCTestCase {
 
     /// They brought it once: turned off since, it takes new ones to be offered again.
     func testARuleAgreedToUsesTheYesesBeforeIt() {
-        var book = AskBook([])
-        agree(to: "1@a", at: 1, in: &book)
-        _ = book.note(
-            isYes: true, to: [MergeRight.leadStartsQueue.rawValue], of: MergeRule.subject(ofSpace: "space"), by: Self.asker, id: "rule", at: 2
-        )
-        XCTAssertEqual(row(book), [])
-        agree(to: "3@a", at: 3, in: &book)
-        XCTAssertEqual(row(book), ["3@a"])
+        for way in [MergeRule.Way.always, .morning] {
+            var book = AskBook([])
+            agree(to: "1@a", at: 1, in: &book)
+            let right = MergeRight.leadStartsQueue, rule = MergeRule([right], until: Date(timeIntervalSince1970: 3600), by: way)
+            var card = Self.card(rule.line(right), about: MergeRule.subject(ofSpace: "space"))
+            card.option = "3600"
+            XCTAssertEqual(ask(&book, card, id: "rule", at: 2), .asked(inPlaceOf: []))
+            XCTAssertEqual(row(book), ["1@a"], "a card gives nothing")
+            XCTAssertNotNil(book.answer("rule", isYes: true, at: 2))
+            XCTAssertEqual(row(book), [])
+            XCTAssertEqual(book.wasMorning(right, until: rule.end), way == .morning)
+            agree(to: "3@a", at: 3, in: &book)
+            XCTAssertEqual(row(book), ["3@a"])
+        }
     }
 
     func testAFileItCouldNotReadAgainIsNeverWritten() throws {

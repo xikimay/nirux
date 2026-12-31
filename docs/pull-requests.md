@@ -137,6 +137,10 @@ Only routine merges count, those with nothing to warn you of. A `no`, an Undo or
 
 [What you said no to](#saying-no) is still asked. **Space Settings › Lead** says until when it is on, and turns it off at any time; turned off then on again there, it has no end. When the 30 days are over, Nirux asks you again, a train under way stops before its merge, and your next yes offers **Always…** again, unless you said no to a merge in between.
 
+Before you leave for the night, type `full autonomy` to an agent, alone or in a longer message (`full autonomy until tomorrow, I'm off to bed`). The words allow nothing yet: they open a card already filled in, with what may merge without asking you until 9:00 in the morning. **Allow** gives it, and what was waiting for your click and can go then goes too. In a space with a Lead, tick **Allow without local code review** as well to let through what no local code review has read. A pull request with a warning, or that you said no to, still waits for you.
+
+The agent hears what you chose. **Not Now** allows nothing, and the words open the card again when you want it. Nirux knows them in English, French, Spanish, German, Italian and Portuguese, when you type them yourself: pasted, they open nothing. The space needs a [merge queue](#fill-in-the-merge-queue).
+
 ### Saying no
 
 A pull request you said no to (**Not Now**, **Undo**, a typed `no`) isn't merged by Nirux until you agree again, even where you let the Lead or tasks merge without asking, and even after new commits. It leaves the queue, the others go on, and the next time an agent queues it you get the card. `don't merge`, typed to the Lead, is a no to every open pull request of the space's repositories; a message at the bottom of the window names them, and says when Nirux couldn't read them all: name the others yourself. `stop merging` isn't one: use the queue's Stop.

@@ -91,12 +91,15 @@ struct AskCard: Equatable, Sendable {
         var isTicked: Bool
         /// What only the user can do has no tick: this button opens where (`AskSubject.open`).
         let button: String?
+        /// The line it does nothing without: ticked only beside it.
+        let needs: String?
 
         init(
             id: String, thing: String, title: String, detail: String = "", warnings: [String] = [], notes: [String] = [],
-            startsTicked: Bool = true, button: String? = nil
+            startsTicked: Bool = true, button: String? = nil, needs: String? = nil
         ) {
             (self.id, self.thing, self.title, self.detail, self.warnings, self.notes) = (id, thing, title, detail, warnings, notes)
+            self.needs = needs
             (self.startsTicked, isTicked, self.button) = (startsTicked && button == nil, startsTicked && button == nil, button)
         }
     }
@@ -120,6 +123,8 @@ struct AskCard: Equatable, Sendable {
     var leavingIsNo = false
     /// What the button beside it opens (`AskSubject.review`).
     var review: String?
+
+    func canTick(_ line: Line) -> Bool { line.needs.map { needed in lines.contains { $0.id == needed && $0.isTicked } } ?? true }
 
     var ticked: AskCard {
         var card = self
@@ -248,8 +253,11 @@ struct AskBook: Equatable, Sendable {
     }
 
     mutating func tick(_ line: String, of id: String) {
-        guard let index = cards[id]?.lines.firstIndex(where: { $0.id == line && $0.button == nil }) else { return }
-        cards[id]?.lines[index].isTicked.toggle()
+        guard var card = cards[id], let index = card.lines.firstIndex(where: { $0.id == line && $0.button == nil }),
+              card.canTick(card.lines[index]) else { return }
+        card.lines[index].isTicked.toggle()
+        for other in card.lines.indices where !card.canTick(card.lines[other]) { card.lines[other].isTicked = false }
+        cards[id] = card
     }
 
     /// The click on its card: nil when there is none, or nothing ticked to
@@ -355,9 +363,17 @@ struct AskBook: Equatable, Sendable {
     /// The user's last yeses to merges that `right` would have spared them, latest first, with no no in between, since the
     /// last rule that gave it (Specs/Agreements/Rule.tla, "Row").
     func yesesInARow(sparedBy right: MergeRight, at now: Date) -> [Ask] {
-        let rules = asks.filter { $0.subject.kind == MergeRule.kind && $0.end == .agreed && $0.yes?.contains(right.rawValue) == true }
-        let since = max(rules.compactMap(\.endedAt).max() ?? 0, now.timeIntervalSince1970 - MergeRule.lifetime)
+        let since = max(rules(giving: right).map(\.at).max() ?? 0, now.timeIntervalSince1970 - MergeRule.lifetime)
         return mergeWords.prefix { $0.endedAt ?? 0 > since && !$0.isRefusal && $0.rowEndedAt == nil }.filter { $0.spared == right.rawValue }
+    }
+
+    /// Whether "full autonomy" gave `right` until then: its end offers nothing.
+    func wasMorning(_ right: MergeRight, until end: Date) -> Bool { rules(giving: right).contains { $0.rule.way == .morning && $0.rule.end == end } }
+
+    private func rules(giving right: MergeRight) -> [(rule: MergeRule, at: TimeInterval)] {
+        asks.filter { $0.end == .agreed }.compactMap { ask in
+            MergeRule(ask, ask.yes ?? []).flatMap { $0.rights.contains(right) ? ($0, ask.endedAt ?? 0) : nil }
+        }
     }
 
     /// Without the ended ones no refusal or news needs any more: a no is kept its whole life, however many came since.

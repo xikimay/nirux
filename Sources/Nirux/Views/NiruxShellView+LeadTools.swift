@@ -1301,15 +1301,11 @@ extension NiruxShellView {
             if let problem = leadQueuePermissionProblem(parent, spaceID: key.projectID) ?? problem { return answer(problem, true) }
             controller.refreshSavedForLead()
             let left = controller.saved?.resumableTrain?.leftBehind ?? ""
-            let rights = mergeRights(inSpace: key.projectID)
             guard controller.nextList == previousList, !controller.isRepositoryBusy(key.repository),
                   !controller.runsElsewhere, !controller.isRunning else {
                 return answer("The queue or its selection changed during preflight. Review it on the Board.", true)
             }
-            if let refusal = controller.startUnattended(
-                reading, numbers: numbers, cadence: cadence, allowWithoutLocalReview: rights.contains(.leadSkipsLocalReview),
-                pass: Self.leadPass(lacksReview: reading.lacksReview)
-            ) {
+            if let refusal = startByLeadsRight(reading, numbers: numbers, cadence: cadence, joining: false, in: controller) {
                 if replace, case .invalidSettings = refusal {
                     return presentLeadQueueProposal(controller, board: board, section: section, numbers: numbers, cadence: cadence) { text, error in
                         answer(refusal.message + " " + text, error)
@@ -1317,8 +1313,6 @@ extension NiruxShellView {
                 }
                 return answer("The Lead couldn’t start the queue. " + refusal.message + " Review the queue on the Board.", true)
             }
-            dismissedMergeQueueNotices.remove(key)
-            mergeQueueDidChange(projectID: key.projectID)
             answer("Started the " + cadence.title + " merge queue for " + settings.repository + " with "
                 + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar. "
                 + "A line comes to you when it ends, or stops by itself: don't wait for it awake." + left, false)
@@ -1335,6 +1329,23 @@ extension NiruxShellView {
             : "The Lead no longer has permission to start this queue."
     }
 
+    /// Without the user, what the space's rights cover: a queue of its own, or the train after the one running.
+    func startByLeadsRight(
+        _ reading: MergeQueue.ConfirmationReading, numbers: [Int], cadence: MergeQueue.Cadence, joining isAddition: Bool,
+        in controller: MergeQueueController
+    ) -> MergeQueueController.StartRefusal? {
+        let key = controller.key, withoutReview = mergeRights(inSpace: key.projectID).contains(.leadSkipsLocalReview)
+        let pass = Self.leadPass(lacksReview: reading.lacksReview)
+        let refusal = isAddition
+            ? controller.addUnattended(reading, numbers: numbers, allowWithoutLocalReview: withoutReview, pass: pass)
+            : controller.startUnattended(reading, numbers: numbers, cadence: cadence, allowWithoutLocalReview: withoutReview, pass: pass)
+        guard refusal == nil else { return refusal }
+        if !isAddition { dismissedMergeQueueNotices.remove(key) }
+        mergeQueueDidChange(projectID: key.projectID)
+        if isAddition { forecastNextTrain(controller) }
+        return nil
+    }
+
     /// The reads and checks of a Lead's Start, then the pull requests wait
     /// in the running queue for the train after the one running.
     fileprivate func readLeadQueueAddition(
@@ -1344,14 +1355,9 @@ extension NiruxShellView {
         let key = controller.key
         let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: numbers, cadence: .train) { [self] reading, problem in
             if let problem = leadQueuePermissionProblem(parent, spaceID: key.projectID) ?? problem { return answer(problem, true) }
-            if let refusal = controller.addUnattended(
-                reading, numbers: numbers, allowWithoutLocalReview: mergeRights(inSpace: key.projectID).contains(.leadSkipsLocalReview),
-                pass: Self.leadPass(lacksReview: reading.lacksReview)
-            ) {
+            if let refusal = startByLeadsRight(reading, numbers: numbers, cadence: .train, joining: true, in: controller) {
                 return answer("The Lead couldn’t add to the running train. " + refusal.message, true)
             }
-            mergeQueueDidChange(projectID: key.projectID)
-            forecastNextTrain(controller)
             answer(settings.repository + "'s running queue has " + numbers.map { "#\($0)" }.joined(separator: ", ")
                 + " for the train after the one running, composed on " + settings.baseBranch
                 + "’s tip once it has landed. The running train isn’t changed.", false)

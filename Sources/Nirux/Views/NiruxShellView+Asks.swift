@@ -32,6 +32,8 @@ final class AsksState {
     var news: [String: String] = [:]
     /// Those whose agent heard in this run that they can't show again yet.
     var toldWaiting: Set<String> = []
+    /// When "full autonomy" last found it on already, by space.
+    var toldAllowed: [String: Date] = [:]
 
     func space(of askID: String) -> String? { books.first { $0.value[askID] != nil }?.key }
 }

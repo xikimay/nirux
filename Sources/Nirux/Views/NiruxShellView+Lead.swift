@@ -296,7 +296,7 @@ extension NiruxShellView {
             tasksQueuePullRequests: rights.contains(.tasksQueue),
             uncountedRights: defaults.flatMap { uncountedRights(in: $0.defaults, ofSpace: space.id) },
             rightStates: rightEnds(inSpace: space.id).merging(endedRights(inSpace: space.id)) { $1 }
-                .mapValues { MergeRule.state(until: $0, at: sideEffects.wallNow()) },
+                .compactMapValues { MergeRule.state(until: $0, at: sideEffects.wallNow()) },
             agent: defaults?.defaults.preferredLeadAgent ?? .claude,
             dailyPass: defaults?.defaults.dailyPassIsOn ?? false,
             dailyPassHour: defaults?.defaults.dailyPassHour ?? DailyPass.defaultHour,
@@ -367,7 +367,10 @@ extension NiruxShellView {
         let counts = counted(loaded.defaults, inSpace: spaceID).mergeRights
         let known = givenRights?.given(inSpace: spaceID) ?? [:], before = known.filter { counts.contains($0.key) || $0.value <= now }
         let given = before.filter { !changed.contains($0.key) || $0.value <= now }
-            .merging(changed.filter(isOn).map { ($0, ends[$0] ?? .distantFuture) }) { $1 }
+            .merging(changed.compactMap { right in
+                // Undone, it is over again, as it was.
+                (isOn(right) ? ends[right] ?? .distantFuture : ends[right].flatMap { $0 <= now ? $0 : nil }).map { (right, $0) }
+            }) { $1 }
         /// What stands if it can't be written: nothing given, and what was taken back stays out.
         var left = known.merging(given, uniquingKeysWith: min).filter { right, _ in
             known[right] != nil && (before[right] == nil || given[right] != nil)
