@@ -13,7 +13,7 @@ struct Ask: Codable, Equatable, Sendable {
         let scope: String
     }
 
-    struct Asker: Codable, Equatable, Sendable {
+    struct Asker: Codable, Hashable, Sendable {
         let workspaceID: String
         let agentUUID: String
     }
@@ -32,7 +32,7 @@ struct Ask: Codable, Equatable, Sendable {
     /// What its subject needs to ask it again: a queue's cadence.
     let option: String?
     /// Its lines' ids, each a thing and its version.
-    let lines: [String]
+    fileprivate(set) var lines: [String]
     let asker: Asker
     /// Epoch seconds, as every time here.
     let openedAt: TimeInterval
@@ -51,7 +51,11 @@ struct Ask: Codable, Equatable, Sendable {
     var isUnused: Bool { end == .agreed && isOver != true }
 
     init(card: AskCard, by asker: Asker, id: String, at time: TimeInterval) {
-        (self.id, subject, option, lines, self.asker, openedAt) = (id, card.subject, card.option, card.lines.map(\.id), asker, time)
+        self.init(about: card.lines.map(\.id), of: card.subject, option: card.option, by: asker, id: id, at: time)
+    }
+
+    fileprivate init(about lines: [String], of subject: Subject, option: String?, by asker: Asker, id: String, at time: TimeInterval) {
+        (self.id, self.subject, self.option, self.lines, self.asker, openedAt) = (id, subject, option, lines, asker, time)
     }
 
     fileprivate mutating func end(as end: End, at time: TimeInterval, isOver: Bool = true) {
@@ -252,6 +256,28 @@ struct AskBook: Equatable, Sendable {
         forget(id)
     }
 
+    /// These leave the open card, answered or gone. `rest`: with the others,
+    /// nil to read them again before they show.
+    mutating func take(_ lines: [String], off id: String, leaving rest: AskCard?) {
+        guard let index = asks.firstIndex(where: { $0.id == id && $0.end == nil }) else { return }
+        asks[index].lines.removeAll(where: lines.contains)
+        if asks[index].lines.isEmpty { asks.remove(at: index) }
+        cards[id] = rest
+    }
+
+    /// The user's word on these, said without a click on their card. A yes is
+    /// followed as a click is.
+    mutating func note(
+        isYes: Bool, to lines: [String], of subject: Ask.Subject, option: String? = nil, by asker: Ask.Asker, id: String, at now: TimeInterval
+    ) -> Ask {
+        var ask = Ask(about: lines, of: subject, option: option, by: asker, id: id, at: now)
+        ask.end(as: isYes ? .agreed : .refused, at: now, isOver: !isYes)
+        (ask.yes, ask.no) = isYes ? (lines, []) : ([], lines)
+        asks.append(ask)
+        if isYes { clicked.insert(id) }
+        return ask
+    }
+
     mutating func noteTold(_ id: String, at now: TimeInterval) {
         guard let index = asks.firstIndex(where: { $0.id == id }) else { return }
         asks[index].toldAt = now
@@ -276,7 +302,7 @@ struct AskBook: Equatable, Sendable {
     }
 
     /// When the user said no to `line`, if that is their last word on it.
-    private func refusal(of line: String, in subject: Ask.Subject, at now: TimeInterval) -> TimeInterval? {
+    func refusal(of line: String, in subject: Ask.Subject, at now: TimeInterval) -> TimeInterval? {
         let last = asks.filter { ask in
             ask.subject == subject && now - (ask.endedAt ?? 0) < Self.refusalLifetime && ((ask.yes ?? []) + (ask.no ?? [])).contains(line)
         }.max { ($0.endedAt ?? 0) < ($1.endedAt ?? 0) }

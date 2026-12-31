@@ -123,8 +123,36 @@ extension MergeQueue {
         /// call to GitHub unanswered.
         var resumableTrain: Train? {
             guard status == .stopped, effectiveCadence == .train, !dryRun, inFlight == nil, memory != nil, let kind = stopReason?.kind,
-                  Self.resumableStops.contains(kind), let train, train.canResume else { return nil }
+                  Self.resumableStops.contains(kind), let train, train.canResume, !riding.isEmpty else { return nil }
             return train
+        }
+
+        /// The pull requests of its train, but those the user took back.
+        var riding: [Int] {
+            (train?.parts.map(\.number) ?? []).filter { number in !entries.contains { $0.number == number && $0.isTakenBack } }
+        }
+
+        /// A Resume would merge it.
+        func resumes(_ number: Int) -> Bool {
+            guard resumableTrain != nil, let index = entries.firstIndex(where: { $0.number == number }) else { return false }
+            guard case .stopped(let reason) = entries[index].step else { return entries[index].step == .waiting }
+            return riding.contains(number) || (memory?.groups.first?.contains(index) == true && [.conflict, .dependency].contains(reason.kind))
+        }
+
+        /// The user's no to these, once it has stopped. False: it left none of them.
+        /// Once nothing of its train is left to ride, no Resume takes it up.
+        mutating func takeBack(_ numbers: Set<Int>) -> Bool {
+            let resumable = resumableTrain
+            let left = entries.indices.filter { index in
+                let entry = entries[index]
+                return numbers.contains(entry.number) && entry.step != .done && entry.mergeCommit == nil && !entry.isTakenBack
+            }
+            for index in left { entries[index].step = .stopped(.takenBack) }
+            if let resumable, resumableTrain == nil, let reason = stopReason {
+                let said = resumable.resumeHint.map { reason.message.replacingOccurrences(of: $0, with: "") } ?? reason.message
+                stopReason = StopReason(kind: reason.kind, message: said, url: reason.url).appending(resumable.leftBehind)
+            }
+            return !left.isEmpty
         }
 
         /// It left a train on GitHub that no Resume takes up: a person looks at it first.

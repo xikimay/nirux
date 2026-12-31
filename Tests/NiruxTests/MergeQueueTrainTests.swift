@@ -199,6 +199,14 @@ final class MergeQueueTrainTests: XCTestCase {
         // Both queued: the one that is held merges first, whatever the confirmed order, and the train says so.
         var stacked = TrainGitHub(world: self.world())
         stacked.holds = [a: b]
+        var without = self.queue()
+        var taken = stacked
+        without.run(&taken) { $0.engine.train?.step == .waitingForChecks }
+        without.send(.takeBack([14]))
+        without.drive(&taken)
+        XCTAssertEqual(without.stopReason?.isOnTakenBack, true, String(describing: without.stopReason))
+        XCTAssertEqual(taken.world.pullRequests[12]?.state, .open)
+
         var second = self.queue()
         second.drive(&stacked)
         XCTAssertEqual(second.phase, .finished, String(describing: second.stopReason))
@@ -1078,6 +1086,150 @@ final class MergeQueueTrainTests: XCTestCase {
         second.drive(&red)
         XCTAssertEqual(second.stopReason?.message, "Required check Tests / test failed on train #901 at 0000003. It left the train. "
             + "#14 left the train too. Each failed alone on main: each may have its own failure, or main itself may fail the checks.")
+    }
+
+    /// At every moment of a train, a call to GitHub under way or not: out as long as the queue says it can leave, landed after.
+    func testAPullRequestTakenBackAtAnyMomentLeavesAndTheOthersLandWithoutIt() {
+        var moments = (out: 0, landed: 0)
+        for moment in 0... {
+            var github = TrainGitHub(world: world())
+            var queue = queue([12, 14, 16])
+            for _ in 0..<moment where queue.engine.request != nil { queue.step(&github) }
+            guard queue.engine.request != nil else { break }
+            let leaves = queue.engine.canLeave(14)
+            queue.send(.takeBack([14]))
+            queue.drive(&github)
+
+            XCTAssertEqual(queue.phase, .finished, "moment \(moment): \(queue.phase)")
+            XCTAssertEqual(github.world.pullRequests[14]?.state, leaves ? .open : .merged, "moment \(moment)")
+            XCTAssertEqual([12, 16].map { github.world.pullRequests[$0]?.state }, [.merged, .merged], "moment \(moment)")
+            XCTAssertEqual(queue.engine.isTakenBack(14), leaves, "moment \(moment)")
+            XCTAssertEqual(github.world.pullRequests.values.filter { $0.number >= 900 && $0.isOpen }.map(\.number), [], "moment \(moment)")
+            XCTAssertEqual(github.world.branches.keys.filter { $0.hasPrefix(branch) }, [], "moment \(moment)")
+            XCTAssertTrue(queue.noted("Finished: \(leaves ? 2 : 3) merged"), "moment \(moment)")
+            if leaves { moments.out += 1 } else { moments.landed += 1 }
+        }
+        XCTAssertGreaterThan(moments.out, 8, "from the start to the merge")
+        XCTAssertGreaterThan(moments.landed, 2, "from the merge on")
+    }
+
+    func testARedTrainsOtherPullRequestIsntBlamedForTheOneTakenBackWhileItCloses() {
+        var github = TrainGitHub(world: world())
+        github.failing = [b]
+        var queue = queue()
+        queue.run(&github) { $0.pendingMutation == .closePullRequest(number: 900) }
+        queue.send(.takeBack([14]))
+        queue.drive(&github)
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .stopped(.takenBack)])
+        XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12, 14], [12]])
+    }
+
+    func testOneTakenBackLeavesTheNextTrainAndRidesAgainOnceConfirmed() throws {
+        var github = TrainGitHub(world: world())
+        var queue = queue()
+        queue.run(&github) { $0.engine.train?.step == .waitingForChecks }
+        queue.send(.add([MQ.entry(16, head: c), MQ.entry(18, head: d)]))
+        queue.send(.takeBack([16]))
+        XCTAssertEqual(queue.engine.forecastRequest?.riders.map(\.number), [18])
+        XCTAssertEqual(queue.engine.train?.number, 900, "the train that runs doesn't hold it")
+        queue.send(.add([MQ.entry(16, head: c)]))
+        queue.send(.takeBack([14]))
+        XCTAssertNil(queue.engine.problem(adding: [MQ.entry(14, head: b)]), "its train closes")
+        queue.send(.add([MQ.entry(14, head: b)]))
+        queue.drive(&github)
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12, 14], [12], [18, 16, 14]])
+    }
+
+    /// The train's rerun was sent: until GitHub answers, nothing closes it.
+    func testOneThatStillLeavesItsTrainIsAddedAgainOnceTheTrainCloses() {
+        let head = TrainGitHub.commit(2)
+        var world = world()
+        world.checks[head] = MQ.checks(MQ.checkRun(id: 9, conclusion: "FAILURE"))
+        world.triage = .verdict(.flaky(reason: "a runner lost its connection"))
+        var github = TrainGitHub(world: world)
+        github.refusesRerun = true
+        var queue = queue(triagesFlakes: true)
+        queue.run(&github) { if case .rerun? = $0.pendingMutation { true } else { false } }
+        queue.send(.takeBack([14]))
+        XCTAssertEqual(queue.engine.problem(adding: [MQ.entry(14, head: b)]), "#14 is still leaving its train: add it again in a moment.")
+        queue.step(&github)
+        XCTAssertEqual(queue.pendingMutation, .closePullRequest(number: 900), "whatever GitHub answered")
+        queue.drive(&github)
+        XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .stopped(.takenBack)])
+    }
+
+    /// Left out of a train for its conflict, it rides again with the next one.
+    func testOneTakenBackAfterItsConflictRidesNoTrain() {
+        var github = TrainGitHub(world: world())
+        github.conflicts = [b]
+        var queue = queue([12, 14, 16])
+        queue.run(&github) { $0.engine.train?.step == .waitingForChecks }
+        XCTAssertTrue(queue.engine.canLeave(14))
+        queue.send(.takeBack([14]))
+        github.conflicts = []
+        queue.drive(&github)
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .stopped(.takenBack), .done])
+        XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12, 14, 16]])
+    }
+
+    /// Its branch is being pushed: no train of its own says yet what holds it.
+    func testAYesTakenBackWhileTheTrainIsPushed() {
+        func pushing() -> (MQ.Harness, TrainGitHub) {
+            var github = TrainGitHub(world: world()), queue = queue()
+            queue.run(&github) { if case .publishTrain? = $0.pendingMutation { true } else { false } }
+            queue.send(.takeBack([14]))
+            return (queue, github)
+        }
+        var (again, github) = pushing()
+        XCTAssertEqual(again.engine.problem(adding: [MQ.entry(14, head: b)]), "#14 is still leaving its train: add it again in a moment.")
+        again.drive(&github)
+        XCTAssertEqual(again.engine.entries.map(\.step), [.done, .stopped(.takenBack)])
+
+        var (stopped, left) = pushing()
+        stopped.send(.stop)
+        stopped.drive(&left)
+        XCTAssertTrue(stopped.stopReason?.message.hasPrefix("Stopped by the user.") == true, String(describing: stopped.phase))
+        XCTAssertEqual(left.world.pullRequests[14]?.state, .open)
+    }
+
+    func testATrainThatCantBeClosedAfterAYesTakenBackStopsTheQueueAndNamesIt() {
+        var github = TrainGitHub(world: world())
+        github.refusesClose = true
+        var queue = queue()
+        queue.run(&github) { $0.engine.train?.step == .waitingForChecks }
+        queue.send(.takeBack([14]))
+        queue.drive(&github)
+        XCTAssertEqual(queue.stopReason?.message, "The user took back their yes to a pull request train #900 holds. Nirux couldn’t close "
+            + "train #900: HTTP 403: Resource not accessible. Train #900 stays open on GitHub: close it rather than merge it.")
+        XCTAssertEqual(queue.stopReason?.isProblem, true)
+        XCTAssertEqual(github.world.pullRequests[12]?.state, .open)
+    }
+
+    func testAPausedTrainResumesWithoutOneTakenBackMeanwhile() throws {
+        var (queue, github) = waitingForARunner()
+        queue.send(.quit)
+        var saved = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date())
+        XCTAssertTrue(saved.resumes(14))
+        XCTAssertTrue(saved.takeBack([14]))
+        XCTAssertFalse(saved.resumes(14))
+        XCTAssertEqual(MergeQueue.NextList(leftBy: saved).numbers, [12])
+        XCTAssertEqual(saved.riding, [12])
+
+        var resumed = try resume(JSONDecoder().decode(MergeQueue.SavedQueue.self, from: JSONEncoder().encode(saved)), selection: [12])
+        XCTAssertEqual(resumed.pendingMutation, .closePullRequest(number: 900))
+        resumed.drive(&github)
+        XCTAssertEqual(resumed.phase, .finished)
+        XCTAssertEqual([12, 14].map { github.world.pullRequests[$0]?.state }, [.merged, .open])
+
+        XCTAssertTrue(try XCTUnwrap(saved.stopReason).message.hasSuffix(Self.resumeHint))
+        XCTAssertTrue(saved.takeBack([12]))
+        XCTAssertNil(saved.resumableTrain, "nobody left to land")
+        let left = try XCTUnwrap(saved.stopReason)
+        XCTAssertFalse(left.message.contains("Resume takes it up"), left.message)
+        XCTAssertTrue(left.message.hasSuffix(" Train #900 stays open on GitHub: close it rather than merge it."), left.message)
     }
 
     func testAStopOrARefusedCloseWhileARedTrainSplitsStopsTheQueue() throws {

@@ -64,6 +64,72 @@ final class MergeQueueEngineTests: XCTestCase {
         XCTAssertTrue(queue.noted("Merging aaaaaaa into main at 0000000: test ✓ (run 900); mergeable, not behind"))
     }
 
+    /// Whatever the queue was doing for it, its branch being updated included, until its merge is asked for.
+    func testAPullRequestTakenBackBeforeItsMergeLeavesAndTheNextOneMerges() {
+        var world = readyWorld()
+        world.pullRequests[53] = MQ.pullRequest(53, head: b)
+        world.checks[b] = MQ.checks(MQ.checkRun(id: 2))
+        world.compares[.compare(base: "main", head: a)] = .some(MergeQueue.Comparison(status: "diverged", aheadBy: 1, behindBy: 1, baseCommit: c))
+        let entries = [MQ.entry(52, head: a), MQ.entry(53, head: b)]
+        var updating = started(world, entries: entries)
+        XCTAssertEqual(updating.run(world), .updateBranch(number: 52, expectedHead: a))
+        updating.send(.takeBack([52]))
+        XCTAssertEqual(updating.pendingMutation, .updateBranch(number: 52, expectedHead: a), "a call sent is answered first")
+        updating.mutated(.refused(status: 403, message: "Resource not accessible"))
+        XCTAssertEqual(updating.run(world), .merge(number: 53, head: b, method: .merge), "what it answered is nobody's business now")
+
+        var stopping = started(world, entries: entries)
+        stopping.run(world)
+        stopping.send(.takeBack([52]))
+        stopping.send(.stop)
+        stopping.mutated(.sent)
+        XCTAssertEqual(stopping.engine.entries.map(\.step), [.stopped(.takenBack), .waiting], "still taken back once the queue stops")
+
+        world.compares = [:]
+        var merging = started(world, entries: entries)
+        XCTAssertEqual(merging.run(world), .merge(number: 52, head: a, method: .merge))
+        XCTAssertFalse(merging.engine.canLeave(52))
+        XCTAssertTrue(merging.engine.canLeave(53))
+        merging.send(.takeBack([52, 53]))
+        world.merge(52, as: c)
+        world.pushRuns[c] = [MQ.run(10, head: c)]
+        merging.mutated(.sent)
+        merging.answer(world)
+        XCTAssertFalse(merging.engine.canLeave(52), "merged, its nightly still to come")
+        XCTAssertNil(merging.run(world))
+        XCTAssertEqual(merging.phase, .finished)
+        XCTAssertEqual(merging.engine.entries.map(\.step), [.done, .stopped(.takenBack)])
+
+        var both = started(world, entries: entries)
+        both.send(.takeBack([52, 53]))
+        XCTAssertNil(both.run(world))
+        XCTAssertEqual(both.phase, .finished)
+        XCTAssertEqual(both.mutations, [])
+    }
+
+    /// GitHub would mark both merged.
+    func testOneBuiltOnAPullRequestTakenBackStopsTheQueue() {
+        var world = readyWorld()
+        world.pullRequests[53] = MQ.pullRequest(53, head: b)
+        world.checks[b] = MQ.checks(MQ.checkRun(id: 2))
+        let lacking = MergeQueue.Comparison(status: "diverged", aheadBy: 1, behindBy: 1, baseCommit: a)
+        world.compares[.compare(base: a, head: "main")] = .some(lacking)
+        let entries = [MQ.entry(52, head: a), MQ.entry(53, head: b)]
+        var built = started(world, entries: entries)
+        built.send(.takeBack([52]))
+        XCTAssertNil(built.run(world))
+        XCTAssertEqual(built.stopReason?.message, "#53 holds the commits of #52, whose yes the user took back: merging it would merge both.")
+        let notice = MergeQueue.leadEndNotice(repository: "acme/widgets", phase: built.engine.phase, isLeads: true, merged: [], current: 53)
+        XCTAssertEqual(notice, "The merge queue of acme/widgets stopped on #53 (dependency). It holds the commits of a pull request whose yes the "
+            + "user took back: leave that one out, and queue this one again once it doesn't hold them.")
+
+        var apart = world
+        apart.compares[.compare(base: a, head: b)] = .some(lacking)
+        var queue = started(apart, entries: entries)
+        queue.send(.takeBack([52]))
+        XCTAssertEqual(queue.run(apart), .merge(number: 53, head: b, method: .merge))
+    }
+
     private func fastQueue(_ cadence: MergeQueue.Cadence) -> MQ.Harness {
         var queue = MQ.Harness(entries: [MQ.entry(52, head: a), MQ.entry(53, head: b)], cadence: cadence)
         queue.start()

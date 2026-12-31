@@ -66,9 +66,9 @@ extension MergeQueue {
 // MARK: - Across a relaunch
 
 extension MergeQueue.NextList {
-    /// What a saved queue didn't merge, in its order: the user's, but for what it says is the Lead's.
+    /// What a saved queue didn't merge, in its order, but what the user took back: the user's, but for what it says is the Lead's.
     init(leftBy saved: MergeQueue.SavedQueue) {
-        numbers = saved.entries.filter { $0.step != .done }.map(\.number)
+        numbers = saved.entries.filter { $0.step != .done && !$0.isTakenBack }.map(\.number)
         leads = saved.leftStrayTrain ? [] : Set(saved.leads ?? []).intersection(numbers)
         isReordered = numbers != numbers.sorted()
     }

@@ -6,6 +6,8 @@
 \* Models: Sources/Nirux/Model/AskStore.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+Asks.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeAsks.swift
+\* Models: Sources/Nirux/Model/MergeYeses.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+MergeReceipts.swift
 \*
 \* One action an agent wants done on one object (merge a pull request, start a
 \* task), the user's answer to it, and what Nirux writes down about both.
@@ -44,7 +46,8 @@
 \* object exists (OwnActs.tla has a start's), two objects, two Macs, an intent that can't be written (held
 \* as a note is), the spaces' separate logs (read together).
 \*
-\* The card itself, its click, and what a quit leaves of both are in Asks.tla.
+\* The card itself, its click, and what a quit leaves of both are in Asks.tla;
+\* a yes until its merge, and its Undo, in Receipts.tla.
 \* A call GitHub refuses gives its yes back when Nirux hears of it; when it
 \* quit meanwhile, a no said since still counts before that yes (LastNoSeen).
 EXTENDS Naturals

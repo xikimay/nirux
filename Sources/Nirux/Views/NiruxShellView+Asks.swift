@@ -73,7 +73,7 @@ extension NiruxShellView {
 
     /// Written whole, then held: what can't be written didn't happen.
     @discardableResult
-    private func changeAsks<Result>(inSpace spaceID: String, _ change: (inout AskBook) -> Result) throws -> Result {
+    func changeAsks<Result>(inSpace spaceID: String, _ change: (inout AskBook) -> Result) throws -> Result {
         let before = try askBook(ofSpace: spaceID)
         var book = before
         let result = change(&book)
@@ -95,7 +95,7 @@ extension NiruxShellView {
     }
 
     /// Where it shows: at the agent that asked, else at its space's Lead.
-    private func askPlace(of asker: Ask.Asker, inSpace spaceID: String) -> (workspace: WorkspaceState, columnIndex: Int, column: ColumnState)? {
+    func askPlace(of asker: Ask.Asker, inSpace spaceID: String) -> (workspace: WorkspaceState, columnIndex: Int, column: ColumnState)? {
         liveColumn { $0.agentUUID == asker.agentUUID } ?? leadWorkspace(inSpace: spaceID).flatMap { lead in
             let terminal = lead.leadTerminal ?? lead.columns.first { $0.agentUUID != nil }
             return liveColumn { $0 === terminal }
@@ -152,7 +152,7 @@ extension NiruxShellView {
     }
 
     /// Once nothing else of its agent's workspace waits for the user.
-    private func putOutAlert(of ask: Ask, inSpace spaceID: String) {
+    func putOutAlert(of ask: Ask, inSpace spaceID: String) {
         guard let workspace = askPlace(of: ask.asker, inSpace: spaceID)?.workspace, workspace.notification == .waiting,
               askQuestions[workspace.id] == nil, !missionQuestionsHandedToUser.values.contains(workspace.id),
               !requestsState.requests.contains(where: { !$0.isAsk && $0.taskID == workspace.id }) else { return }
@@ -162,7 +162,7 @@ extension NiruxShellView {
 
     /// Each end, once, to the agent that asked, else to its space's Lead:
     /// told in the file only once it went in, so that a quit loses none.
-    private func tellAskEnds() {
+    func tellAskEnds() {
         let now = Date().timeIntervalSince1970
         let queued = pendingLeadNotices.count
         for (spaceID, book) in asks.books {
@@ -204,7 +204,11 @@ extension NiruxShellView {
 
     func noteAskTold(_ notice: LeadNotice) {
         guard notice.id.hasPrefix(Self.askNoticePrefix) else { return }
-        let id = String(notice.id.dropFirst(Self.askNoticePrefix.count))
+        noteAskTold(String(notice.id.dropFirst(Self.askNoticePrefix.count)))
+    }
+
+    /// Its agent heard of its end, or hears of it another way.
+    func noteAskTold(_ id: String) {
         guard let spaceID = asks.space(of: id) else { return }
         asks.news[id] = nil
         let now = Date().timeIntervalSince1970
