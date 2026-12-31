@@ -345,18 +345,18 @@ extension NiruxShellView {
     @discardableResult
     func changeSpaceDefaults(spaceID: String, _ change: (inout SpaceDefaults) -> Void) -> SpaceDefaultsStore.SaveError? {
         guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .couldNotWrite("The space’s folder can’t be named.") }
-        _ = try? rightsRecord()
+        let record = try? rightsRecord()
         let loaded = store.load(), before = counted(loaded.defaults, inSpace: spaceID)
         var defaults = before
         change(&defaults)
-        let given = defaults.mergeRights, recorded = givenRights?.given(inSpace: spaceID) ?? []
+        let given = defaults.mergeRights
         let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != before[keyPath: $0.key] }
         // A right this change leaves alone stays as the file has it.
         for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
         var problem: SpaceDefaultsStore.SaveError?
-        if loaded.isWritable, givenRights != nil || !changed.isEmpty {
+        if loaded.isWritable, record != nil || !changed.isEmpty {
             do {
-                try recordRights(given, inSpace: spaceID)
+                try keepRights(rightsRecord().setting(given, inSpace: spaceID))
             } catch where !given.isSubset(of: before.mergeRights) {
                 let refused = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
                 showToast(refused.message, tone: .error)
@@ -371,7 +371,7 @@ extension NiruxShellView {
             showToast(error.message, tone: .error)
             problem = error
             // One taken back stays out.
-            if loaded.isWritable { try? recordRights(recorded.subtracting(before.mergeRights.subtracting(given)), inSpace: spaceID) }
+            if loaded.isWritable, let record { try? keepRights(record.removing(before.mergeRights.subtracting(given), fromSpace: spaceID)) }
         }
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         // The Defaults tab shows the file as it is now, under the variables

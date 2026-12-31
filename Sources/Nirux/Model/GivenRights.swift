@@ -54,6 +54,15 @@ struct GivenRights: Codable, Equatable, Sendable {
         return next
     }
 
+    /// Without `taken` of the space's.
+    func removing(_ taken: Set<MergeRight>, fromSpace id: String) -> GivenRights {
+        taken.isEmpty ? self : setting(given(inSpace: id).subtracting(taken), inSpace: id)
+    }
+
+    func isWithin(_ other: GivenRights) -> Bool {
+        spaces.allSatisfy { other.spaces[$0.key, default: []].isSuperset(of: $0.value) }
+    }
+
     func forgetting(space id: String) -> GivenRights {
         var next = self
         next.spaces[id] = nil

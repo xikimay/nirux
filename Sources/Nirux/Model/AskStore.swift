@@ -203,8 +203,9 @@ struct AskBook: Equatable, Sendable {
         let before = asks.first { $0.subject == card.subject && $0.end == nil }
         for line in before.flatMap({ cards[$0.id] })?.lines ?? [] {
             guard let index = card.lines.firstIndex(where: { $0.thing == line.thing }) else { continue }
-            // Another version isn't agreed to by the tick of this one: only its absence stays.
-            card.lines[index].isTicked = line.isTicked && (card.lines[index].id == line.id || card.lines[index].isTicked)
+            // Another version, or more to warn of, isn't agreed to by the tick of this one: only its absence stays.
+            let isTheSame = card.lines[index].id == line.id && Set(card.lines[index].warnings).isSubset(of: line.warnings)
+            card.lines[index].isTicked = line.isTicked && (isTheSame || card.lines[index].isTicked)
         }
         // The same as before the last quit: that ask goes on.
         let kept = asks.first {

@@ -23,11 +23,16 @@ extension NiruxShellView {
     }
 
     func forgetRights(ofSpace spaceID: String) {
-        guard let givenRights, givenRights != givenRights.forgetting(space: spaceID) else { return }
-        self.givenRights = givenRights.forgetting(space: spaceID)
-        do { try rightsStore.save(givenRights.forgetting(space: spaceID)) } catch {
+        guard let givenRights else { return }
+        do { try keepRights(givenRights.forgetting(space: spaceID)) } catch {
             NiruxDebugLog.log("GivenRights: could not forget a deleted space: \(error)")
         }
+    }
+
+    /// The space's file was written whole: what it lost isn't given any more.
+    func followRights(in defaults: SpaceDefaults, ofSpace spaceID: String) {
+        guard let rights = try? rightsRecord() else { return }
+        try? keepRights(rights.setting(rights.counted(defaults, inSpace: spaceID).mergeRights, inSpace: spaceID))
     }
 
     /// The record, read again while it, or a space's file it is to trust, couldn't be.
@@ -41,11 +46,11 @@ extension NiruxShellView {
         return givenRights ?? known
     }
 
-    /// The space's rights are `given` from now on. One taken back is out for this run even when that can't be written.
-    func recordRights(_ given: Set<MergeRight>, inSpace spaceID: String) throws {
-        let rights = try rightsRecord(), next = rights.setting(given, inSpace: spaceID)
+    /// A right taken back is out for this run even when that can't be written.
+    func keepRights(_ next: GivenRights) throws {
+        let rights = try rightsRecord()
         guard next != rights else { return }
-        if given.allSatisfy({ rights.has($0, inSpace: spaceID) }) { givenRights = next }
+        if next.isWithin(rights) { givenRights = next }
         try rightsStore.save(next)
         givenRights = next
     }

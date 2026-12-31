@@ -8,7 +8,7 @@ struct SetupPhone {
     var isReading = false
     /// The Keychain gave no token: not asked again before the next call.
     var isLocked = false
-    /// What the last reading worked with.
+    /// What the last reading used.
     var access: (server: URL, token: NiruxCloud.ServiceToken)?
     var readAt: TimeInterval?
 }
@@ -73,7 +73,7 @@ extension NiruxShellView {
         )
     }
 
-    /// `again`: while its card waits, with the token that worked. The Keychain may ask the user for one: off the main
+    /// `again`: while its card waits, with the same token. The Keychain may ask the user for one: off the main
     /// thread, and once for a call.
     func readSetupPhone(again: Bool = false) async {
         let server = Self.currentCloudServer(), kept = again ? setupPhone.access : nil
@@ -94,6 +94,8 @@ extension NiruxShellView {
             setupPhone.access = (server, token)
         } catch {
             setupPhone.isPaired = nil
+            // Turned down, the token is read again: the user may have saved another.
+            if !noteTurnedDown(error, sentWith: token, to: server) { setupPhone.access = (server, token) }
             NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
         }
     }
@@ -108,7 +110,12 @@ extension NiruxShellView {
             Task { await readSetupPhone(again: true) }
         }
         // Unread, the file says nothing of what is set.
-        guard asked.settings.isEmpty || SpaceDefaultsStore(spaceID: spaceID)?.load().problem == nil else { return }
+        if !asked.settings.isEmpty, let problem = SpaceDefaultsStore(spaceID: spaceID)?.load().problem {
+            if card == nil {
+                tellAskWaits(ask, saying: "Nirux restarted, and can’t show the setup card again yet: \(problem) It keeps trying: end your turn.")
+            }
+            return
+        }
         let state = setupState(ofSpace: spaceID, for: asked.steps), left = asked.left(in: state, ofSpace: spaceID)
         let done = asked.subtracting(left).titles(inSpace: spaceID).joined(separator: "; ")
         guard !left.isEmpty else {

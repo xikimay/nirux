@@ -45,6 +45,23 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(answered?.card.lines.map(\.id), ["dim@2"])
     }
 
+    /// Their tick was for what the line said then.
+    func testATickGoesWhenItsLineWarnsOfMore() {
+        func card(_ warnings: String...) -> AskCard {
+            var card = Self.card("dim@1")
+            card.lines = [AskCard.Line(id: "dim@1", thing: "dim", title: "Dim", warnings: warnings, startsTicked: false)]
+            return card
+        }
+        var book = AskBook([])
+        _ = ask(&book, card("Hot."), id: "one")
+        book.tick("dim@1", of: "one")
+        _ = ask(&book, card("Hot.", "Loud."), id: "two")
+        XCTAssertEqual(book.cards["two"]?.lines.map(\.isTicked), [false])
+        book.tick("dim@1", of: "two")
+        _ = ask(&book, card("Loud."), id: "three")
+        XCTAssertEqual(book.cards["three"]?.lines.map(\.isTicked), [true])
+    }
+
     /// The answer goes to who asks now: the first agent may be gone.
     func testAnotherAgentsSameCardIsTheirs() {
         var book = AskBook([])

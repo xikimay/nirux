@@ -63,7 +63,7 @@ extension NiruxShellView {
         let checklist = currentOnboardingChecklist()
         let defaults = SpaceDefaultsStore(spaceID: space.id)?.load(), counted = self.counted(defaults?.defaults ?? SpaceDefaults(), inSpace: space.id)
         let uncountedRights = defaults.flatMap { self.uncountedRights(in: $0.defaults, ofSpace: space.id) }
-        let asked = (try? askBook(ofSpace: space.id))?.open.filter { $0.subject.kind == SetupAsk.kind }
+        let asked = (try? askBook(ofSpace: space.id))?.shown.map(\.ask).filter { $0.subject.kind == SetupAsk.kind }
             .flatMap { SetupAsk($0, inSpace: space.id).titles(inSpace: space.id) } ?? []
         Self.offMain({
             let board = BoardConfigStore(spaceID: space.id).map { BoardSections.read($0, anchors: space.anchors) }

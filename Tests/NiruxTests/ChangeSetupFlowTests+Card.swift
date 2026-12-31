@@ -197,6 +197,11 @@ extension ChangeSetupFlowTests {
             shell.sideEffects.cloudTransport = { _ in throw URLError(.notConnectedToInternet) }
             let offline = try change(["user_steps": ["iphone"]], from: task, harness)
             XCTAssertTrue(offline.isError && offline.text.hasPrefix("Not asked: Pair your iPhone."), offline.text)
+            let known = reads.withLock { $0 }
+            shell.setupPhone.readAt = nil
+            shell.followAsks()
+            harness.waitUntil("the server out of reach") { shell.setupPhone.readAt != nil }
+            XCTAssertEqual(reads.withLock { $0 }, known, "offline, the token is still the one")
             shell.sideEffects.cloudTransport = paired
             shell.setupPhone.readAt = nil
             harness.waitUntil("the phone read on the server") {
@@ -257,6 +262,16 @@ extension ChangeSetupFlowTests {
             try Data("{".utf8).write(to: file)
             shell.followAsks()
             XCTAssertEqual(try card(shell).lines.map(\.id), ["leadStartsTasks=false"])
+            (shell.asks.books, shell.asks.news, shell.pendingLeadNotices) = ([:], [:], [])
+            shell.followAsks()
+            XCTAssertEqual(shell.askRequests, [], "after a relaunch, the card has no words")
+            XCTAssertTrue(news(shell).last?.contains("can’t show the setup card again yet: defaults.json can’t be read") == true, "\(news(shell))")
+            let read = try harness.callLeadTool(SetupTool.name, from: task.0, agentUUID: task.1).text
+            XCTAssertFalse(read.contains("A card waits"), read)
+            try FileManager.default.removeItem(at: file)
+            shell.followAsks()
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["leadStartsTasks=false"])
+            try Data("{".utf8).write(to: file)
             try answer(.yes, shell)
             XCTAssertEqual(try Data(contentsOf: file), Data("{".utf8))
             XCTAssertTrue(news(shell).last?.contains("but nothing is set: defaults.json can’t be read") == true, "\(news(shell))")
@@ -405,6 +420,27 @@ extension ChangeSetupFlowTests {
             XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true })
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
+
+            // The update's first launch, that file still to be read.
+            try FileManager.default.removeItem(atPath: harness.root + "/rights/given-rights.json")
+            shell.givenRights = nil
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+            XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true })
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue], "trusted once it reads")
+        }
+    }
+
+    /// The Defaults tab writes the file whole: a right it lost there doesn't come back with a later edit.
+    func testTheDefaultsTabTakesALostRightOut() throws {
+        try withTask { harness, lead, _ in
+            let shell = harness.shell
+            shell.changeSpaceDefaults(spaceID: lead.space) { ($0.leadStartsMergeQueue, $0.tasksQueuePullRequests) = (true, true) }
+            shell.showSpaceSettings(profileID: lead.space, tab: .defaults)
+            let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)), pane = try XCTUnwrap(shell.spaceSettings?.defaults)
+            _ = try pane.actions.save(SpaceDefaults(tasksQueuePullRequests: true), store.load()).get()
+            XCTAssertEqual(try shell.rightsStore.load()?.given(inSpace: lead.space), [.tasksQueue])
         }
     }
 
