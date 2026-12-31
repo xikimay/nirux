@@ -474,6 +474,9 @@ struct PersistedSettings: Codable {
     var warnQuotaForecast: Bool = true
     /// Minutes a dialog may wait before its agent reads as stuck; 0 = off.
     var stuckAgentMinutes: Int?
+    static let defaultStuckAgentMinutes = 10
+    /// What Settings offers.
+    static let stuckAgentMinuteChoices = [0, 5, 10, 15, 30, 60]
     /// A working Claude that may be going in circles says so on its row
     /// (see `AgentCirclingHint`). On by default: missing decodes to true.
     var agentCirclingHint: Bool = true

@@ -337,15 +337,19 @@ extension NiruxShellView {
 
     /// Saves `change` to the space's defaults.json at once. An unreadable
     /// file is replaced (set aside first) even when nothing changes: what
-    /// it held reads as unset until then.
-    func changeSpaceDefaults(spaceID: String, _ change: (inout SpaceDefaults) -> Void) {
-        guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return }
+    /// it held reads as unset until then. What stopped the save, which a
+    /// toast says too.
+    @discardableResult
+    func changeSpaceDefaults(spaceID: String, _ change: (inout SpaceDefaults) -> Void) -> SpaceDefaultsStore.SaveError? {
+        guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .couldNotWrite("The space’s folder can’t be named.") }
         let loaded = store.load()
         var defaults = loaded.defaults
         change(&defaults)
+        var problem: SpaceDefaultsStore.SaveError?
         if defaults != loaded.defaults || loaded.status == .unreadable,
            case .failure(let error) = store.save(defaults, replacing: loaded) {
             showToast(error.message, tone: .error)
+            problem = error
         }
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         // The Defaults tab shows the file as it is now, under the variables
@@ -354,6 +358,7 @@ extension NiruxShellView {
             let saved = store.load()
             if settings.defaults.hasUnsavedRows { settings.defaults.rebase(on: saved) } else { settings.defaults.show(saved) }
         }
+        return problem
     }
 
     /// Whether the space's Lead starts tasks itself. A defaults.json Nirux

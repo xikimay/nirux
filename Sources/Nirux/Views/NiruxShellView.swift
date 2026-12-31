@@ -130,6 +130,9 @@ final class NiruxShellView: NSView {
     /// Turns both options of Sonnet reading turn ends on (the app); false
     /// when they couldn't be saved.
     var turnOnTurnReading: (() -> Bool)?
+    /// The app's part of settings saved outside its Settings window: those
+    /// before, then those of now.
+    var onSettingsSaved: ((PersistedSettings, PersistedSettings) -> Void)?
     /// "Compact at turn end" waiting for its claude to rest: column ID → task ID.
     var compactsAtTurnEnd: [UUID: String] = [:]
     /// Tasks on their way to the other agent at a plan limit, by task ID.
@@ -355,6 +358,8 @@ final class NiruxShellView: NSView {
     var waitingBricks: [String: KnowledgeStore.Loaded.Waiting] = [:]
     /// What agents kept at the user's request, by workspace, oldest first.
     var keptFacts: [String: [KeptFact]] = [:]
+    /// What agents changed with `change_setup`, by workspace, oldest first.
+    var setupChanges: [String: [SetupChange]] = [:]
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []
@@ -701,6 +706,9 @@ final class NiruxShellView: NSView {
         }
         sidebar.onUndoKept = { [weak self] workspaceID, brick in
             self?.undoKeptFact(brick, workspaceID: workspaceID)
+        }
+        sidebar.onUndoSetup = { [weak self] workspaceID, change in
+            self?.undoSetupChange(change, workspaceID: workspaceID)
         }
         sidebar.onContextOffer = { [weak self] wsIndex, colIndex, choice in
             self?.takeContextOffer(choice, workspaceIndex: wsIndex, columnIndex: colIndex)

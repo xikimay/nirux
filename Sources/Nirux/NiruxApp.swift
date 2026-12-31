@@ -17,6 +17,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
             guard let shell, shell !== oldValue else { return }
             wireSettings(shell.settingsWindow)
             shell.turnOnTurnReading = { [weak self] in self?.setTurnReading(true) ?? false }
+            shell.onSettingsSaved = { [weak self] in self?.settingsSaved($1, replacing: $0) }
         }
     }
     var updaterController: SPUStandardUpdaterController?
