@@ -17,12 +17,16 @@ extension NiruxShellView {
 
     private func tryRightsAgain() {
         guard givenRights == nil else { return _ = try? rightsRecord() }
-        rightsReadAt = Date()
+        guard !isReadingRights else { return }
+        isReadingRights = true
         Task { [weak self, rightsStore] in
             // Its question to a user who is away must stop nothing else.
-            guard case .success = await Task.detached(operation: { Result { try rightsStore.load() } }).value else { return }
-            _ = try? self?.rightsRecord()
-            self?.refreshSpaceSettingsLead()
+            let read = await Task.detached { Result { try rightsStore.load() } }.value
+            guard let self else { return }
+            (isReadingRights, rightsReadAt) = (false, Date())
+            guard let rights = try? rightsStore.take(read) else { return }
+            (givenRights, storedRights) = (rights, rights)
+            refreshSpaceSettingsLead()
         }
     }
 
@@ -56,6 +60,7 @@ extension NiruxShellView {
 
     /// The record, read or written again while it, or a space's file it is to trust, couldn't be.
     func rightsRecord() throws -> GivenRights {
+        guard !isReadingRights else { throw GivenRights.NoAnswerYet() }
         rightsReadAt = Date()
         guard let known = givenRights else {
             let rights = try rightsStore.take()

@@ -10,12 +10,14 @@ final class NiruxShellView: NSView {
     let requestsState = RequestsState()
     /// Nirux's own cards for the user (`openAsk`).
     let asks = AsksState()
-    let rightsStore: GivenRights.Store
+    var rightsStore: GivenRights.Store
     /// Nil while the record can't be read.
     var givenRights: GivenRights?
     /// The record as last read or written.
     var storedRights: GivenRights?
     var rightsReadAt = Date()
+    /// macOS may be asking the user: nothing else reads the record meanwhile.
+    var isReadingRights = false
     var mergeAsks = MergeAsks()
     var inspectingFinishedTasks = false
     /// The user's choice and the window's width (see `SidebarFold`).

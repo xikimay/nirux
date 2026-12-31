@@ -79,6 +79,10 @@ struct GivenRights: Codable, Equatable, Sendable {
         }
     }
 
+    struct NoAnswerYet: LocalizedError {
+        var errorDescription: String? { "it hasn’t answered yet. If macOS asks about “Nirux rights”, answer, then try again." }
+    }
+
     /// Where the record is kept.
     struct Store: Sendable {
         let read: @Sendable () throws -> Data?
@@ -115,8 +119,8 @@ struct GivenRights: Codable, Equatable, Sendable {
         func save(_ rights: GivenRights) throws { try write(JSONEncoder().encode(rights)) }
 
         /// The record, given what the spaces' files hold: the first one trusts them.
-        func take(_ files: [String: SpaceDefaults?]) throws -> GivenRights {
-            guard let record = try load() else {
+        func take(_ record: GivenRights?, given files: [String: SpaceDefaults?]) throws -> GivenRights {
+            guard let record else {
                 let rights = GivenRights(trusting: files)
                 try save(rights)
                 return rights
@@ -127,9 +131,11 @@ struct GivenRights: Codable, Equatable, Sendable {
             return rights
         }
 
+        func take() throws -> GivenRights { try take(Result { try load() }) }
+
         /// Given what every space's file holds now.
-        func take() throws -> GivenRights {
-            do { return try take(SpaceDefaultsStore.all()) } catch {
+        func take(_ read: Result<GivenRights?, any Error>) throws -> GivenRights {
+            do { return try take(read.get(), given: SpaceDefaultsStore.all()) } catch {
                 NiruxDebugLog.log("GivenRights: no record: \(error)")
                 throw error
             }

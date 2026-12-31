@@ -44,8 +44,8 @@ final class CloudSettingsPane: NSObject {
         under: liveBox
     )
     private(set) lazy var view = build()
-    /// The status changed height: the window fits the pane again.
     var onTokenSaved: (() -> Void)?
+    /// The status changed height: the window fits the pane again.
     var onResize: (() -> Void)? {
         didSet { devices?.onResize = onResize }
     }

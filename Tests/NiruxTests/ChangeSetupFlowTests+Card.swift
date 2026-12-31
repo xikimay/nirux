@@ -614,6 +614,32 @@ extension ChangeSetupFlowTests {
         }
     }
 
+    /// macOS asks for the Keychain while the user is away: once, and one answer is enough.
+    func testTheKeychainAsksOneQuestion() throws {
+        try withTask { harness, lead, _ in
+            let shell = harness.shell, kept = shell.rightsStore
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
+            let reads = OSAllocatedUnfairLock(initialState: 0), answer = DispatchSemaphore(value: 0)
+            shell.rightsStore = GivenRights.Store(read: {
+                reads.withLock { $0 += 1 }
+                if !Thread.isMainThread { answer.wait() }
+                return try kept.read()
+            }, write: kept.write)
+            shell.givenRights = nil
+            for _ in 1...3 {
+                shell.rightsReadAt = .now - 601
+                XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+            }
+            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
+            let refused = shell.changeSpaceDefaults(spaceID: lead.space) { $0.tasksQueuePullRequests = true }
+            XCTAssertTrue(refused?.message.contains("answer, then try again") == true, refused?.message ?? "given")
+            for _ in 1...3 { answer.signal() }
+            harness.waitUntil("their answer brings the right back") { shell.mergeRights(inSpace: lead.space) == [.leadStartsQueue] }
+            XCTAssertEqual(reads.withLock { $0 }, 1)
+            XCTAssertNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.tasksQueuePullRequests = true })
+        }
+    }
+
     /// The update's launch couldn't write the first record: the one that a click writes since has every space's rights.
     func testALateFirstRecordForgetsNoSpace() throws {
         try withTask { harness, lead, _ in

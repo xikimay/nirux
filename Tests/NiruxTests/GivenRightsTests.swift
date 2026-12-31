@@ -1,6 +1,10 @@
 import XCTest
 @testable import Nirux
 
+private extension GivenRights.Store {
+    func take(_ files: [String: SpaceDefaults?]) throws -> GivenRights { try take(load(), given: files) }
+}
+
 final class GivenRightsTests: XCTestCase {
     /// A record in memory, as the Keychain's: read and written whole.
     private final class Record: @unchecked Sendable {
