@@ -1085,6 +1085,10 @@ A queue that runs a train takes them, for a train after it:
   written in the saved queue: the Resume closes that train, and the others ride
   a new one. With none left to ride, no Resume is offered, and the Board says to
   close the train rather than merge it.
+- **Kept back** (`MutationResult.withheld`, 2026-12-31): just before the call of
+  a merge, [the gate](agreements.md#the-gate) may answer instead of GitHub. One
+  the user refused leaves, as above. Without what allowed it, the queue stops
+  (`StopReason.withheld`), with nothing sent and its train to resume.
 
 Not done: a second train's checks running while the first one's post-merge
 run goes on. It would shorten the cycle and put fewer pull requests in each

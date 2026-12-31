@@ -309,7 +309,7 @@ extension MergeQueueBoardFlowTests {
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = nil }
             _ = try ask("12", #","cadence":"train""#, in: shell)
             let settings = try XCTUnwrap(queue.engine?.settings)
-            XCTAssertNil(queue.add(settings: settings, entries: [MQ.entry(12, head: Self.a)], askedBy: .task, confirmedBy: .task))
+            XCTAssertNil(queue.add(settings: settings, entries: [MQ.entry(12, head: Self.a)], askedBy: .task, confirmedBy: .task, pass: .rights([.tasksQueue])))
             shell.followAsks()
             XCTAssertEqual(shell.askRequests, [])
             XCTAssertTrue(try news(in: shell).contains("a queue that runs has it, the user isn't asked any more"))

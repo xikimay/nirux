@@ -17,8 +17,7 @@ enum AgreementPhrases {
         let act = if case .toAct(let asked) = question { asked.kind } else { Agreement.Act.Kind?.none }
         let verbs = act.map { $0 == .start ? starts : cleanups } ?? merges
         let known = act == nil ? known : known.union(verbs).union(taskNouns)
-        let words = folded(message).replacingOccurrences(of: "'", with: "").split { !$0.isLetter && !$0.isNumber }
-            .map { heldLetterReleased($0, known: known) }
+        let words = words(of: message, known: known)
         guard !words.isEmpty, words.allSatisfy(known.contains) else { return .other }
         /// A word of each group, one right after the other.
         func says(_ groups: Set<String>...) -> Bool {
@@ -46,6 +45,13 @@ enum AgreementPhrases {
             return isAsked || says(halts) ? .no : .other
         }
         return isAsked && (says(yeses) || says(verbs) || says(acts)) && message.allSatisfy(fitsYes) ? .yes : .other
+    }
+
+    /// "Don't merge", not "stop merging".
+    static func negates(_ message: String) -> Bool { !negations.isDisjoint(with: words(of: message, known: known)) }
+
+    private static func words(of message: String, known: Set<String>) -> [String] {
+        folded(message).replacingOccurrences(of: "'", with: "").split { !$0.isLetter && !$0.isNumber }.map { heldLetterReleased($0, known: known) }
     }
 
     /// Not a contrary emoji. An approving one can carry a skin tone. (No

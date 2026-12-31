@@ -148,9 +148,11 @@ extension MergeQueue {
                 return numbers.contains(entry.number) && entry.step != .done && entry.mergeCommit == nil && !entry.isTakenBack
             }
             for index in left { entries[index].step = .stopped(.takenBack) }
+            // An older Nirux would take the train up as it is, with them.
+            if resumable != nil, train?.parts.map(\.number) != riding { train?.step = .closing(.takenBack) }
             if let resumable, resumableTrain == nil, let reason = stopReason {
                 let said = resumable.resumeHint.map { reason.message.replacingOccurrences(of: $0, with: "") } ?? reason.message
-                stopReason = StopReason(kind: reason.kind, message: said, url: reason.url).appending(resumable.leftBehind)
+                stopReason = reason.saying(said).appending(resumable.leftBehind)
             }
             return !left.isEmpty
         }

@@ -62,6 +62,9 @@ final class MergeQueueTaskAskTests: XCTestCase {
             XCTAssertTrue(saved([.stopped(reason(kind))], status: .stopped, stop: reason(kind)).needsAPerson, kind.rawValue)
         }
         XCTAssertFalse(saved([.done], status: .finished).needsAPerson)
+        let withheld = saved([.stopped(.withheld("why")), .waiting], status: .stopped, stop: .withheld("why"))
+        XCTAssertEqual([12, 13].map(withheld.outcome), [.withheld, .withheld])
+        XCTAssertTrue(withheld.needsAPerson)
     }
 
     func testOnlyAFinishedCodeReviewOfTheHeadCounts() {

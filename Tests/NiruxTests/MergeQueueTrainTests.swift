@@ -755,7 +755,8 @@ final class MergeQueueTrainTests: XCTestCase {
         let queue = MergeQueueController(
             projectID: "project", repository: MQ.widgets, client: client,
             local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
-            stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks")
+            stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks"),
+            gate: { _ in nil }
         )
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }
@@ -780,16 +781,16 @@ final class MergeQueueTrainTests: XCTestCase {
             queue.forecast { heard.add(name + ($0.map { " tells of \($0.left)" } ?? " says nothing")) }
         }
 
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a)], cadence: .train))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a)], cadence: .train, pass: .yes))
         advance(to: "train #900 open") { queue.engine?.train?.number == 900 }
-        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(16, head: c)]))
+        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(16, head: c)], pass: .yes))
         let first = try XCTUnwrap(queue.engine?.forecastRequest)
         client.hold(first)
         forecast("first")
 
         // Its agent pushes a fix, confirmed while git still tries the old head.
         client.update { $0.world.push(16, head: e) }
-        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(16, head: e)]))
+        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(16, head: e)], pass: .yes))
         forecast("second")
         waitUntil("the second trial to end") { heard.all.count == 1 }
         client.release(first)
@@ -1195,6 +1196,40 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(left.world.pullRequests[14]?.state, .open)
     }
 
+    /// All of its merge or nothing: without one of them it is made again, and a stop leaves it to resume.
+    func testATrainTheGateKeepsBack() throws {
+        func atItsMerge() -> (MQ.Harness, TrainGitHub) {
+            var github = TrainGitHub(world: world()), queue = queue()
+            queue.run(&github) { if case .merge? = $0.pendingMutation { true } else { false } }
+            return (queue, github)
+        }
+        var (refused, github) = atItsMerge()
+        refused.mutated(.withheld(.init(refused: [14])))
+        XCTAssertEqual(refused.pendingMutation, .closePullRequest(number: 900))
+        refused.drive(&github)
+        XCTAssertEqual(refused.phase, .finished)
+        XCTAssertEqual(refused.engine.entries.map(\.step), [.done, .stopped(.takenBack)])
+        XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12, 14], [12]])
+
+        var (both, closed) = atItsMerge()
+        both.mutated(.withheld(.init(refused: [12, 14])))
+        both.drive(&closed)
+        XCTAssertEqual(both.phase, .finished)
+        XCTAssertEqual(closed.world.pullRequests[900]?.state, .closed)
+
+        for (leaving, riding) in [(Set<Int>(), [12, 14]), ([14], [12])] {
+            var (stopped, left) = atItsMerge()
+            stopped.mutated(.withheld(.init(refused: leaving, stop: .withheld("A setting is off."))))
+            stopped.drive(&left)
+            XCTAssertEqual(stopped.stopReason?.isWithheld, true)
+            XCTAssertEqual(left.world.pullRequests[900]?.state, .open)
+            let saved = MergeQueue.SavedQueue(engine: stopped.engine, dryRun: false, savedAt: Date())
+            XCTAssertEqual(saved.resumableTrain?.number, 900)
+            XCTAssertEqual(saved.riding, riding)
+            XCTAssertEqual(saved.train?.step, leaving.isEmpty ? .waitingForChecks : .closing(.takenBack), "an older Nirux resumes no other step")
+        }
+    }
+
     func testATrainThatCantBeClosedAfterAYesTakenBackStopsTheQueueAndNamesIt() {
         var github = TrainGitHub(world: world())
         github.refusesClose = true
@@ -1202,7 +1237,7 @@ final class MergeQueueTrainTests: XCTestCase {
         queue.run(&github) { $0.engine.train?.step == .waitingForChecks }
         queue.send(.takeBack([14]))
         queue.drive(&github)
-        XCTAssertEqual(queue.stopReason?.message, "The user took back their yes to a pull request train #900 holds. Nirux couldn’t close "
+        XCTAssertEqual(queue.stopReason?.message, "The user said no to a pull request train #900 holds. Nirux couldn’t close "
             + "train #900: HTTP 403: Resource not accessible. Train #900 stays open on GitHub: close it rather than merge it.")
         XCTAssertEqual(queue.stopReason?.isProblem, true)
         XCTAssertEqual(github.world.pullRequests[12]?.state, .open)
@@ -1312,7 +1347,7 @@ final class MergeQueueTrainTests: XCTestCase {
         let driver = MergeQueueDriver(
             engine: MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train,
                                       triagesFlakes: true),
-            client: client, local: local, clock: MergeQueueFlowTests.VirtualClock().queueClock
+            client: client, local: local, clock: MergeQueueFlowTests.VirtualClock().queueClock, gate: { _ in nil }
         )
         driver.start()
         waitUntil("the train ends") { !driver.engine.phase.isActive }
@@ -1553,7 +1588,8 @@ final class MergeQueueTrainTests: XCTestCase {
         let queue = MergeQueueController(
             projectID: "project", repository: MQ.widgets, client: client,
             local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
-            stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks")
+            stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks"),
+            gate: { _ in nil }
         )
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }
@@ -1592,7 +1628,7 @@ final class MergeQueueTrainTests: XCTestCase {
         func count(_ isOne: (MergeQueue.Mutation) -> Bool) -> Int { client.mutations.filter(isOne).count }
 
         let first = launch()
-        XCTAssertNil(first.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train))
+        XCTAssertNil(first.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train, pass: .yes))
         advance(to: "the pause") { !first.isRunning }
         XCTAssertEqual(first.saved?.stopReason?.kind, .runner)
         XCTAssertEqual(first.resumableTrain?.number, 900, "Resume is offered without a restart too")
@@ -1605,12 +1641,12 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(second.resumableTrain?.number, 900)
         XCTAssertEqual(second.resumableTrain(with: MQ.settings())?.number, 900)
         XCTAssertNil(second.resumableTrain(with: MQ.settings(requiredChecks: ["test", "lint"])), "the Lead starts a queue then, as any other")
-        if case .invalidSettings? = second.resume(settings: MQ.settings(requiredChecks: ["test", "lint"])) {} else {
+        if case .invalidSettings? = second.resume(settings: MQ.settings(requiredChecks: ["test", "lint"]), pass: .yes) {} else {
             XCTFail("other Board Settings are confirmed again")
         }
         second.removeFromSelection(14)
         XCTAssertNil(second.resumableTrain, "a list without one of its pull requests is another queue")
-        XCTAssertNotNil(second.resume(settings: MQ.settings()))
+        XCTAssertNotNil(second.resume(settings: MQ.settings(), pass: .yes))
         XCTAssertFalse(second.isRunning)
         XCTAssertEqual(client.mutations.count, 7, "a refused Resume calls nothing")
         second.addToSelection(14, repository: MQ.widgets)
@@ -1619,8 +1655,8 @@ final class MergeQueueTrainTests: XCTestCase {
             $0.reruns = [MQ.checks(MQ.checkRun(id: 69, conclusion: "CANCELLED")), MQ.checks(MQ.checkRun(id: 79))]
             $0.world.jobs[69] = Self.starved
         }
-        XCTAssertNil(second.resume(settings: MQ.settings()))
-        XCTAssertEqual(second.resume(settings: MQ.settings()), .alreadyRunning)
+        XCTAssertNil(second.resume(settings: MQ.settings(), pass: .yes))
+        XCTAssertEqual(second.resume(settings: MQ.settings(), pass: .yes), .alreadyRunning)
 
         // Nirux quits while the train waits for a runner once more: it is left as it is, and the launch after takes it up.
         advance(to: "the wait for a runner") { if case .waitingForRunner? = second.engine?.train?.step { true } else { false } }
@@ -1631,7 +1667,7 @@ final class MergeQueueTrainTests: XCTestCase {
         MergeQueueController.waitForFiles()
         let third = launch()
         XCTAssertEqual(third.resumableTrain?.resumes, 1)
-        XCTAssertNil(third.resume(settings: MQ.settings()))
+        XCTAssertNil(third.resume(settings: MQ.settings(), pass: .yes))
         advance(to: "the train on the base") { !third.isRunning }
         XCTAssertEqual(third.engine?.phase, .finished)
         XCTAssertEqual(third.engine?.entries.map(\.step), [.done, .done])
@@ -1649,7 +1685,7 @@ final class MergeQueueTrainTests: XCTestCase {
         paused.save(to: files.state)
         fourth.reloadSaved()
         XCTAssertEqual(fourth.resumableTrain?.number, 900)
-        XCTAssertNil(fourth.start(settings: MQ.settings(), entries: [MQ.entry(16, head: c)], cadence: .train))
+        XCTAssertNil(fourth.start(settings: MQ.settings(), entries: [MQ.entry(16, head: c)], cadence: .train, pass: .yes))
         MergeQueueController.waitForFiles()
         let journal = try String(contentsOf: files.journal, encoding: .utf8)
         XCTAssertTrue(journal.contains("Started in place of train #900 left to resume. Train #900 stays open on GitHub: close it rather "
@@ -2028,7 +2064,7 @@ final class MergeQueueTrainTests: XCTestCase {
         let waits = HeldWaits()
 
         let first = launch(client, root: root, time: time, waits: waits)
-        XCTAssertNil(first.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train))
+        XCTAssertNil(first.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train, pass: .yes))
         advance(waits, to: "the pause") { !first.isRunning }
         XCTAssertEqual(first.saved?.stopReason?.kind, .checksUnfinished)
         let sent = client.mutations
@@ -2039,7 +2075,7 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertFalse(second.isRunning, "never by itself")
         XCTAssertEqual(second.resumableTrain(with: MQ.settings())?.number, 900)
         client.update { $0.world.checks[head] = MQ.checks(MQ.checkRun(id: 9)) }
-        XCTAssertNil(second.resume(settings: MQ.settings(), byLead: true))
+        XCTAssertNil(second.resume(settings: MQ.settings(), pass: .rights([.leadStartsQueue])))
         advance(waits, to: "the train on the base") { !second.isRunning }
         XCTAssertEqual(second.engine?.phase, .finished)
         XCTAssertEqual(client.mutations.dropFirst(2).map(MergeQueue.Engine.describe).first, "merge of #900 at 0000002")

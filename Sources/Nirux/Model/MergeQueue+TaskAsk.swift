@@ -21,6 +21,8 @@ extension MergeQueue {
             case left(StopReason.Kind)
             /// Its queue stopped, for no reason of its own: it stays in the list.
             case stopped(StopReason.Kind)
+            /// As `stopped`, for want of what allowed its merge.
+            case withheld
             /// Read again before its train, it couldn't join; why, for its code review.
             case refused(String?)
             /// Merged or closed outside the queue.
@@ -122,7 +124,8 @@ extension MergeQueue.SavedQueue {
         // Its nightly may still run, or have failed: it is on the base.
         if entry.step == .done || entry.mergeCommit != nil { return .merged }
         guard case .stopped(let reason) = entry.step, reason.isOfPullRequest, reason != stopReason || isStoppedByOnePullRequest else {
-            return isRunning ? nil : .stopped(stopReason?.kind ?? .interrupted)
+            guard !isRunning else { return nil }
+            return stopReason?.isWithheld == true ? .withheld : .stopped(stopReason?.kind ?? .interrupted)
         }
         // A train that turns red takes back those one of its riders kept out.
         return isRunning && [.conflict, .dependency].contains(reason.kind) ? nil : .left(reason.kind)
@@ -161,6 +164,9 @@ extension MergeQueue.TaskAsk {
             return "\(pullRequest) left the merge queue (\(kind.rawValue)): \(next)"
         case .stopped(.user), .stopped(.interrupted):
             return nil
+        case .withheld:
+            return "The merge queue of \(repository) stopped before #\(number) merged: what the user had allowed it with doesn’t count any more. "
+                + "Change and queue nothing: #\(number) stays in the list, for them to start, and a line comes when it is merged."
         case .stopped(let kind):
             return "The merge queue of \(repository) stopped (\(kind.rawValue)) before #\(number) merged. It is no fault of your branch: change "
                 + "and queue nothing. #\(number) stays in the list, and a line comes when it is merged."

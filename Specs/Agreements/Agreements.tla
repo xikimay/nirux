@@ -11,6 +11,8 @@
 \* Models: Sources/Nirux/Views/NiruxShellView+GivenRights.swift
 \* Models: Sources/Nirux/Model/MergeYeses.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeReceipts.swift
+\* Models: Sources/Nirux/Model/MergeGate.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+MergeGate.swift
 \*
 \* One action an agent wants done on one object (merge a pull request, start a
 \* task), the user's answer to it, and what Nirux writes down about both.
@@ -29,14 +31,16 @@
 \* Cards FALSE goes with the first: the agent asks in its own terminal, or the
 \* merge queue's sheet does, and Nirux only remembers what was asked.
 \*
-\* The code has the first step. What Nirux does itself, task starts and
-\* cleanups, is in OwnActs.tla. For merges:
+\* The code has the second step for merges, with the space's rights beside the
+\* yeses (Gate.tla), and the first for the verdicts below and for what Nirux does
+\* itself, task starts and cleanups (OwnActs.tla). For merges:
 \* - the object is a pull request, from the moment it is opened, and its version
 \*   its head. The queue's own branch updates keep the version: its intent names
 \*   every head it made from the confirmed one. It names no yes (Pass): GitHub can
 \*   refuse the call, so every word up to the merge counts.
-\* - what GitHub refused is written too, only to say who merged later. So is
-\*   that the pull request's own task queued it: shown, never judged on.
+\* - what GitHub refused is written too, only to say who merged later. So are
+\*   that the pull request's own task queued it, and that a setting let it
+\*   through: shown, never judged on.
 \* - a message is read for one pull request: a yes or a no to a question that
 \*   names others is, for this one, only "wrote something".
 \* - the list is read when the user opens it: Reads is fair because they can.
@@ -50,7 +54,8 @@
 \* as a note is), the spaces' separate logs (read together).
 \*
 \* The card itself, its click, and what a quit leaves of both are in Asks.tla;
-\* a yes until its merge, and its Undo, in Receipts.tla.
+\* a yes until its merge, and its Undo, in Receipts.tla; what lets a merge
+\* through, or keeps it back, in Gate.tla.
 \* A call GitHub refuses gives its yes back when Nirux hears of it; when it
 \* quit meanwhile, a no said since still counts before that yes (LastNoSeen).
 EXTENDS Naturals

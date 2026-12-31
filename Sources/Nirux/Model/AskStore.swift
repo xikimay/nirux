@@ -283,6 +283,11 @@ struct AskBook: Equatable, Sendable {
     mutating func note(
         isYes: Bool, to lines: [String], of subject: Ask.Subject, option: String? = nil, by asker: Ask.Asker, id: String, at now: TimeInterval
     ) -> Ask {
+        // Refused again, only the last no counts.
+        if !isYes {
+            forgetNo(to: lines, in: subject)
+            asks.removeAll { $0.end == .refused && $0.no?.isEmpty == true && $0.toldAt != nil }
+        }
         var ask = Ask(about: lines, of: subject, option: option, by: asker, id: id, at: now)
         ask.end(as: isYes ? .agreed : .refused, at: now, isOver: !isYes)
         (ask.yes, ask.no) = isYes ? (lines, []) : ([], lines)
@@ -301,10 +306,10 @@ struct AskBook: Equatable, Sendable {
         for index in asks.indices where asks[index].subject == subject { asks[index].no?.removeAll(where: lines.contains) }
     }
 
-    /// Without the ended ones no refusal or news needs any more.
+    /// Without the ended ones no refusal or news needs any more: a no is kept its whole life, however many came since.
     mutating func prune(at now: TimeInterval) {
         let ended = asks.filter { $0.end != nil && !$0.isUnused }.sorted { ($0.endedAt ?? 0) > ($1.endedAt ?? 0) }
-        let old = ended.dropFirst(Self.maxEnded) + ended.filter { now - ($0.endedAt ?? 0) >= Self.refusalLifetime }
+        let old = ended.filter { $0.no?.isEmpty != false }.dropFirst(Self.maxEnded) + ended.filter { now - ($0.endedAt ?? 0) >= Self.refusalLifetime }
         let gone = Set(old.map(\.id))
         asks.removeAll { gone.contains($0.id) }
     }
@@ -316,10 +321,16 @@ struct AskBook: Equatable, Sendable {
 
     /// When the user said no to `line`, if that is their last word on it.
     func refusal(of line: String, in subject: Ask.Subject, at now: TimeInterval) -> TimeInterval? {
-        let last = asks.filter { ask in
-            ask.subject == subject && now - (ask.endedAt ?? 0) < Self.refusalLifetime && ((ask.yes ?? []) + (ask.no ?? [])).contains(line)
-        }.max { ($0.endedAt ?? 0) < ($1.endedAt ?? 0) }
-        return last?.no?.contains(line) == true ? last?.endedAt : nil
+        lastWord(in: subject, at: now) { $0 == line }.flatMap { $0.isNo ? $0.at : nil }
+    }
+
+    /// The user's last word on the lines `isMeant` picks.
+    func lastWord(in subject: Ask.Subject, at now: TimeInterval, on isMeant: (String) -> Bool) -> (at: TimeInterval, isNo: Bool)? {
+        asks.compactMap { ask in
+            guard ask.subject == subject, let at = ask.endedAt, now - at < Self.refusalLifetime else { return nil }
+            let isNo = ask.no?.contains(where: isMeant) == true
+            return isNo || ask.yes?.contains(where: isMeant) == true ? (at, isNo) : nil
+        }.max { $0.at < $1.at }
     }
 }
 
@@ -368,9 +379,12 @@ struct AskStore: Sendable {
         }
     }
 
+    /// Never one `load` would refuse.
     func save(_ asks: [Ask]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try PrivateFileWrite.write(encoder.encode(File(schemaVersion: Self.schemaVersion, asks: asks)), to: fileURL)
+        let data = try encoder.encode(File(schemaVersion: Self.schemaVersion, asks: asks))
+        guard data.count <= Self.maxFileBytes else { throw Problem.notAFile }
+        try PrivateFileWrite.write(data, to: fileURL)
     }
 }

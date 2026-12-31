@@ -250,6 +250,19 @@ final class MergeQueueStoreTests: XCTestCase {
         XCTAssertNil(MergeQueue.SavedQueue.load(from: url))
     }
 
+    /// An older Nirux reads it as a queue that was interrupted; no other stop writes more than before.
+    func testAStopForWantOfAnAgreementReadsBack() throws {
+        let stop = MergeQueue.StopReason.withheld("A setting is off.")
+        let data = try JSONEncoder().encode(stop)
+        XCTAssertEqual(try JSONDecoder().decode(MergeQueue.StopReason.self, from: data), stop)
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["kind"] as? String, "interrupted")
+        XCTAssertTrue(stop.appending("More.").isWithheld)
+        let other = MergeQueue.StopReason(kind: .interrupted, message: "Quit.")
+        XCTAssertFalse(other.isWithheld)
+        XCTAssertFalse(try XCTUnwrap(String(data: try JSONEncoder().encode(other), encoding: .utf8)).contains("withheld"))
+        XCTAssertEqual(ProjectBoard.queueStopLabel(stop, workflow: nil), "not allowed")
+    }
+
     func testAnInterruptedMergeSaysWhenItsCallWasSent() {
         var world = MQ.World()
         world.pullRequests[52] = MQ.pullRequest(52, head: MQ.sha("a"))

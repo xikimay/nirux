@@ -75,7 +75,7 @@ extension MergeQueue {
         let usersList = listIsLeads ? ""
             : " The Board's list is the user's now, so queue_merge would be refused: suggest yours to them in this conversation."
         switch phase {
-        case .stopped(let reason) where reason.kind != .user && reason.kind != .interrupted:
+        case .stopped(let reason) where reason.kind != .user && (reason.kind != .interrupted || reason.isWithheld):
             let once = reason.kind == .checksUnfinished ? "Now, or once they are done," : "Once that is over,"
             let resume: String? = resumable.map { train in
                 guard train.resumes < Limits.leadResumes else {
@@ -84,8 +84,11 @@ extension MergeQueue {
                 return " its train stays open. \(once) queue_merge its pull requests again with cadence train: that resumes it."
             }
             let next = switch reason.kind {
+            case .interrupted: " What the user had allowed its next merge with doesn't count any more (merge_queue_status says what)."
+                + (resumable == nil ? " queue_merge what is left: it asks them on a card." : " Its train stays open: tell the user, who presses "
+                    + "Resume on the Board.")
             case .agentBusy: " Its agent stayed busy: queue it again only once that agent is back at its prompt."
-            case .dependency where reason.isOnTakenBack: " It holds the commits of a pull request whose yes the user took back: leave that one "
+            case .dependency where reason.isOnTakenBack: " It holds the commits of a pull request the user said no to: leave that one "
                 + "out, and queue this one again once it doesn't hold them."
             case .dependency: " It holds another open pull request's commits: queue the two together, or it once that one landed."
             case .github: " GitHub didn't answer:" + (resume ?? " nothing to fix, merge_queue_status has the journal.")
@@ -101,7 +104,7 @@ extension MergeQueue {
             let waited = waiting.isEmpty || resumable != nil ? "" : " " + waiting.map { "#\($0)" }.joined(separator: ", ")
                 + " waited for the next train: queue \(waiting.count == 1 ? "it" : "them") again."
             return "The merge queue of \(repository) stopped" + (current.map { " on #\($0)" } ?? "")
-                + " (\(reason.kind.rawValue))." + next + landed + waited + (resumable == nil ? usersList : "")
+                + " (\(reason.isWithheld ? "not allowed" : reason.kind.rawValue))." + next + landed + waited + (resumable == nil ? usersList : "")
         case .finished:
             let leftIt = left.isEmpty ? "" : " " + left.map { "#\($0)" }.joined(separator: ", ")
                 + " left it, an agent still busy: queue it again once that agent is back at its prompt." + usersList

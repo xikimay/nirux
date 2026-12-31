@@ -152,6 +152,44 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(AskBook(book.asks).clicked, [], "no yes of the next run")
     }
 
+    /// On any line meant: the last of them, whatever the version.
+    func testTheLastWordAcrossVersions() {
+        var book = AskBook([])
+        let subject = Self.card().subject
+        let last = { (book: AskBook, time: TimeInterval) in book.lastWord(in: subject, at: time) { $0.hasPrefix("dim@") } }
+        XCTAssertNil(last(book, 0))
+        for (index, isYes) in [false, true, false].enumerated() {
+            let time = TimeInterval(index + 1) * 10
+            _ = book.note(isYes: isYes, to: ["dim@\(index)"], of: subject, by: Self.asker, id: "\(index)", at: time)
+            XCTAssertEqual(last(book, time)?.isNo, !isYes)
+            XCTAssertEqual(last(book, time)?.at, time)
+        }
+        XCTAssertNil(book.lastWord(in: subject, at: 30) { $0.hasPrefix("paint@") })
+        XCTAssertNil(last(book, 30 + 91 * Self.day))
+    }
+
+    func testANoIsKeptItsWholeLifeHoweverManyCameSince() {
+        var book = AskBook([])
+        let subject = Self.card().subject
+        for index in 0...300 { _ = book.note(isYes: false, to: ["dim@\(index)"], of: subject, by: Self.asker, id: "\(index)", at: TimeInterval(index)) }
+        book.prune(at: 301)
+        XCTAssertNotNil(book.refusal(of: "dim@0", in: subject, at: 301))
+        for time in [302.0, 303] {
+            _ = book.note(isYes: false, to: ["dim@0"], of: subject, by: Self.asker, id: "\(time)", at: time)
+            book.noteTold("\(time)", at: time)
+        }
+        XCTAssertEqual(book.asks.filter { $0.no == ["dim@0"] }.map(\.id), ["303.0"], "said again, once")
+        XCTAssertNil(book["302.0"], "its agent heard of it")
+    }
+
+    func testAFileItCouldNotReadAgainIsNeverWritten() throws {
+        let store = try XCTUnwrap(AskStore(spaceID: "space", stateDirectory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
+        var book = AskBook([])
+        _ = book.note(isYes: false, to: (0..<60_000).map { "dim@\($0)" }, of: Self.card().subject, by: Self.asker, id: "one", at: 1)
+        XCTAssertThrowsError(try store.save(book.asks))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL.path))
+    }
+
     func testOldEndsAreForgottenOpenOnesNever() {
         var book = AskBook([])
         XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "one"), .asked(inPlaceOf: []))

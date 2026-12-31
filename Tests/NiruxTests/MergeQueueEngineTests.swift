@@ -107,6 +107,38 @@ final class MergeQueueEngineTests: XCTestCase {
         XCTAssertEqual(both.mutations, [])
     }
 
+    /// GitHub wasn't asked: one the user refused leaves and the next goes on; without what allows it, nothing more is sent.
+    func testAMergeTheGateKeepsBack() {
+        var world = readyWorld()
+        world.pullRequests[53] = MQ.pullRequest(53, head: b)
+        world.checks[b] = MQ.checks(MQ.checkRun(id: 2))
+        let entries = [MQ.entry(52, head: a), MQ.entry(53, head: b)]
+        let stop = MergeQueue.StopReason.withheld("A setting is off.")
+
+        var refused = started(world, entries: entries)
+        XCTAssertEqual(refused.run(world), .merge(number: 52, head: a, method: .merge))
+        refused.mutated(.withheld(.init(refused: [52])))
+        XCTAssertEqual(refused.engine.entries.first?.step, .stopped(.takenBack))
+        XCTAssertEqual(refused.run(world), .merge(number: 53, head: b, method: .merge))
+        refused.mutated(.withheld(.init(refused: [53])))
+        XCTAssertNil(refused.run(world))
+        XCTAssertEqual(refused.phase, .finished, "nothing is left")
+
+        for refusedToo in [Set<Int>(), [52]] {
+            var stopped = started(world, entries: entries)
+            stopped.run(world)
+            stopped.mutated(.withheld(.init(refused: refusedToo, stop: stop)))
+            XCTAssertNil(stopped.engine.request)
+            XCTAssertEqual(stopped.phase, .stopped(stop), "it never says that GitHub may have merged it")
+            XCTAssertEqual(stopped.engine.entries.map(\.step), [.stopped(refusedToo.isEmpty ? stop : .takenBack), .waiting])
+            let notice = MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped.phase, isLeads: true, merged: [], current: nil)
+            XCTAssertEqual(notice, "The merge queue of acme/widgets stopped (not allowed). What the user had allowed its next merge with doesn't "
+                + "count any more (merge_queue_status says what). queue_merge what is left: it asks them on a card.")
+        }
+        XCTAssertNil(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: .stopped(.init(kind: .interrupted, message: "Quit.")), isLeads: true,
+                                              merged: [], current: nil), "a quit still says nothing")
+    }
+
     /// GitHub would mark both merged.
     func testOneBuiltOnAPullRequestTakenBackStopsTheQueue() {
         var world = readyWorld()
@@ -120,8 +152,8 @@ final class MergeQueueEngineTests: XCTestCase {
         XCTAssertNil(built.run(world))
         XCTAssertEqual(built.stopReason?.message, "#53 holds the commits of #52, whose yes the user took back: merging it would merge both.")
         let notice = MergeQueue.leadEndNotice(repository: "acme/widgets", phase: built.engine.phase, isLeads: true, merged: [], current: 53)
-        XCTAssertEqual(notice, "The merge queue of acme/widgets stopped on #53 (dependency). It holds the commits of a pull request whose yes the "
-            + "user took back: leave that one out, and queue this one again once it doesn't hold them.")
+        XCTAssertEqual(notice, "The merge queue of acme/widgets stopped on #53 (dependency). It holds the commits of a pull request the user said "
+            + "no to: leave that one out, and queue this one again once it doesn't hold them.")
 
         var apart = world
         apart.compares[.compare(base: a, head: b)] = .some(lacking)
