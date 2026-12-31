@@ -706,7 +706,7 @@ extension NiruxShellView {
                 switch end {
                 case .taken: if !isSent { done(.sent) }
                 case .unconfirmed: unanswered()
-                case .left: if !isSent { done(self.unsent(in: pty, of: front, since: typedAt)) }
+                case .left: if !isSent { done(self.unsent(text, in: pty, of: front, since: typedAt)) }
                 }
             }
         }
@@ -717,11 +717,11 @@ extension NiruxShellView {
     }
 
     /// Why a message all pasted at the prompt of `front` got no Enter.
-    private func unsent(in pty: PtySession, of front: ForegroundProcess, since typedAt: TimeInterval) -> TypedMessage {
+    private func unsent(_ text: String, in pty: PtySession, of front: ForegroundProcess, since typedAt: TimeInterval) -> TypedMessage {
         guard isOpen(pty) else { return .left }
         let snapshot = readsProcesses()
         if !snapshot.isEmpty, !snapshot.contains(front.instance) { return .endedBeforeEnter }
-        if pty.lastEnter(since: typedAt) != nil { return .userPressedEnter }
+        if !pty.keepsPaste(text, since: typedAt, of: front) { return .userPressedEnter }
         if snapshot.isEmpty { return .inPrompt(why: "Nirux couldn't read the running processes") }
         if pty.showsClaudeOffer(of: pty.foregroundProcess(snapshot: snapshot)) { return .beforeOffer }
         if PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) {
