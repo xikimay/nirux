@@ -51,13 +51,19 @@ final class MergeQueueDriver {
     let client: any MergeQueueGitHub
     private let local: MergeQueueLocalAccess
     private let clock: MergeQueueClock
+    /// Just before a call is sent: what keeps it back, if anything does.
+    private let gate: (MergeQueue.Mutation) -> MergeQueue.Withheld?
 
     /// After every event: the engine now, and what it noted.
     var onUpdate: ((MergeQueue.Engine, [MergeQueue.Note]) -> Void)?
     /// Before and after each mutation: its command line, then its result.
     var onMutation: ((MergeQueue.Mutation, _ command: String, MergeQueue.MutationResult?) -> Void)?
 
-    init(engine: MergeQueue.Engine, client: any MergeQueueGitHub, local: MergeQueueLocalAccess, clock: MergeQueueClock) {
+    init(
+        engine: MergeQueue.Engine, client: any MergeQueueGitHub, local: MergeQueueLocalAccess, clock: MergeQueueClock,
+        gate: @escaping (MergeQueue.Mutation) -> MergeQueue.Withheld?
+    ) {
+        self.gate = gate
         self.engine = engine
         self.client = client
         self.local = local
@@ -71,7 +77,11 @@ final class MergeQueueDriver {
     }
 
     func send(_ event: MergeQueue.Event) {
-        let output = engine.handle(event, now: clock.now())
+        var output = engine.handle(event, now: clock.now())
+        while let request = output.request, case .mutate(let mutation) = request.action, let withheld = gate(mutation) {
+            let next = engine.handle(.mutated(requestID: request.id, .withheld(withheld)), now: clock.now())
+            output = MergeQueue.Engine.Output(request: next.request, notes: output.notes + next.notes)
+        }
         // The request goes out before anyone hears of the step: a Stop from
         // a listener finds a mutation already sent, never one about to be.
         if let request = output.request { run(request) }

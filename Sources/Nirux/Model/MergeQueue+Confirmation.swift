@@ -65,6 +65,9 @@ extension MergeQueue {
         /// In the order the next Start proposes.
         var candidates: [Candidate] = []
 
+        /// One of them has a task here whose review didn't run.
+        var lacksReview: Bool { candidates.contains { !$0.missingReviews.isEmpty } }
+
         func leadStartRefusal(
             confirmation: Confirmation, numbers: [Int], cadence: Cadence, allowWithoutLocalReview: Bool = false
         ) -> String? {

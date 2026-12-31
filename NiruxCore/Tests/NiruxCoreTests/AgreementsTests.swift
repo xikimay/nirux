@@ -168,6 +168,20 @@ struct AgreementsTests {
         #expect(judged.map(\.subject) == [.merge(merge(lamp), isByQueue: true, isAskedByTask: true)])
     }
 
+    /// The verdict is the user's word alone; a log from before, or without it, writes and reads no more than it did.
+    @Test func aMergeUnderASettingKeepsItsVerdict() throws {
+        let lines = [true, false].map {
+            Agreement.Line.intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false, isBySetting: $0))
+        }
+        var log = Agreement.Log([.began(at: 1), lines[0]])
+        let judged = log.judge([merge(lamp)], at: 900)
+        #expect(judged.map(\.verdict) == [.none])
+        #expect(judged.map(\.subject) == [.merge(merge(lamp), isByQueue: true, isAskedByTask: false, isBySetting: true)])
+        let written = lines + judged.map(Agreement.Line.judged)
+        #expect(try JSONDecoder().decode([Agreement.Line].self, from: JSONEncoder().encode(written)) == written)
+        #expect(try !String(decoding: JSONEncoder().encode(lines[1]), as: UTF8.self).contains("isBySetting"))
+    }
+
     /// EndsAtTheCall
     @Test func aStopAfterACallGitHubRefusedIsSeen() {
         let yes = note("yes", at: 150, asked: [.init(lamp, head: "h1")])

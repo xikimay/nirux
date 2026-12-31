@@ -325,6 +325,8 @@ final class FakeQueueClient: MergeQueueGitHub, @unchecked Sendable {
         lock.withLock { change(&world) }
     }
 
+    func pullRequestHead(_ number: Int) -> String? { lock.withLock { world.pullRequests[number]?.headOid } }
+
     func read(_ read: MergeQueue.Read, settings: BoardConfig.QueueSettings) -> Result<MergeQueue.ReadResult, GitHub.CLI.Failure> {
         lock.withLock {
             recordedReads.append(read)

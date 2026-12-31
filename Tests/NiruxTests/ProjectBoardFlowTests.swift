@@ -935,7 +935,7 @@ final class ProjectBoardFlowTests: BoardRepositoryTestCase {
             let queue = shell.mergeQueue(projectID: space.id, repository: MQ.widgets)
             queue.beginActivity = { NSObject() }
             queue.endActivity = { _ in }
-            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))]))
+            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], pass: .yes))
             let gadgets = BoardConfig(repository: "acme/gadgets", baseBranch: "main", requiredChecks: ["test"],
                                       postMergeWorkflow: .noWorkflow)
             XCTAssertNoThrow(try XCTUnwrap(BoardConfigStore(spaceID: space.id)).save(gadgets).get())

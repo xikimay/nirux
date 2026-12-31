@@ -65,7 +65,8 @@ extension MergeQueue {
         var canResume: Bool {
             guard number != nil, mergeCommit == nil, !commits.isEmpty, commits.count <= Self.maxSavedCommits else { return false }
             switch step {
-            case .waitingForChecks, .waitingForRunner: return true
+            // Closing for one the user refused since, a stopped train is taken up without it.
+            case .waitingForChecks, .waitingForRunner, .closing(.takenBack): return true
             default: return false
             }
         }
@@ -1353,7 +1354,7 @@ extension MergeQueue.Engine {
             case .refused(_, let message):
                 // Not this queue's branch: left as it is.
                 return stop(MergeQueue.StopReason(kind: .train, message: "git didn’t create the train’s branch \(trainBranch): \(message)."))
-            case .uncertain, .rateLimited, .dryRun:
+            case .uncertain, .rateLimited, .dryRun, .withheld:
                 return read([.branch(trainBranch)], for: .train(.unclearPush(head: composition.head, result: result)))
             }
         }
@@ -1371,7 +1372,7 @@ extension MergeQueue.Engine {
             read([.pullRequests(head: train.branch)], for: .train(.opened(result)))
         case .redClose(let red):
             guard result == .sent else {
-                let why = red == .takenBack ? MergeQueue.StopReason(kind: .train, message: "The user took back their yes to a pull request "
+                let why = red == .takenBack ? MergeQueue.StopReason(kind: .train, message: "The user said no to a pull request "
                     + "\(train.name) holds.") : red
                 return stop(why.appending(" Nirux couldn’t close \(train.name): \(Self.describe(result))."))
             }

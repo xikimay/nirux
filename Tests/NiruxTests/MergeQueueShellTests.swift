@@ -79,7 +79,9 @@ final class MergeQueueShellTests: XCTestCase {
         let queue = shell.mergeQueue(projectID: projectID, repository: MQ.widgets)
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))]))
+        shell.mergeAsks.yeses.note([MergeVersion(number: 52, head: MQ.sha("a"))], on: nil, by: nil, answer: "start", at: Date().timeIntervalSince1970,
+                                   as: .lent, in: queue.key)
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], pass: .yes))
         return queue
     }
 
@@ -109,7 +111,7 @@ final class MergeQueueShellTests: XCTestCase {
         reading.baseRuns = world.baseRuns
         reading.candidates = [candidate]
 
-        XCTAssertNil(queue.startUnattended(reading, numbers: [52], cadence: .standard, allowWithoutLocalReview: true))
+        XCTAssertNil(queue.startUnattended(reading, numbers: [52], cadence: .standard, allowWithoutLocalReview: true, pass: .rights([.leadStartsQueue])))
         XCTAssertTrue(queue.isRunning)
         XCTAssertTrue(waitUntil("the wait for the nightly") { queue.engine?.statusText.contains("waiting for the nightly") == true })
         queue.stop()
@@ -137,7 +139,7 @@ final class MergeQueueShellTests: XCTestCase {
         func notices() -> [String] { shell.pendingLeadNotices.map(\.text).filter { $0.contains("merge queue of") } }
         @MainActor func run(byLead: Bool, until stop: (MergeQueueController) -> Void) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], cadence: .standard, by: byLead ? .lead : .user))
+            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], cadence: .standard, by: byLead ? .lead : .user, pass: .yes))
             stop(queue)
             XCTAssertTrue(waitUntil("the queue to end") { !queue.isRunning })
         }
@@ -196,7 +198,7 @@ final class MergeQueueShellTests: XCTestCase {
         func left() -> [String] { shell.pendingLeadNotices.map(\.text).filter { $0.contains("goes on without") } }
 
         let entries = [MQ.entry(52, head: MQ.sha("a")), MQ.entry(54, head: MQ.sha("b"))]
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: entries, cadence: .train, by: .lead))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: entries, cadence: .train, by: .lead, pass: .rights([.leadStartsQueue])))
         XCTAssertTrue(waitUntil("the Lead hears #54 left") { !left().isEmpty })
         let notice = try XCTUnwrap(MergeQueue.leadLeftNotice(repository: "acme/widgets", left: [
             (number: 54, reason: MergeQueue.StopReason(kind: .conflict, message: ""))
@@ -355,7 +357,7 @@ final class MergeQueueShellTests: XCTestCase {
             checksTimeoutMinutes: 30, postMergeTimeoutMinutes: 30
         )
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        XCTAssertNil(newer.start(settings: gadgets, entries: [MQ.entry(53, head: MQ.sha("b"))]))
+        XCTAssertNil(newer.start(settings: gadgets, entries: [MQ.entry(53, head: MQ.sha("b"))], pass: .yes))
         newer.stop()
 
         let notice = try XCTUnwrap(shell.statusBar.queueNotice)
@@ -422,7 +424,7 @@ final class MergeQueueShellTests: XCTestCase {
             baseBranch: gadgets.baseBranch, requiredChecks: gadgets.requiredChecks, postMergeWorkflow: gadgets.postMergeWorkflow,
             mergeMethod: gadgets.mergeMethod, checksTimeoutMinutes: 30, postMergeTimeoutMinutes: 30
         )
-        XCTAssertNil(second.start(settings: gadgets, entries: [MQ.entry(52, head: MQ.sha("a"))]))
+        XCTAssertNil(second.start(settings: gadgets, entries: [MQ.entry(52, head: MQ.sha("a"))], pass: .yes))
 
         let notice = try XCTUnwrap(shell.statusBar.queueNotice)
         XCTAssertTrue(notice.text.hasSuffix("(+1 other queue)"), notice.text)

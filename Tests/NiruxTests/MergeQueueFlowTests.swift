@@ -210,7 +210,8 @@ final class MergeQueueFlowTests: XCTestCase {
 
     @MainActor
     private func controller(
-        _ client: any MergeQueueGitHub, clock: VirtualClock, projectID: String = "project"
+        _ client: any MergeQueueGitHub, clock: VirtualClock, projectID: String = "project",
+        gate: @escaping ([MergeQueue.MergePart]) -> MergeQueue.Withheld? = { _ in nil }
     ) -> MergeQueueController {
         let controller = MergeQueueController(
             projectID: projectID,
@@ -218,7 +219,8 @@ final class MergeQueueFlowTests: XCTestCase {
             client: client,
             local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
             stateDirectory: stateDirectory,
-            lockFolder: lockFolder
+            lockFolder: lockFolder,
+            gate: gate
         )
         controller.clock = clock.queueClock
         return controller
@@ -232,7 +234,11 @@ final class MergeQueueFlowTests: XCTestCase {
         let b = MQ.sha("b")
         let world = GitHubWorld(pullRequests: [52: a, 53: b])
         let clock = VirtualClock()
-        let queue = controller(GitHubCLIQueueClient(gh: world.run), clock: clock)
+        var told: [(merge: MergeQueue.MergePart, mergedThen: [Int])] = []
+        let queue = controller(GitHubCLIQueueClient(gh: world.run), clock: clock) { parts in
+            told += parts.map { ($0, world.mergedNumbers) }
+            return nil
+        }
         var began = 0
         var ended = 0
         queue.beginActivity = {
@@ -242,24 +248,21 @@ final class MergeQueueFlowTests: XCTestCase {
         queue.endActivity = { _ in ended += 1 }
         var changes = 0
         queue.onChange = { changes += 1 }
-        var told: [(merge: Int, heads: [String], mergedThen: [Int])] = []
-        queue.onMerge = { merges, isRefused in
-            XCTAssertFalse(isRefused)
-            told += merges.map { ($0.number, $0.heads, world.mergedNumbers) }
-        }
+        queue.onMergeRefused = { XCTFail("\($0)") }
 
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a), MQ.entry(53, head: b)]))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a), MQ.entry(53, head: b)], pass: .yes))
         XCTAssertTrue(queue.isRunning)
         XCTAssertFalse(queue.isDryRun)
         XCTAssertTrue(MergeQueueLock.isHeld(repository: MQ.widgets, folder: lockFolder))
-        XCTAssertEqual(queue.start(settings: MQ.settings(), entries: [MQ.entry(54, head: a)]), .alreadyRunning)
+        XCTAssertEqual(queue.start(settings: MQ.settings(), entries: [MQ.entry(54, head: a)], pass: .yes), .alreadyRunning)
 
         waitUntil("the queue to stop") { !queue.isRunning }
         XCTAssertEqual(queue.engine?.phase, .finished)
         XCTAssertEqual(world.mergedNumbers, [52, 53])
-        XCTAssertEqual(told.map(\.merge), [52, 53])
-        XCTAssertEqual(told.map(\.heads), [[a], [b]])
-        XCTAssertEqual(told.map(\.mergedThen), [[], [52]], "each told before its call")
+        XCTAssertEqual(told.map(\.merge), [
+            .init(number: 52, heads: [a], isAskedByTask: false, pass: .yes), .init(number: 53, heads: [b], isAskedByTask: false, pass: .yes)
+        ])
+        XCTAssertEqual(told.map(\.mergedThen), [[], [52]], "each asked about before its call")
         XCTAssertTrue(world.forbiddenCalls.isEmpty, "\(world.forbiddenCalls)")
         XCTAssertTrue(world.answeredOffMain)
         XCTAssertEqual(world.allCalls.filter { $0.starts(with: ["pr", "merge"]) },
@@ -287,14 +290,46 @@ final class MergeQueueFlowTests: XCTestCase {
     @MainActor
     func testAMergeGitHubRefusesIsToldAgain() {
         let world = GitHubWorld(pullRequests: [52: MQ.sha("a")], mergeRefusal: "gh: Resource not accessible (HTTP 403)\n")
-        let queue = controller(GitHubCLIQueueClient(gh: world.run), clock: VirtualClock())
+        var told: [String] = []
+        let queue = controller(GitHubCLIQueueClient(gh: world.run), clock: VirtualClock()) { parts in
+            told += parts.map { "asked #\($0.number)" }
+            return nil
+        }
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }
-        var told: [Bool] = []
-        queue.onMerge = { told.append($1) }
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))]))
+        queue.onMergeRefused = { parts in told += parts.map { "refused #\($0.number)" } }
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], pass: .yes))
         waitUntil("the queue to stop") { !queue.isRunning }
-        XCTAssertEqual(told, [false, true])
+        XCTAssertEqual(told, ["asked #52", "refused #52"])
+    }
+
+    /// GitHub never hears of what the gate keeps back: one the user refused leaves the others go, and the queue stops on one
+    /// nothing allows any more.
+    @MainActor
+    func testTheGateKeepsAMergeFromGitHub() throws {
+        let world = GitHubWorld(pullRequests: [52: MQ.sha("a"), 53: MQ.sha("b"), 54: MQ.sha("c")])
+        let queue = controller(GitHubCLIQueueClient(gh: world.run), clock: VirtualClock()) { parts in
+            switch parts.map(\.number) {
+            case [52]: .init(refused: [52])
+            case [54]: .init(stop: .withheld("A setting is off."))
+            default: nil
+            }
+        }
+        queue.beginActivity = { NSObject() }
+        queue.endActivity = { _ in }
+        let entries = [MQ.entry(52, head: MQ.sha("a")), MQ.entry(53, head: MQ.sha("b")), MQ.entry(54, head: MQ.sha("c"))]
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: entries, pass: .rights([.leadStartsQueue])))
+        waitUntil("the queue to stop") { !queue.isRunning }
+        XCTAssertEqual(world.mergedNumbers, [53])
+        XCTAssertEqual(world.allCalls.filter { $0.starts(with: ["pr", "merge"]) }.count, 1)
+        let stop = MergeQueue.StopReason.withheld("A setting is off.")
+        XCTAssertEqual(queue.engine?.entries.map(\.step), [.stopped(.takenBack), .done, .stopped(stop)])
+        XCTAssertEqual(queue.engine?.phase, .stopped(stop))
+        XCTAssertEqual(queue.selection, [54], "what the user refused isn't in the next list")
+        MergeQueueController.waitForFiles()
+        let saved = try XCTUnwrap(MergeQueue.SavedQueue.load(from: try XCTUnwrap(queue.files?.state)))
+        XCTAssertEqual(saved.stopReason?.isWithheld, true)
+        XCTAssertNil(saved.inFlight)
     }
 
     @MainActor
@@ -314,7 +349,7 @@ final class MergeQueueFlowTests: XCTestCase {
             stoppedWhileRunning = true
             queue.stop()
         }
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a)]))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a)], pass: .yes))
         waitUntil("the queue to stop") { !queue.isRunning }
         XCTAssertTrue(stoppedWhileRunning)
         XCTAssertEqual(queue.engine?.phase, .stopped(MergeQueue.StopReason(kind: .user, message: "Stopped by the user.")))
@@ -340,7 +375,7 @@ final class MergeQueueFlowTests: XCTestCase {
             engine: MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(52, head: a)]),
             client: FakeQueueClient(world: world),
             local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
-            clock: VirtualClock().queueClock
+            clock: VirtualClock().queueClock, gate: { _ in nil }
         )
         var phaseWhenSent: MergeQueue.Phase?
         driver.onMutation = { [weak driver] _, _, result in
@@ -369,7 +404,7 @@ final class MergeQueueFlowTests: XCTestCase {
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }
         XCTAssertTrue(queue.isDryRun)
-        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a)]))
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a)], pass: .yes))
         XCTAssertFalse(MergeQueueLock.isHeld(repository: MQ.widgets, folder: lockFolder))
         waitUntil("the queue to stop") { !queue.isRunning }
         guard case .stopped(let reason)? = queue.engine?.phase else { return XCTFail("\(String(describing: queue.engine?.phase))") }
@@ -418,7 +453,7 @@ final class MergeQueueFlowTests: XCTestCase {
         let second = controller(client, clock: VirtualClock())
         XCTAssertTrue(second.runsElsewhere)
         XCTAssertEqual(second.saved?.status, .running)
-        XCTAssertEqual(second.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a)]), .lockedElsewhere)
+        XCTAssertEqual(second.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a)], pass: .yes), .lockedElsewhere)
         elsewhere.release()
         // Once that Nirux let go, the board reads it as interrupted.
         second.reloadSaved()
@@ -429,15 +464,15 @@ final class MergeQueueFlowTests: XCTestCase {
     @MainActor
     func testStartRefusesAnInvalidList() {
         let queue = controller(FakeQueueClient(), clock: VirtualClock())
-        XCTAssertEqual(queue.start(settings: MQ.settings(), entries: []), .nothingToQueue)
+        XCTAssertEqual(queue.start(settings: MQ.settings(), entries: [], pass: .yes), .nothingToQueue)
         guard case .invalidEntry = queue.start(settings: MQ.settings(),
-                                               entries: [MQ.entry(52, head: MQ.sha("a")), MQ.entry(52, head: MQ.sha("b"))])
+                                               entries: [MQ.entry(52, head: MQ.sha("a")), MQ.entry(52, head: MQ.sha("b"))], pass: .yes)
         else { return XCTFail("a duplicate") }
-        guard case .invalidEntry = queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: "main")])
+        guard case .invalidEntry = queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: "main")], pass: .yes)
         else { return XCTFail("a head that isn't a SHA") }
-        guard case .invalidEntry = queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"), branch: "-x")])
+        guard case .invalidEntry = queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"), branch: "-x")], pass: .yes)
         else { return XCTFail("a branch git would read as an option") }
-        guard case .invalidSettings = queue.start(settings: MQ.settings(requiredChecks: []), entries: [MQ.entry(52, head: MQ.sha("a"))])
+        guard case .invalidSettings = queue.start(settings: MQ.settings(requiredChecks: []), entries: [MQ.entry(52, head: MQ.sha("a"))], pass: .yes)
         else { return XCTFail("no required check would make every head green") }
         XCTAssertFalse(queue.isRunning)
     }
@@ -511,11 +546,11 @@ final class MergeQueueFlowTests: XCTestCase {
         first.beginActivity = { NSObject() }
         first.endActivity = { _ in }
 
-        XCTAssertNil(first.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))]))
-        XCTAssertEqual(second.start(settings: MQ.settings(), entries: [MQ.entry(53, head: MQ.sha("b"))]), .repositoryBusy)
-        XCTAssertEqual(gadgets.start(settings: MQ.settings(), entries: [MQ.entry(53, head: MQ.sha("b"))]), .otherRepository,
+        XCTAssertNil(first.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))], pass: .yes))
+        XCTAssertEqual(second.start(settings: MQ.settings(), entries: [MQ.entry(53, head: MQ.sha("b"))], pass: .yes), .repositoryBusy)
+        XCTAssertEqual(gadgets.start(settings: MQ.settings(), entries: [MQ.entry(53, head: MQ.sha("b"))], pass: .yes), .otherRepository,
                        "a queue never mixes repositories")
-        XCTAssertNil(gadgets.start(settings: MQ.settings(repository: "acme/gadgets"), entries: [MQ.entry(54, head: MQ.sha("c"))]),
+        XCTAssertNil(gadgets.start(settings: MQ.settings(repository: "acme/gadgets"), entries: [MQ.entry(54, head: MQ.sha("c"))], pass: .yes),
                      "another repository's queue runs beside it")
         XCTAssertTrue(first.isRunning && gadgets.isRunning)
         XCTAssertEqual(shell.runningMergeQueues.count, 2)

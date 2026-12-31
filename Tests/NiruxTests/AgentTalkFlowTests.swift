@@ -294,7 +294,7 @@ final class AgentTalkFlowTests: XCTestCase {
             world.checks[head] = MQ.checks(MQ.checkRun(id: 1, status: "IN_PROGRESS", conclusion: nil))
             shell.mergeQueueClient = FakeQueueClient(world: world, isDryRun: true)
             let queue = shell.mergeQueue(projectID: receiver.task.profileID, repository: MQ.widgets)
-            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(4, head: head)]))
+            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(4, head: head)], pass: .yes))
             defer { queue.stop() }
             XCTAssertFalse(try ask("Finch", "Map legend", from: sender, harness).isError)
             let due = try XCTUnwrap(receiver.task.message?.at)

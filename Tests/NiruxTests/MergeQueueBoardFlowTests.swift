@@ -436,7 +436,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             @MainActor func isLeadsAfterARelaunch() -> Bool {
                 MergeQueueController.waitForFiles()
                 return MergeQueueController(projectID: queue.projectID, repository: queue.queueRepository, client: queue.client,
-                                            local: queue.local, lockFolder: shell.mergeQueueLockFolder).nextList.isLeads
+                                            local: queue.local, lockFolder: shell.mergeQueueLockFolder, gate: { _ in nil }).nextList.isLeads
             }
             @MainActor func refused(_ list: String) throws {
                 let reply = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
@@ -515,7 +515,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     }
 
     @MainActor
-    private static func review(_ task: WorkspaceState, on branch: String, at head: String) {
+    static func review(_ task: WorkspaceState, on branch: String, at head: String) {
         for pass in BoardStages.Rules().requiredReviews { task.reviewRuns[pass] = ReviewRun(head: head, at: 1, branch: branch, finishedHeads: [head]) }
     }
 
@@ -1094,9 +1094,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             client.update { $0 = green }
 
             _ = try callQueueTool(#"{"prs":[12]}"#, shell: shell)
-            guard case .ask(let id, let card)? = shell.askRequests.first?.kind else { return XCTFail("the user is asked") }
-            XCTAssertTrue(card.lines.first?.warnings.first?.contains("No code review yet") == true, "\(card.lines)")
-            shell.answerAsk(id, .no)
+            XCTAssertTrue(try card(in: shell).lines.first?.warnings.first?.contains("No code review yet") == true)
 
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
             let refused = try callQueueTool(#"{"prs":[12]}"#, shell: shell)
@@ -1202,7 +1200,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             try pause(.checksUnfinished)
             queue.takeBack([14], agreed: [14], at: [Self.b], heardBy: [])
             let rest = try callQueueTool(ask, shell: shell)
-            XCTAssertTrue(rest.text.hasSuffix("The user took back their yes to #14: leave it out unless they bring it up."), rest.text)
+            XCTAssertTrue(rest.text.hasSuffix("The user said no to #14: leave it out unless they bring it up."), rest.text)
             XCTAssertFalse(rest.text.contains("queue it again"), rest.text)
             shell.stopMergeQueue(board: board, section: nil)
             waitUntil("it stopped too") { !queue.isRunning }
@@ -1290,9 +1288,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
             try leave(paused)
             _ = try callQueueTool(another, shell: shell)
-            guard case .ask(let id, let card)? = shell.askRequests.first?.kind else { return XCTFail("the user decides") }
-            XCTAssertEqual(card.warnings.first, "This takes the place of train #900, which waits to be resumed: it stays open on GitHub.")
-            shell.answerAsk(id, .no)
+            XCTAssertEqual(try card(in: shell).warnings.first, "This takes the place of train #900, which waits to be resumed: it stays open on GitHub.")
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
             try refused(another, leadsResume)
             try refused(#"{"prs":[14]}"#, leadsResume)
@@ -1335,7 +1331,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let noRun = try stop()
             XCTAssertTrue(noRun.isError)
             XCTAssertTrue(noRun.text.contains("No queue is running here"), noRun.text)
-            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(14, head: Self.b), MQ.entry(12, head: Self.a)]))
+            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(14, head: Self.b), MQ.entry(12, head: Self.a)],
+                                     pass: .rights([.leadStartsQueue])))
             defer { client.release() }
             waitUntil("merge command in flight") { client.isHoldingMutation }
             let running = try status()
@@ -2082,7 +2079,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     /// A new shell on the files `shell` wrote, its Board back and read, and the space's queue there.
     @MainActor
-    private func relaunch(
+    func relaunch(
         _ shell: NiruxShellView, lockFolder: String = "/locks", _ body: (NiruxShellView, MergeQueueController) throws -> Void
     ) throws {
         let projectID = try XCTUnwrap(shell.projectBoardLocations.first).board.projectID
@@ -2121,7 +2118,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     /// The repository's header.
     @MainActor
-    private func header(of board: ProjectBoardController) throws -> BoardStagesSectionHeaderView {
+    func header(of board: ProjectBoardController) throws -> BoardStagesSectionHeaderView {
         let section = try XCTUnwrap(board.view.stages.content?.sections.first?.id)
         return try XCTUnwrap(board.view.stages.sectionHeader(section: section))
     }

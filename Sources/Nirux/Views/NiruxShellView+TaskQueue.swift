@@ -133,8 +133,9 @@ extension NiruxShellView {
                 keep(ask, .queued, in: controller)
                 return answer("\(pullRequest) is already in the running merge queue. " + taskQueueEnding(ask, in: controller), false)
             }
-            let proposal = whyOnlyProposed(controller, settings: settings)
-            if proposal != nil, asksAboutProposals(inSpace: controller.projectID), let head = ask.head,
+            let isRefused = isMergeRefused(ask.number, in: controller.key)
+            let proposal = whyOnlyProposed(controller, settings: settings) ?? (isRefused ? "the user said no to an earlier version of it" : nil)
+            if proposal != nil, asksUser(about: ask.number, in: controller.key), let head = ask.head,
                let refusedAt = refusedAt(MergeVersion(number: ask.number, head: head), in: controller.key) {
                 return answer("The user said no to merging \(pullRequest) at \(MergeQueue.Engine.short(head)) (\(Self.day(refusedAt))): nothing was "
                     + "proposed. Call again once you pushed a change; for this version, only if they bring it up: ask them “Merge \(pullRequest)?”, "
@@ -231,7 +232,7 @@ extension NiruxShellView {
         let isUsers = !controller.nextList.isLeads
         let isAgreed = mergeAsks.yeses[controller.key][ask.number].map { $0.stage == .standing && $0.heads.contains(ask.head ?? "") } == true
         // Where the Lead may start the queue, it is told instead.
-        let asksUser = asksAboutProposals(inSpace: controller.projectID) && !isUsers
+        let asksUser = asksUser(about: ask.number, in: controller.key) && !isUsers
         if isNew, asksUser { mergeAsks.proposalsRead[controller.key] = ([], 0) }
         let place = isListed ? "is in the list of \(repository)’s merge queue on the Board"
             : "waits for \(repository)’s merge queue, " + (isUsers ? "whose list is the user’s now: Nirux doesn’t change it"
@@ -245,8 +246,9 @@ extension NiruxShellView {
                 + (isListed ? "is in the Board’s list" : isUsers ? "isn’t in the Board’s list, which is the user’s now"
                     : "joins the Board’s list once the queue or the sheet open now is done")
                 + (warning.isEmpty ? "" : ", not ready as it is, and its agent knows why")
-                + (asksUser ? ". Nirux asks the user about it on a card: what else is ready joins it with queue_merge, cadence train, and there is "
-                    + "nothing to do for this one." : ": queue it with queue_merge, cadence train, together with what else is ready, or leave it to "
+                + (asksUser ? ". Nirux asks the user about it on a card" + (asksAboutProposals(inSpace: controller.projectID)
+                    ? ": what else is ready joins it with queue_merge, cadence train, and there is nothing to do for this one."
+                    : ", since they said no to an earlier version: there is nothing to do for this one.") : ": queue it with queue_merge, cadence train, together with what else is ready, or leave it to "
                     + "the user."))
         }
         let next = isAgreed && asksUser ? "The user agreed to merge it already: Nirux starts the queue with it as soon as it can go."
@@ -284,6 +286,7 @@ extension NiruxShellView {
         guard hasTeam(inSpace: controller.projectID), mergeRights(inSpace: controller.projectID).contains(.tasksQueue) else {
             return "“Allow tasks to queue their own pull request” is off in Space Settings › Lead"
         }
+        do { _ = try askBook(ofSpace: controller.projectID) } catch { return Self.unreadRefusals(error) }
         return MergeQueue.Confirmation.unavailability(of: .train, settings: settings).map { "tasks only ride trains: \($0)" }
     }
 
@@ -350,6 +353,8 @@ extension NiruxShellView {
             controller.settleTaskAsks()
         }
         dropAsksOfClosedTasks(controller)
+        let refused = controller.taskAsks.filter { $0.stage == .due && isMergeRefused($0.number, in: controller.key) }
+        if !refused.isEmpty { controller.proposeTaskAsks(Set(refused.map(\.number))) }
         listTaskAsks(controller)
         askAboutProposals(controller, now: now)
         let key = controller.key
@@ -421,7 +426,7 @@ extension NiruxShellView {
     private func queueTaskAsks(as given: MergeQueue.ConfirmationReading, in controller: MergeQueueController) -> String? {
         // GitHub answered nothing.
         guard !given.candidates.isEmpty else { return refusal(of: given, in: controller, byItself: true)?.reason }
-        let due = Set(controller.taskAsks.filter { $0.stage == .due }.map(\.number))
+        let due = Set(controller.taskAsks.filter { $0.stage == .due && !isMergeRefused($0.number, in: controller.key) }.map(\.number))
         var reading = given
         reading.candidates.removeAll { !due.contains($0.number) }
         var hold: String?
@@ -447,8 +452,9 @@ extension NiruxShellView {
         let numbers = reading.candidates.map(\.number)
         guard !numbers.isEmpty else { return hold }
         let isAddition = controller.takesAdditions
-        if let refusal = isAddition ? controller.addUnattended(reading, numbers: numbers, by: .task, allowWithoutLocalReview: true)
-            : controller.startUnattended(reading, numbers: numbers, cadence: .train, by: .task, allowWithoutLocalReview: true) {
+        let pass = MergePass.rights([.tasksQueue])
+        if let refusal = isAddition ? controller.addUnattended(reading, numbers: numbers, by: .task, allowWithoutLocalReview: true, pass: pass)
+            : controller.startUnattended(reading, numbers: numbers, cadence: .train, by: .task, allowWithoutLocalReview: true, pass: pass) {
             return refusal.message
         }
         dismissedMergeQueueNotices.remove(controller.key)

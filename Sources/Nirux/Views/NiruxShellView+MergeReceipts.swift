@@ -98,7 +98,9 @@ extension NiruxShellView {
         let now = Date().timeIntervalSince1970
         for (key, yeses) in mergeAsks.yeses.unused {
             let gone = yeses.filter { number, yes in
-                yes.stage != .answering && pullRequestReads(of: number, in: key, since: yes.at).contains { read in
+                // The queue that has it follows it itself: a list read too early would take away what lets it merge.
+                yes.stage != .answering && !(yes.stage == .lent && mergeQueues[key]?.isRunning == true && mergeQueues[key]?.canLeave(number) == true)
+                    && pullRequestReads(of: number, in: key, since: yes.at).contains { read in
                     !read.isOpen || (yes.stage == .standing && read.head.map(yes.heads.contains) == false)
                 }
             }
@@ -119,11 +121,15 @@ extension NiruxShellView {
     func followMergeWords(_ note: Agreement.Note, in workspace: WorkspaceState) {
         guard note.word != .other, let agentUUID = note.place?.agentUUID else { return }
         let reader = Ask.Asker(workspaceID: workspace.id, agentUUID: agentUUID), spaceID = workspace.profileID
-        if note.isBareNo { return dropMergeYeses(near: note, saidTo: reader, inSpace: spaceID) }
+        if note.isBareNo {
+            return note.isAboutAMerge ? refuseOpenMerges(near: note, saidTo: reader, inSpace: spaceID)
+                : dropMergeYeses(near: note, saidTo: reader, inSpace: spaceID)
+        }
         for (name, asked) in Dictionary(grouping: note.asked, by: \.pullRequest.repository) {
             guard let repository = GitHubRepository(ownerAndName: name) else { continue }
             let key = MergeQueueKey(projectID: spaceID, repository: repository)
-            note.word == .yes ? agreeToMerge(asked, saidTo: reader, at: note.at, in: key) : refuseToMerge(asked, saidTo: reader, in: key)
+            guard note.word == .yes else { refuseToMerge(asked, saidTo: reader, in: key); continue }
+            agreeToMerge(asked, saidTo: reader, at: note.at, in: key)
         }
     }
 
@@ -162,7 +168,7 @@ extension NiruxShellView {
             mergeAsks.shown[key] = rest?.offer
             if openMergeAsk(in: key) == nil { putOutAlert(of: open, inSpace: key.projectID) }
         }
-        forgetRefusals(of: new.map(\.line), in: Self.mergeSubject(key.repository), inSpace: key.projectID)
+        forgetMergeRefusals(of: Set(new.map(\.number)), in: key.repository)
         for version in new {
             let stage: MergeYeses.Yes.Stage = answered.contains(version) ? .answering : isHeld(version) ? .lent : .standing
             mergeAsks.yeses.note([version], on: nil, by: reader, answering: answered.contains(version) ? open?.asker : nil, answer: id, at: time,
@@ -174,8 +180,10 @@ extension NiruxShellView {
     }
 
     /// Not Now for the card's lines it named, an Undo for the yes they had. A
-    /// merge GitHub was asked for already goes on.
-    private func refuseToMerge(_ asked: [Agreement.Version], saidTo reader: Ask.Asker, in key: MergeQueueKey) {
+    /// merge GitHub was asked for already goes on. Whether nothing is left to
+    /// say of it.
+    @discardableResult
+    private func refuseToMerge(_ asked: [Agreement.Version], saidTo reader: Ask.Asker, in key: MergeQueueKey) -> Bool {
         // After a relaunch, a train left to resume may hold it, or another Nirux goes on with it.
         let queue = mergeBoard(of: key) == nil ? mergeQueues[key] : mergeQueue(projectID: key.projectID, repository: key.repository)
         queue?.refreshSavedForLead()
@@ -188,14 +196,45 @@ extension NiruxShellView {
             let shown = onCard.first { $0.number == number }?.head
             return (asked.head ?? shown ?? yeses[number]?.heads.last ?? held).map { MergeVersion(number: number, head: $0) }
         }
-        guard !versions.isEmpty else { return }
+        guard !versions.isEmpty else { return true }
         noteMergeNo(to: versions, in: key, saidTo: reader)
-        _ = warnsOfMergeElsewhere(versions, in: queue)
+        return warnsOfMergeElsewhere(versions, in: queue)
     }
 
-    /// "Stop", or "don't merge" to no question that names any: the yeses of
-    /// that agent's pull requests that nothing used yet. A queue that runs has
-    /// its own Stop, and its receipt an Undo.
+    /// "Don't merge", to no question that names any: a no to what that agent
+    /// could have had merged then, which a setting doesn't get past either.
+    private func refuseOpenMerges(near note: Agreement.Note, saidTo reader: Ask.Asker, inSpace spaceID: String) {
+        let board = projectBoardLocation(projectID: spaceID)?.board
+        let repositories = Set(mergeQueues.keys.filter { $0.projectID == spaceID }.map(\.repository)
+            + (board?.sections.compactMap { board?.repository(of: $0)?.gitHub } ?? []))
+        for key in repositories.map({ MergeQueueKey(projectID: spaceID, repository: $0) }) {
+            let near = openVersions(in: key).filter { note.isNear($0.pullRequest) }
+            guard !near.isEmpty, !refuseToMerge(near, saidTo: reader, in: key) else { continue }
+            let refused = near.map(\.pullRequest.number).filter { isMergeRefused($0, in: key) }
+            let names = refused.count > 3 ? "\(refused.count) open pull requests" : refused.map { "#\($0)" }.joined(separator: ", ")
+            if !refused.isEmpty { showToast("Nirux won’t merge \(names) unless you agree again") }
+        }
+    }
+
+    /// The open pull requests Nirux knows of there, at the heads it last read.
+    private func openVersions(in key: MergeQueueKey) -> [Agreement.Version] {
+        let name = key.repository.ownerAndName.lowercased()
+        let inTasks = workspaces.compactMap { task -> (Int, String?)? in
+            guard !task.isClosing, let info = task.prInfo, info.state == .open, let pullRequest = task.taskPullRequest,
+                  pullRequest.repository == name else { return nil }
+            return (pullRequest.number, info.headRefOid)
+        }
+        let read = mergeBoard(of: key).flatMap { $0.board.reads[$0.section.id]?.openPullRequests } ?? []
+        let queued = Set(mergeAsks.yeses[key].keys).union(Self.versions(openMergeAsk(in: key)?.lines).map(\.number))
+            .union(mergeQueues[key]?.saved?.entries.map(\.number).filter { mergeQueues[key]?.canLeave($0) == true } ?? [])
+        let heads = (queued.map { ($0, nil) } + inTasks + read.map { ($0.number, $0.headOid) })
+            .reduce(into: [Int: String?]()) { $0[$1.0] = .some($1.1 ?? $0[$1.0] ?? nil) }
+        return heads.sorted { $0.key < $1.key }.map { .init(.init(repository: name, number: $0.key), head: $0.value) }
+    }
+
+    /// "Stop", to no question that names any: the yeses of that agent's pull
+    /// requests that nothing used yet. A queue that runs has its own Stop, and
+    /// its receipt an Undo.
     private func dropMergeYeses(near note: Agreement.Note, saidTo reader: Ask.Asker, inSpace spaceID: String) {
         for (key, yeses) in mergeAsks.yeses.unused where key.projectID == spaceID {
             let near = yeses.filter { number, yes in

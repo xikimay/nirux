@@ -62,14 +62,17 @@ extension NiruxShellView {
         AgreementLog.shared.write([.note(.init(queueAt: Date().timeIntervalSince1970, word, versions, onCard: onCard))], spaceID: spaceID)
     }
 
-    /// See `MergeQueueController.onMerge`.
+    /// GitHub is about to be asked for these, or refused them.
     static func noteMerges(
-        _ merges: [(number: Int, heads: [String], isAskedByTask: Bool)], isRefused: Bool, in repository: GitHubRepository, spaceID: String
+        _ merges: [MergeQueue.MergePart], bySetting: Set<Int>, isRefused: Bool, in repository: GitHubRepository, spaceID: String
     ) {
         let now = Date().timeIntervalSince1970
         AgreementLog.shared.write(merges.map { merge in
             let pullRequest = Agreement.PullRequest(repository: repository.ownerAndName, number: merge.number)
-            return .intent(.init(at: now, pullRequest: pullRequest, heads: merge.heads, isRefused: isRefused, isAskedByTask: merge.isAskedByTask))
+            return .intent(.init(
+                at: now, pullRequest: pullRequest, heads: merge.heads, isRefused: isRefused, isAskedByTask: merge.isAskedByTask,
+                isBySetting: bySetting.contains(merge.number)
+            ))
         }, spaceID: spaceID)
     }
 
@@ -131,7 +134,7 @@ extension NiruxShellView {
     private func agreementRows(_ log: Agreement.Log, status: String?) -> [PaletteAction] {
         log.judged.sorted { $0.subject.at > $1.subject.at }.prefix(Self.agreementsShown).map { judged in
             PaletteAction(
-                icon: .symbol(judged.verdict.symbol), title: judged.title,
+                icon: .symbol(judged.symbol), title: judged.title,
                 subtitle: judged.text(agent: agentName), shortcut: nil
             ) { [weak self] in
                 self?.openAgreement(judged)
@@ -149,7 +152,7 @@ extension NiruxShellView {
     /// The agent it was said to, while it is still open, else the task, else the pull request.
     private func openAgreement(_ judged: Agreement.Judged) {
         let (workspaceID, url): (String?, String?) = switch judged.subject {
-        case .merge(let merge, _, _): (nil, merge.url)
+        case .merge(let merge, _, _, _): (nil, merge.url)
         case .act(let act): (act.workspaceID, act.url)
         }
         if let agentUUID = judged.note?.place?.agentUUID, let place = liveColumn(where: { $0.agentUUID == agentUUID }) {
@@ -164,22 +167,28 @@ extension NiruxShellView {
     }
 }
 
-extension Agreement.Verdict {
+extension Agreement.Judged {
+    /// A setting let it through, and no word of the user's answers for it.
+    private var isBySetting: Bool {
+        guard case .merge(_, _, _, isBySetting: true?) = subject else { return false }
+        return verdict != .agreed && verdict != .refused
+    }
+
     var symbol: String {
-        switch self {
-        case .agreed: "checkmark.circle"
-        case .changed: "arrow.triangle.2.circlepath"
-        case .unclear: "text.bubble"
-        case .refused: "hand.raised"
-        case .reused, .none: "circle.dashed"
+        switch (subject, verdict) {
+        case _ where isBySetting: "gearshape"
+        case (_, .agreed): "checkmark.circle"
+        case (_, .changed): "arrow.triangle.2.circlepath"
+        case (_, .unclear): "text.bubble"
+        case (_, .refused): "hand.raised"
+        case (.merge(_, isByQueue: false, _, _), .reused), (.merge(_, isByQueue: false, _, _), .none): "arrow.up.forward.circle"
+        case (_, .reused), (_, .none): "circle.dashed"
         }
     }
-}
 
-extension Agreement.Judged {
     var title: String {
         switch subject {
-        case .merge(let merge, _, _): "Merged #\(merge.pullRequest.number) \(merge.title)"
+        case .merge(let merge, _, _, _): "Merged #\(merge.pullRequest.number) \(merge.title)"
         case .act(let act) where act.state == .underway: "Cleanup of “\(act.title)”"
         case .act(let act): (act.kind == .start ? "Started" : "Cleaned up") + " “\(act.title)”"
         }
@@ -195,6 +204,7 @@ extension Agreement.Judged {
         let said = note.map { time($0.at) } ?? ""
         let isClick = note?.place == nil
         let words = switch (subject, verdict) {
+        case _ where isBySetting: "Allowed by your setting"
         case (.merge, .agreed) where isClick: "You agreed \(said) " + (note?.isOnCard == true ? "on Nirux’s card" : "in the merge queue’s sheet")
         case (.act(let act), .agreed) where isClick: act.kind == .start ? "You started it yourself" : "You cleaned it up yourself"
         case (_, .agreed): "You agreed \(said)"
@@ -204,12 +214,13 @@ extension Agreement.Judged {
         case (_, .unclear): isClick ? "You used the merge queue at \(said)" : "You wrote to \(agent(note?.place)) at \(said)"
         case (_, .refused): isClick && note?.isOnCard != true ? "You stopped the merge queue at \(said)" : "You said no at \(said)"
         case (_, .reused): "Your yes at \(said) was for something else"
+        case (.merge(_, isByQueue: false, _, _), .none): "Nirux wasn’t asked"
         case (.merge, .none): "No agreement found"
         case (.act(let act), .none): "No word from you " + (act.kind == .start ? "in the day before" : "since the task began")
         }
-        let then = verdict == .unclear ? nil : later.map { ", then wrote to \(agent($0.place)) at \(time($0.at))" }
+        let then = verdict == .unclear || isBySetting ? nil : later.map { ", then wrote to \(agent($0.place)) at \(time($0.at))" }
         let end = switch subject {
-        case .merge(let merge, let isByQueue, let isAskedByTask):
+        case .merge(let merge, let isByQueue, let isAskedByTask, _):
             (isAskedByTask == true ? "queued by its task · " : "") + "merged \(time(merge.mergedAt)) \(isByQueue ? "by" : "outside") the merge queue"
         case .act(let act) where act.state == .underway: "Nirux quit during it, at \(time(act.at))"
         case .act(let act): (act.kind == .start ? "started" : "cleaned up") + " \(time(act.at))"
