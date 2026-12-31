@@ -4,8 +4,8 @@ import XCTest
 
 @MainActor
 final class PtyExitTests: XCTestCase {
-    private func openDescriptors() -> Set<Int32> {
-        Set((0..<getdtablesize()).filter { fcntl($0, F_GETFD) != -1 })
+    private func openTerminals() -> Set<Int32> {
+        Set((0..<getdtablesize()).filter { isatty($0) == 1 })
     }
 
     /// A program can close its terminal and go on. The descriptor's number
@@ -14,11 +14,11 @@ final class PtyExitTests: XCTestCase {
         let folder = try temporaryFolder("nirux-exit")
         useStateFolder(folder.path)
         let shell = PtySession()
-        let before = openDescriptors()
+        let before = openTerminals()
         shell.start(shell: "/usr/bin/perl", args: ["-e", "sleep 1 until -e 'close'; close STDIN; close STDOUT; close STDERR; sleep 60"], cwd: folder.path)
-        let terminal = try XCTUnwrap(openDescriptors().subtracting(before).first { isatty($0) == 1 })
+        let terminal = try XCTUnwrap(openTerminals().subtracting(before).first)
         FileManager.default.createFile(atPath: folder.appendingPathComponent("close").path, contents: nil)
-        waitUntil("the terminal to close") { fcntl(terminal, F_GETFD) == -1 }
+        waitUntil("the terminal to close") { isatty(terminal) != 1 }
         XCTAssertFalse(shell.hasExited)
 
         let file = open(folder.appendingPathComponent("file").path, O_RDWR | O_CREAT, 0o600)
