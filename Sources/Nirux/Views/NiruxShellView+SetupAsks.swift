@@ -6,7 +6,7 @@ import AppKit
 struct SetupPhone {
     var isPaired: Bool?
     var isReading = false
-    /// The Keychain gave no token: not asked again before the next call.
+    /// The Keychain gave no token: not asked again before the next call, or the click on the step.
     var isLocked = false
     /// What the last reading used.
     var access: (server: URL, token: NiruxCloud.ServiceToken)?
@@ -123,10 +123,9 @@ extension NiruxShellView {
         }
         let next = left.card(state, inSpace: spaceID)
         guard card?.asAsked != next else { return }
-        if !done.isEmpty {
-            tellAskWaits(ask, saying: "Done: \(done). The card still asks the user: \(left.titles(inSpace: spaceID).joined(separator: "; ")).")
-        }
-        openAsk(next, by: ask.asker, inSpace: spaceID, again: true, following: ask.id)
+        guard case .asked = openAsk(next, by: ask.asker, inSpace: spaceID, again: true, following: ask.id), !done.isEmpty else { return }
+        asks.toldWaiting.remove(ask.id)
+        tellAskWaits(ask, saying: "Done: \(done). The card still asks the user: \(left.titles(inSpace: spaceID).joined(separator: "; ")).")
     }
 
     private func openSetupStep(_ line: String) {
@@ -136,7 +135,9 @@ extension NiruxShellView {
         case .gitHub:
             sideEffects.gitHubStatus(sideEffects.homeDirectory()) == .missing(canInstall: false)
                 ? sideEffects.openURL(OnboardingChecklist.homebrewURL) : install(.gitHub)
-        case .iPhone: sideEffects.pairPhone()
+        case .iPhone:
+            setupPhone.isLocked = false
+            sideEffects.pairPhone()
         case nil: break
         }
     }

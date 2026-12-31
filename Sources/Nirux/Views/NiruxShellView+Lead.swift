@@ -349,7 +349,7 @@ extension NiruxShellView {
         let loaded = store.load(), before = counted(loaded.defaults, inSpace: spaceID)
         var defaults = before
         change(&defaults)
-        let given = defaults.mergeRights
+        let given = defaults.mergeRights, taken = before.mergeRights.subtracting(given)
         let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != before[keyPath: $0.key] }
         // A right this change leaves alone stays as the file has it.
         for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
@@ -361,6 +361,7 @@ extension NiruxShellView {
                 let refused = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
                 showToast(refused.message, tone: .error)
                 problem = refused
+                if let record { try? keepRights(record.removing(taken, fromSpace: spaceID)) }
                 for right in given.subtracting(before.mergeRights) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
             } catch {
                 showToast("The right to merge is off, but the Keychain still has it: \(error.localizedDescription)", tone: .error)
@@ -371,7 +372,7 @@ extension NiruxShellView {
             showToast(error.message, tone: .error)
             problem = error
             // One taken back stays out.
-            if loaded.isWritable, let record { try? keepRights(record.removing(before.mergeRights.subtracting(given), fromSpace: spaceID)) }
+            if loaded.isWritable, let record { try? keepRights(record.removing(taken, fromSpace: spaceID)) }
         }
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         // The Defaults tab shows the file as it is now, under the variables

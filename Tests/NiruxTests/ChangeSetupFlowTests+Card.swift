@@ -189,6 +189,10 @@ extension ChangeSetupFlowTests {
             shell.setupPhone.readAt = nil
             shell.followAsks()
             XCTAssertFalse(shell.setupPhone.isReading, "a no from the Keychain holds until the next call")
+            shell.sideEffects.pairPhone = {}
+            try harness.openAskCard().askLines.steps["step:iphone"]?.performClick(nil)
+            shell.followAsks()
+            harness.waitUntil("asked again after the user's click") { shell.setupPhone.isLocked }
             shell.sideEffects.cloudToken = token
             devices.withLock {
                 $0 = #"[{"id": "dev_0123456789", "state": "approved", "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:05:00Z"}]"#
@@ -257,11 +261,11 @@ extension ChangeSetupFlowTests {
     func testATornFileKeepsTheCardAndIsKept() throws {
         try withTask { harness, lead, task in
             let shell = harness.shell
-            _ = try change(["settings": ["leadStartsTasks": false]], from: task, harness)
+            _ = try change(["settings": ["leadStartsTasks": false], "user_steps": ["github"]], from: task, harness)
             let file = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)).fileURL
             try Data("{".utf8).write(to: file)
             shell.followAsks()
-            XCTAssertEqual(try card(shell).lines.map(\.id), ["leadStartsTasks=false"])
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["leadStartsTasks=false", "step:github"])
             (shell.asks.books, shell.asks.news, shell.pendingLeadNotices) = ([:], [:], [])
             shell.followAsks()
             XCTAssertEqual(shell.askRequests, [], "after a relaunch, the card has no words")
@@ -269,7 +273,9 @@ extension ChangeSetupFlowTests {
             let read = try harness.callLeadTool(SetupTool.name, from: task.0, agentUUID: task.1).text
             XCTAssertFalse(read.contains("A card waits"), read)
             try FileManager.default.removeItem(at: file)
+            shell.sideEffects.gitHubStatus = { _ in .signedIn }
             shell.followAsks()
+            XCTAssertTrue(news(shell).last?.contains("Done: Sign in to GitHub.") == true, "\(news(shell))")
             XCTAssertEqual(try card(shell).lines.map(\.id), ["leadStartsTasks=false"])
             try Data("{".utf8).write(to: file)
             try answer(.yes, shell)
@@ -406,6 +412,20 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(try shell.rightsStore.load(), GivenRights().setting([.leadStartsQueue], inSpace: lead.space))
             XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = nil })
             XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).mergeRights, [.leadStartsQueue])
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+        }
+    }
+
+    /// One right given, another taken back, and the Keychain refuses: the second one is out all the same.
+    func testARefusedRightKeepsNoOther() throws {
+        try withTask { harness, lead, _ in
+            let shell = harness.shell, rights = harness.root + "/rights"
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: rights)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rights) }
+            XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { ($0.leadStartsMergeQueue, $0.tasksQueuePullRequests) = (nil, true) })
+            let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
+            _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true), replacing: store.load()).get()
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
         }
     }
