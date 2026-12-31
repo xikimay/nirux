@@ -8,9 +8,10 @@ extension NiruxShellView {
         counted(SpaceDefaultsStore.defaults(forSpace: spaceID), inSpace: spaceID)
     }
 
-    /// Reads the record again first, once a minute, while it couldn't be.
+    /// Tries the record again first while it, or a file it is to trust, couldn't be read: every ten minutes, since the
+    /// Keychain may ask the user.
     func mergeRights(inSpace spaceID: String) -> Set<MergeRight> {
-        if givenRights == nil, Date().timeIntervalSince(rightsReadAt) >= 60 { _ = try? rightsRecord() }
+        if givenRights?.unread.isEmpty != true, Date().timeIntervalSince(rightsReadAt) >= 600 { _ = try? rightsRecord() }
         return spaceDefaults(spaceID).mergeRights
     }
 
@@ -21,8 +22,11 @@ extension NiruxShellView {
     /// Why a right the file holds doesn't count; nil when each does.
     func uncountedRights(in defaults: SpaceDefaults, ofSpace spaceID: String) -> String? {
         guard !defaults.mergeRights.subtracting(counted(defaults, inSpace: spaceID).mergeRights).isEmpty else { return nil }
-        return givenRights == nil
-            ? "Nirux can’t keep in the Keychain which rights to merge you gave: none counts until it can. It tries again when you open Space Settings."
+        guard let givenRights else {
+            return "Nirux can’t keep in the Keychain which rights to merge you gave: none counts until it can. It tries again when you open Space Settings."
+        }
+        return givenRights.unread.contains(spaceID)
+            ? "Nirux couldn’t read defaults.json at its update: the rights to merge it holds count once you open Space Settings, or in ten minutes at most."
             : "defaults.json holds a right to merge that wasn’t given with a click in Nirux. It doesn’t count."
     }
 
@@ -41,8 +45,8 @@ extension NiruxShellView {
 
     /// The record, read or written again while it, or a space's file it is to trust, couldn't be.
     func rightsRecord() throws -> GivenRights {
+        rightsReadAt = Date()
         guard let known = givenRights else {
-            rightsReadAt = Date()
             let rights = try rightsStore.take()
             (givenRights, storedRights) = (rights, rights)
             return rights

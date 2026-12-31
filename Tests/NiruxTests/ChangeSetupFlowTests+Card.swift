@@ -560,8 +560,11 @@ extension ChangeSetupFlowTests {
             try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
             XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true })
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
-            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
+            let read = SpaceDefaultsStore.defaults(forSpace: lead.space)
+            XCTAssertTrue(shell.uncountedRights(in: read, ofSpace: lead.space)?.contains("couldn’t read defaults.json at its update") == true)
+            shell.rightsReadAt = .now - 601
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue], "trusted once it reads")
+            XCTAssertNil(shell.uncountedRights(in: read, ofSpace: lead.space))
         }
     }
 
@@ -586,8 +589,8 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
             shell.showSpaceSettings(profileID: lead.space, tab: .lead)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
-            (shell.givenRights, shell.rightsReadAt) = (nil, .now - 61)
-            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue], "or who needs one, a minute later")
+            (shell.givenRights, shell.rightsReadAt) = (nil, .now - 601)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue], "or who needs one, ten minutes later")
         }
     }
 

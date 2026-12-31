@@ -165,10 +165,15 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertEqual(auto.card(state, inSpace: "acme").lines.first?.warnings, ["Commands that Claude Code finds safe run without asking you."])
     }
 
-    func testCodexInItsSandboxAsksNothing() throws {
-        let mode = try XCTUnwrap(SetupSetting.named(inSpace: "acme")["codexLaunchMode"])
-        XCTAssertEqual(mode.warnings(.word("workspaceWrite"), values()), ["Commands run in Codex’s sandbox without asking you."])
-        XCTAssertEqual(mode.warnings(.word("readOnly"), values()), [])
+    /// Every mode that does something unasked says so: the others ask, or change nothing.
+    func testOnlyTheModesThatAskSayNothing() {
+        let quiet = SetupSetting.all(inSpace: "acme").filter { $0.name.hasSuffix("LaunchMode") }.flatMap { mode in
+            mode.choices.filter { mode.warnings($0, values()).isEmpty }.map { "\(mode.name)=\($0.json)" }
+        }
+        XCTAssertEqual(quiet.sorted(), [
+            #"agyLaunchMode="plan""#, #"claudeLaunchMode="dontAsk""#, #"claudeLaunchMode="manual""#, #"claudeLaunchMode="plan""#,
+            #"codexLaunchMode="readOnly""#,
+        ])
     }
 
     /// Given before the team or the Lead went, the right to merge is still there.

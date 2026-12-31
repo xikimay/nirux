@@ -231,10 +231,15 @@ extension SetupSetting {
 
     private func costs(_ value: Value, _ values: Values) -> [String] {
         if let agent = Self.modes[name] {
-            return isNeverTicked(value) ? ["Commands run without asking you."]
-                : value == .word("default") ? ["\(agent)’s own configuration decides, and may run commands without asking you."]
-                : value == .word("auto") ? ["Commands that \(agent) finds safe run without asking you."]
-                : value == .word(CodexLaunchMode.workspaceWrite.rawValue) ? ["Commands run in \(agent)’s sandbox without asking you."] : []
+            guard case .word(let mode) = value, !isNeverTicked(value) else { return ["Commands run without asking you."] }
+            return switch mode {
+            case "default": ["\(agent)’s own configuration decides, and may run commands without asking you."]
+            case "auto": ["Commands that \(agent) finds safe run without asking you."]
+            case CodexLaunchMode.workspaceWrite.rawValue: ["Commands run in \(agent)’s sandbox without asking you."]
+            case ClaudeLaunchMode.acceptEdits.rawValue: ["Edits and file commands run without asking you."]
+            case AgyLaunchMode.acceptEdits.rawValue: ["Files are edited without asking you."]
+            default: []
+            }
         }
         guard value != .flag(false) else {
             return name == Key.claudeDeniesIrreversible.rawValue ? ["What such a command loses or gives away can’t be undone."]
