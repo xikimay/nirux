@@ -87,14 +87,14 @@ extension NiruxShellView {
     /// One from before the last quit isn't asked again: its offer is.
     private func followRule(_ ask: Ask, _ card: AskCard?) {
         guard let spaceID = asks.space(of: ask.id) else { return }
-        let canGive = MergeRule(ask, ask.lines).map { canGive($0, inSpace: spaceID) } ?? false
+        let canGive = MergeRule(ask, ask.lines).map { isStillOffered($0, inSpace: spaceID) } ?? false
         let left = Set(ask.lines).subtracting(mergeRights(inSpace: spaceID).map(\.rawValue))
         guard card == nil || !canGive || left.isEmpty else { return }
         noteAskTold(ask.id)
         settleAsk(ask)
     }
 
-    private func canGive(_ rule: MergeRule, inSpace spaceID: String) -> Bool { rule.end > sideEffects.wallNow() && hasTeam(inSpace: spaceID) }
+    private func isStillOffered(_ rule: MergeRule, inSpace spaceID: String) -> Bool { rule.end > sideEffects.wallNow() && hasTeam(inSpace: spaceID) }
 
     private func ruleAnswered(_ ask: Ask, _ card: AskCard) {
         noteAskTold(ask.id)
@@ -109,7 +109,7 @@ extension NiruxShellView {
             known[right.rawValue]?.set(.flag(true), &after)
             after.rightEnds[right] = rule.end
         }
-        let canGive = canGive(rule, inSpace: spaceID)
+        let canGive = isStillOffered(rule, inSpace: spaceID)
         let saved = canGive ? save(rights.compactMap { known[$0.rawValue] }, from: after, inSpace: spaceID).saved : []
         if !saved.isEmpty {
             if let row = askPlace(of: ask.asker, inSpace: spaceID)?.workspace {
