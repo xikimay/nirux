@@ -753,7 +753,7 @@ extension NiruxShellView {
         guard await access else { return leftUnsent() }
         let end = await submitPaste(
             of: text, typedAt: typedAt, to: prompt.foreground, in: pty, isMidTurn: prompt.isMidTurn,
-            until: agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.promptPatience, while: { snapshot in
+            while: { snapshot in
                 guard directAllowed(task, journal: journal),
                       (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === prompt.column,
                       case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
@@ -767,7 +767,8 @@ extension NiruxShellView {
                 }
                 if agent != .claude { return pty.saidChanges == saidChanges && !pty.saysItsTurnRuns(front) }
                 return turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true)
-            }
+            },
+            press: { pty.submitPastedPrompt(keepingInFront: process, isAgain: $0) }
         )
         guard case .taken(let enteredAt) = end else { return leftUnsent(end) }
         missionWaits.noteTyped(into: prompt.column, at: now)
@@ -788,19 +789,24 @@ extension NiruxShellView {
     /// Claude drops an Enter that comes while it reads a picture of the paste:
     /// it goes once the box shows `text`, and at rest again while it still does.
     /// A box Nirux can't read gets one at rest, after `enterPatience`.
+    /// `press`: that Enter, whether it goes again; false when it couldn't.
     func submitPaste(
         of text: String, typedAt: TimeInterval, to front: ForegroundProcess, in pty: PtySession, isMidTurn: Bool,
-        until limit: TimeInterval, while isOpen: (ProcessSnapshot) -> Bool
+        while isOpen: (ProcessSnapshot) -> Bool, press: (_ isAgain: Bool) -> Bool
     ) async -> PasteEnd {
+        // App Nap would hold a look past its limit.
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "A line for an agent")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         let process = front.instance
         let isClaudeAtRest = front.interactiveAgent == .claude && !isMidTurn
         let pastedAt = Date().timeIntervalSince1970
-        var limit = limit
+        var limit = front.interactiveAgent == .codex ? typedAt + pty.codexPatience : pastedAt + pty.promptPatience
         var unanswered = 0
         var wasShown = false
         var pressedAt: TimeInterval?
+        var lastPressAt = pastedAt
         var firstEnter: TimeInterval?
-        while true {
+        while !pty.isClosed {
             // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
             let isWhole = pty.readWritten()
             unanswered = isWhole == nil ? unanswered + 1 : 0
@@ -820,15 +826,17 @@ extension NiruxShellView {
             guard now < limit, enteredAt != nil || isClaudeAtRest || !isStuck, !pty.hasExited else { return end }
             let isShown = pty.promptShows(text, of: front)
             wasShown = wasShown || isShown
-            let isLate = isClaudeAtRest && now - (enteredAt ?? pastedAt) >= pty.enterPatience
-            if enteredAt == nil || isShown && isLate && now + pty.enterPatience < limit {
+            let isLate = isClaudeAtRest && now - max(lastPressAt, enteredAt ?? 0) >= missionWaits.enterPatience
+            if enteredAt == nil || isShown && isLate && now + missionWaits.enterPatience < limit {
                 let snapshot = readsProcesses()
-                let mayPress = isOpen(snapshot) && !PtySession.sessionRecord(of: process).showsWait(of: process)
-                    && pty.lastDraftInputAt <= enteredAt ?? typedAt && pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot)
+                // Claude writes its record after the change: it may still show a dialog that closed.
+                let isKnown = !snapshot.isEmpty && !PtySession.sessionRecord(of: process).showsWait(of: process)
+                let mayPress = isKnown && isOpen(snapshot) && pty.lastDraftInputAt <= enteredAt ?? typedAt && pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot)
                 // The Enter that went in may be what changed it.
-                guard mayPress || enteredAt != nil else { return end }
+                guard mayPress || !isKnown || enteredAt != nil else { return end }
                 if mayPress, hasHooks, isWhole == true, isShown || isLate {
-                    guard pty.submitPastedPrompt(keepingInFront: process, isAgain: enteredAt != nil) else { return end }
+                    guard press(enteredAt != nil) else { return end }
+                    lastPressAt = now
                     // At work, Codex says nothing of a message until it reads it (`directActivity`).
                     if isMidTurn, front.interactiveAgent == .codex { return .taken(at: pty.lastInputAt) }
                     pressedAt = pty.lastInputAt
@@ -838,6 +846,7 @@ extension NiruxShellView {
             }
             try? await Task.sleep(for: isStuck ? .seconds(1) : hasHooks ? .milliseconds(20) : DirectObstacle.hooks.nextLook)
         }
+        return .left
     }
 
     /// `watch` while its message may still be read: its time runs once the

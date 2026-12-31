@@ -331,8 +331,9 @@ extension NiruxShellView {
     }
 
     private func typeDailyPassLine(into column: ColumnState) {
-        guard let input = TypedPromptSanitizer.terminalInput(for: DailyPass.prompt) else { return }
-        column.pty?.sendRaw(input)
+        guard let (lead, _, _) = liveColumn(where: { $0 === column }), let pty = column.pty,
+              let front = pty.foregroundProcess(snapshot: ProcessSnapshot()) else { return }
+        typeLine(DailyPass.prompt, into: pty, of: front, what: "the daily pass", for: lead.title)
         missionWaits.noteTyped(into: column, at: Date().timeIntervalSince1970)
     }
 

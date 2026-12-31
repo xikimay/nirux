@@ -69,12 +69,9 @@ final class PRFollowUpCenter {
     func noteTyped(_ typed: NiruxShellView.TypedMessage, round: PRFollowUp.Round, url: String, now: TimeInterval) {
         file.update { store in
             store.update(url, now: now) { entry in
-                guard typed != .sent else {
-                    // One message for one failure.
-                    if round.kind == .ci { entry.asks.removeAll { $0.agentUUID == round.agent } }
-                    return
-                }
-                guard let last = entry.rounds.indices.last, entry.rounds[last].typedAt == round.typedAt else { return }
+                // One message for one failure.
+                if typed.isEntered, round.kind == .ci { entry.asks.removeAll { $0.agentUUID == round.agent } }
+                guard typed != .sent, let last = entry.rounds.indices.last, entry.rounds[last].typedAt == round.typedAt else { return }
                 guard typed != .left else { return entry.cancelRound() }
                 entry.rounds[last].endedAt = entry.rounds[last].endedAt ?? now
                 entry.rounds[last].settledAt = entry.rounds[last].settledAt ?? now
@@ -182,19 +179,22 @@ extension NiruxShellView {
             note: untracked ? "untracked files don't block" : nil
         )
         guard case .type(let round, let prompt) = decided.action, !isOverBudget(workspace) else { return }
-        guard let pty = column.pty, let paste = TypedPromptSanitizer.bracketedPaste(for: prompt) else {
+        guard let pty = column.pty, let front = pty.foregroundProcess(snapshot: snapshot), let text = TypedPromptSanitizer.sanitize(prompt) else {
             prFollowUpCenter.noteTyped(.left, round: round, url: pullRequest.url, now: now)
             return scheduleMetadataRefresh()
         }
         let title = MissionPromptText.quoted(workspace.title)
-        typeMissionPrompt(paste, into: pty, keepingInFront: pty.foregroundProcess(snapshot: snapshot)?.instance) { [weak self] typed in
+        let what = "an automatic follow-up round"
+        typeMissionPrompt(text, into: pty, of: front) { [weak self] typed in
             Self.followUpLogger.log(
                 "#\(pullRequest.number, privacy: .public) round \(round.kind.rawValue, privacy: .public): \(String(describing: typed), privacy: .public)"
             )
             guard let self else { return }
             self.prFollowUpCenter.noteTyped(typed, round: round, url: pullRequest.url, now: Date().timeIntervalSince1970)
-            self.reportUnsent(typed, what: "an automatic follow-up round", for: title, telling: nil)
+            self.reportUnsent(typed, what: what, for: title, telling: nil)
             self.scheduleMetadataRefresh()
+        } unanswered: { [weak self] in
+            self?.reportUnanswered(what, by: title, telling: nil)
         }
         scheduleMetadataRefresh()
     }

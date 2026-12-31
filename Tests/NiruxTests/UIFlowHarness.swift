@@ -170,6 +170,8 @@ final class UIFlowHarness {
             rightsStore: .file(in: URL(fileURLWithPath: root).appendingPathComponent("rights"))
         )
         shell.stopHeartbeat()
+        // Most stand-in agents draw no prompt box to wait for.
+        shell.missionWaits.enterPatience = 0
         shell.mergeQueueLockFolder = URL(fileURLWithPath: root).appendingPathComponent("locks")
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
@@ -193,6 +195,8 @@ final class UIFlowHarness {
     /// Dismisses what the test left open and closes the windows it created.
     private func closeWindows() {
         modalWatchdog?.invalidate()
+        // What watches a line typed there ends, and lets go of the shell.
+        shell.workspaces.flatMap(\.columns).forEach { $0.pty?.markClosed() }
         shell.stopHeartbeat()
         shell.commandPalette?.dismiss()
         shell.searchPanel?.dismiss()
@@ -753,6 +757,24 @@ private struct IsolatedEnvironment {
             if let value { setenv(name, value, 1) } else { unsetenv(name) }
         }
         try? FileManager.default.removeItem(atPath: root)
+    }
+}
+
+extension PtySession {
+    /// `promptPatience` is `limit` from the Enter of the next pasted prompt on:
+    /// before it, a slow machine has all its time.
+    func shortenPatienceAtEnter(to limit: TimeInterval) {
+        let told = onUserMessage
+        onUserMessage = { [weak self] message in
+            self?.promptPatience = limit
+            told?(message)
+        }
+    }
+
+    /// A prompt the user's click sends, its Enter with it.
+    func typePromptFromUser(_ input: String) {
+        notePromptFromClick()
+        sendRaw(input)
     }
 }
 

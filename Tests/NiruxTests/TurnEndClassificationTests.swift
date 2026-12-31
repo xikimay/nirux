@@ -1594,7 +1594,7 @@ final class TurnEndClassificationTests: XCTestCase {
         XCTAssertEqual(asksAlerts.value, [.askedInReply("Let me know if I should merge it.")])
     }
 
-    /// Through the column method `sendTypedPrompt` types with (reaching
+    /// Through the column method `sendTypedPrompt` starts with (reaching
     /// `sendTypedPrompt` itself takes a live `claude` process): the
     /// verdict on its way drops and the prompt alerts for nothing.
     func testPromptTypedForTheUserAlertsForNothing() throws {
@@ -1616,11 +1616,12 @@ final class TurnEndClassificationTests: XCTestCase {
                                    for: request, agentUUID: uuid)
         XCTAssertEqual(alerts.value.count, 1)
         let claude = ForegroundProcess(instance: ProcessInstance(pid: 9, startedAt: 0), name: "claude", arguments: ["claude"])
-        XCTAssertFalse(pty.typeQuickAnswer("yes\r", to: request.turnEndedAt - 1, foreground: claude), "another turn end's")
-        XCTAssertTrue(pty.typeQuickAnswer("yes\r", to: request.turnEndedAt, foreground: claude))
+        XCTAssertFalse(pty.acceptsQuickAnswer(to: request.turnEndedAt - 1, foreground: claude), "another turn end's")
+        XCTAssertTrue(pty.acceptsQuickAnswer(to: request.turnEndedAt, foreground: claude))
+        pty.typePromptFromUser("yes\r")
         XCTAssertNil(pty.agentQuestion(foreground: claude), "answered")
         XCTAssertFalse(pty.applyAgentHook(event(.userPromptSubmit, at: 6), isUserFocused: false).firedAttention)
-        XCTAssertFalse(pty.typeQuickAnswer("yes\r", to: request.turnEndedAt, foreground: claude), "once")
+        XCTAssertFalse(pty.acceptsQuickAnswer(to: request.turnEndedAt, foreground: claude), "once")
 
         let (draftCenter, _, draftColumn, draftRequest, _) = try turnEndColumn()
         let draftPty = try XCTUnwrap(draftColumn.pty)
@@ -1629,14 +1630,14 @@ final class TurnEndClassificationTests: XCTestCase {
         // Through the column's own key path: a mode switch leaves the prompt
         // as it was; text typed there leaves a draft.
         draftPty.sendRaw("\u{1B}[Z")
-        XCTAssertTrue(draftPty.typeQuickAnswer("yes\r", to: draftRequest.turnEndedAt, foreground: claude), "a mode switch")
+        XCTAssertTrue(draftPty.acceptsQuickAnswer(to: draftRequest.turnEndedAt, foreground: claude), "a mode switch")
 
         let (otherCenter, _, otherColumn, otherRequest, _) = try turnEndColumn()
         let otherPty = try XCTUnwrap(otherColumn.pty)
         otherCenter.applyTurnEndVerdict(.asks(TurnEndQuestion(text: "Let me know if I should merge it.", isYesNo: true)),
                                         for: otherRequest, agentUUID: try XCTUnwrap(otherColumn.agentUUID))
         otherPty.sendRaw("and also")
-        XCTAssertFalse(otherPty.typeQuickAnswer("yes\r", to: otherRequest.turnEndedAt, foreground: claude), "a draft typed there")
+        XCTAssertFalse(otherPty.acceptsQuickAnswer(to: otherRequest.turnEndedAt, foreground: claude), "a draft typed there")
 
         // Text Ghostty writes itself: a ⌘V paste, dictation.
         let (pasteCenter, _, pasteColumn, pasteRequest, _) = try turnEndColumn()
@@ -1645,7 +1646,7 @@ final class TurnEndClassificationTests: XCTestCase {
                                         for: pasteRequest, agentUUID: try XCTUnwrap(pasteColumn.agentUUID))
         pastePty.terminalSession.sendInput(Data("\u{1B}[200~and also\u{1B}[201~".utf8))
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        XCTAssertFalse(pastePty.typeQuickAnswer("yes\r", to: pasteRequest.turnEndedAt, foreground: claude), "a paste")
+        XCTAssertFalse(pastePty.acceptsQuickAnswer(to: pasteRequest.turnEndedAt, foreground: claude), "a paste")
 
         // A wheel scroll on the alternate screen, which ghostty turns into
         // arrows when the program reports no mouse: Up recalls an old prompt.
@@ -1655,7 +1656,7 @@ final class TurnEndClassificationTests: XCTestCase {
                                         for: wheelRequest, agentUUID: try XCTUnwrap(wheelColumn.agentUUID))
         wheelPty.terminalSession.sendInput(Data("\u{1B}[A\u{1B}[A\u{1B}[A".utf8))
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        XCTAssertFalse(wheelPty.typeQuickAnswer("yes\r", to: wheelRequest.turnEndedAt, foreground: claude), "a wheel scroll's arrows")
+        XCTAssertFalse(wheelPty.acceptsQuickAnswer(to: wheelRequest.turnEndedAt, foreground: claude), "a wheel scroll's arrows")
 
         // Pasted while a dialog waited: the dialog took it (an option's
         // text), not the prompt.
@@ -1666,7 +1667,7 @@ final class TurnEndClassificationTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         _ = dialogPty.applyAgentHook(event(.postToolUse, at: 7, tool: "Bash"), isUserFocused: false)
         let later = try XCTUnwrap(dialogPty.applyAgentHook(event(.stop, at: 8, message: asks), isUserFocused: false).turnEnd)
-        XCTAssertTrue(dialogPty.typeQuickAnswer("yes\r", to: later.turnEndedAt, foreground: claude), "a paste during a dialog")
+        XCTAssertTrue(dialogPty.acceptsQuickAnswer(to: later.turnEndedAt, foreground: claude), "a paste during a dialog")
     }
 
     /// Measured in a real ghostty surface (alternate screen, no mouse

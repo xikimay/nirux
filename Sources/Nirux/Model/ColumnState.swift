@@ -1164,8 +1164,9 @@ final class ColumnState {
         }
         for (process, name) in processes { restartProcesses[process] = name }
         isRestartingShell = true
-        pty?.hangUp()
+        let hangUps = pty?.hangUpAgainIfMissed()
         NiruxShellView.waitForExit(restartProcesses.map { (process: $0.key, name: $0.value) }) { [weak self] stillRunning in
+            hangUps?.cancel()
             guard let self else { return }
             self.isRestartingShell = false
             let remaining = stillRunning.isEmpty && self.pty?.hasExited != true ? [shellName] : stillRunning

@@ -107,8 +107,8 @@ final class SquadFlowTests: XCTestCase {
                 harness.shell.typeMissionMessages()
                 return critic.input.contains("Maker → you: “The cart page is up. Break it?”")
             }
-            XCTAssertEqual(claudes["Scout"]?.input, "")
-            XCTAssertEqual(claudes["Maker"]?.input, "")
+            XCTAssertEqual(claudes["Scout"]?.typed, "")
+            XCTAssertEqual(claudes["Maker"]?.typed, "")
             XCTAssertEqual(try info(of: squad, harness).rowSummary.status.text, "Maker: The cart page is up. Break it?")
             // The end of its turn is no news: the row still tells what was said.
             try XCTUnwrap(squad.columns.last).takeTurn([.userPromptSubmit, .stop])
@@ -420,7 +420,7 @@ final class SquadFlowTests: XCTestCase {
             XCTAssertTrue(try say("Hm", to: "Critic", from: "Maker", in: squad, harness).text.contains("once the user lets"))
             try squad.columns[1].takeTurn([.stop])
             harness.shell.typeMissionMessages()
-            XCTAssertEqual(claudes["Critic"]?.input, "")
+            XCTAssertEqual(claudes["Critic"]?.typed, "")
             XCTAssertNotNil(squad.squad?.member(named: "Critic")?.mail, "on its way still")
             thread.onGoOn()
             harness.waitUntil("what was on its way") {

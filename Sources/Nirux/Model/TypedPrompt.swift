@@ -72,10 +72,6 @@ enum TypedPromptSanitizer {
         NiruxCloud.DirectMessage.readsAsCommand(text)
     }
 
-    static func terminalInput(for text: String) -> String? {
-        bracketedPaste(for: text).map { $0 + "\r" }
-    }
-
     /// `text`, sanitized, as a bracketed paste, without the Enter. A space ends
     /// it where Enter would send nothing: Codex completes a last `@` or `$` word
     /// from its menu, and Claude Code makes a last backslash a new line.
