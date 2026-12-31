@@ -6195,9 +6195,11 @@ final class DirectMidTurnFlowTests: XCTestCase {
     }
 
     /// Left in its box, a message is said unsent on both sides, and nothing joins it.
+    /// How many Enters fit before the limit is the machine's: that another goes
+    /// is `testADroppedEnterIsPressedAgain`'s.
     func testAMessageClaudeNeverTookIsSaidUnsent() throws {
         let cases: [(why: String, isMidTurn: Bool, box: String, patience: TimeInterval, reason: String?, presses: ClosedRange<Int>)] = [
-            ("every Enter dropped", false, Self.text, 0.02, "returned", 2...(.max)),
+            ("every Enter dropped", false, Self.text, 0.02, "returned", 1...(.max)),
             ("no time left for another", false, Self.text, 0.3, "returned", 1...1),
             ("its Enter dropped in a turn", true, Self.text, 0.02, "returned", 1...1),
             ("never shown in its box", false, "", 60, nil, 0...0)
