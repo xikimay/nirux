@@ -218,10 +218,13 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(row(book), ["3@a"])
     }
 
-    func testAYesTakenBackEndsTheRow() {
+    /// Whichever yes it was about.
+    func testAStopEndsTheRow() {
         var book = AskBook([])
-        for (index, line) in ["1@a", "2@a", "3@a"].enumerated() { agree(to: line, at: TimeInterval(index), in: &book) }
-        book.takeBack(["2@a"])
+        for (index, line) in ["1@a", "2@a"].enumerated() { agree(to: line, at: TimeInterval(index + 1), in: &book) }
+        book.endRow()
+        XCTAssertEqual(row(book), [])
+        agree(to: "3@a", at: 3, in: &book)
         XCTAssertEqual(row(book), ["3@a"])
     }
 

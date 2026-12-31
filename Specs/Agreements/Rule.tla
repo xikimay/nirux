@@ -109,7 +109,7 @@ Offered ==
 
 \* To a merge an agent asked for: a yes on a card with nothing to warn of, one
 \* the right would not have spared (a warning, a no to that pull request before,
-\* a Start of their own), a no.
+\* a Start of their own), a no (a Stop is one).
 Say(what) ==
     /\ app = "up" /\ Len(words) < MaxWords
     /\ what = "needless" => ~Counts

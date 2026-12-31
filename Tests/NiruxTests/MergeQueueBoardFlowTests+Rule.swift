@@ -140,6 +140,29 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// Whatever they were about: words that take back a yes no queue had yet, and the Stop of a queue of the user's own.
+    @MainActor
+    func testAStopEndsTheRow() throws {
+        try withTrains { trains in
+            let shell = trains.shell, row = { try self.yeses(sparedBy: .leadStartsQueue, in: shell, trains.board) }
+            try agreeThreeTimes(trains)
+            try say("yes", to: "widgets", asked: "Shall I merge #14?", onceRead: ["login": (14, Self.b)], in: shell)
+            XCTAssertEqual(try row(), 3)
+            try say("stop merging", to: "widgets", asked: "Anything else?", in: shell)
+            XCTAssertEqual(try row(), 0)
+
+            try agreeThreeTimes(trains)
+            XCTAssertEqual(try row(), 3)
+            trains.queue.addToSelection(12, repository: MQ.widgets)
+            shell.requestMergeQueueStart(board: trains.board, section: nil, cadence: .train)
+            let sheet = try XCTUnwrap(shell.mergeQueueConfirmation)
+            waitUntil("the sheet read GitHub") { sheet.startButton?.isEnabled == true }
+            try click(try XCTUnwrap(sheet.startButton))
+            shell.stopMergeQueue(board: trains.board, section: nil)
+            XCTAssertEqual(try row(), 0)
+        }
+    }
+
     /// A card with a warning, and one asked again after a no.
     @MainActor
     func testAYesToWhatTheRightWouldRefuseDoesNotCount() throws {
@@ -176,13 +199,32 @@ extension MergeQueueBoardFlowTests {
     /// The tasks' right asks for a code review of the last commit, which their proposal doesn't.
     @MainActor
     func testAYesToWhatNoReviewReadDoesNotCountForTasks() throws {
+        try agreeToAProposal { shell, _, client in _ = try push("login", number: 12, in: shell, to: client) }
+    }
+
+    /// They only ride trains.
+    @MainActor
+    func testAYesDoesNotCountWhereTasksCannotRide() throws {
+        try agreeToAProposal { _, board, _ in
+            let store = try XCTUnwrap(BoardConfigStore(spaceID: board.projectID))
+            var config = try XCTUnwrap(store.load().config)
+            config.mergeMethod = .squash
+            _ = try store.save(config).get()
+            board.reload()
+            waitUntil("the Board's settings") { board.sections.contains { board.loaded(for: $0)?.queueSettings?.mergeMethod == .squash } }
+        }
+    }
+
+    /// A task's, on its card, which the tasks' right would not have merged.
+    @MainActor
+    private func agreeToAProposal(after change: (NiruxShellView, ProjectBoardController, FakeQueueClient) throws -> Void) throws {
         try withTasks(allowed: false, leadStarts: false) { shell, board, queue, client in
             try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" }).isLead = false
-            _ = try push("login", number: 12, in: shell, to: client)
+            try change(shell, board, client)
             _ = try queueOwn("login", shell: shell)
             passTaskQueues(shell, in: 0)
             try answer(.yes, in: shell)
-            waitUntil("its train") { queue.engine != nil }
+            waitUntil("its queue") { queue.engine != nil }
             XCTAssertEqual(try yeses(sparedBy: .tasksQueue, in: shell, board), 0)
         }
     }

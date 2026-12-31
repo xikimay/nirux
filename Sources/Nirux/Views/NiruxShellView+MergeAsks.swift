@@ -232,6 +232,7 @@ extension NiruxShellView {
         let isMeant = { (line: String) in MergeVersion(line: line).map { numbers.contains($0.number) } == true }
         let hadNo = profiles.contains { (try? askBook(ofSpace: $0.id))?.hadNo(in: subject, on: isMeant) != false }
         let isRoutine = controller.client.allowsLeadStart && controller.resumableTrain == nil && !given.contains(right) && !hadNo
+            && (right != .tasksQueue || confirmation.cadence == .train)
             && reading.unattendedRefusal(
                 confirmation: confirmation, numbers: numbers, cadence: confirmation.cadence,
                 allowWithoutLocalReview: right == .leadStartsQueue && given.contains(.leadSkipsLocalReview)
@@ -455,10 +456,9 @@ extension NiruxShellView {
     /// wait for what comes of one hear `news`, but `reader`, who heard it
     /// from the user.
     func dropMergeYeses(_ numbers: Set<Int>?, in key: MergeQueueKey, saying news: String?, heardBy reader: Ask.Asker? = nil) {
-        let dropped = mergeAsks.yeses[key].filter { numbers?.contains($0.key) != false && $0.value.stage != .used }.values
-        let followed = dropped.filter { $0.stage == .answering }
+        let followed = mergeAsks.yeses[key].filter { numbers?.contains($0.key) != false && $0.value.stage == .answering }.values
         mergeAsks.yeses.takeBack(numbers, in: key)
-        _ = try? changeAsks(inSpace: key.projectID) { $0.takeBack(Set(dropped.map(\.answer))) }
+        try? changeAsks(inSpace: key.projectID) { $0.endRow() }
         let book = asks.books[key.projectID]
         for ask in book?.asks ?? [] where book?.clicked.contains(ask.id) == true && mergeAskQueue(ask)?.key == key {
             guard !mergeAsks.yeses[key].contains(where: { $0.value.answer == ask.id && $0.value.stage == .answering }) else { continue }

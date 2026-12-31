@@ -44,7 +44,7 @@ struct Ask: Codable, Equatable, Sendable {
     fileprivate(set) var no: [String]?
     /// The right that would have merged these without asking (`MergeRight`), once a queue started with them.
     fileprivate(set) var spared: String?
-    /// The user took some of it back, or agreed since to what they had refused: no yes in a row either way.
+    /// The user said no or Stop right after it, or agreed since to what they had refused: no row goes past it either way.
     fileprivate(set) var hadNo: Bool?
     /// An agreed one was used, or asked again.
     fileprivate(set) var isOver: Bool?
@@ -313,9 +313,15 @@ struct AskBook: Equatable, Sendable {
         }
     }
 
-    /// No queue goes on with these yeses.
-    mutating func takeBack(_ ids: Set<String>) {
-        for index in asks.indices where ids.contains(asks[index].id) { asks[index].hadNo = true }
+    /// A no no ask may hold, or a Stop: the yeses before it are in no row any more.
+    mutating func endRow() {
+        guard let last = mergeWords.first, let index = asks.firstIndex(where: { $0.id == last.id }) else { return }
+        asks[index].hadNo = true
+    }
+
+    /// The user's to merges, latest first.
+    private var mergeWords: [Ask] {
+        asks.filter { $0.subject.kind == MergeVersion.kind && [.agreed, .refused].contains($0.end) }.sorted { $0.endedAt ?? 0 > $1.endedAt ?? 0 }
     }
 
     /// Whether the user ever said no to a line `isMeant` picks, or took their yes back: agreed to since or not.
@@ -333,9 +339,8 @@ struct AskBook: Equatable, Sendable {
     func yesesInARow(sparedBy right: MergeRight, at now: Date) -> [Ask] {
         let rules = asks.filter { $0.subject.kind == MergeRule.kind && $0.end == .agreed && $0.yes?.contains(right.rawValue) == true }
         let since = max(rules.compactMap(\.endedAt).max() ?? 0, now.timeIntervalSince1970 - MergeRule.lifetime)
-        let words = asks.filter { $0.subject.kind == MergeVersion.kind && [.agreed, .refused].contains($0.end) && $0.endedAt ?? 0 > since }
-        return words.sorted { $0.endedAt ?? 0 > $1.endedAt ?? 0 }
-            .prefix { $0.end == .agreed && $0.no?.isEmpty != false && $0.hadNo != true }.filter { $0.spared == right.rawValue }
+        return mergeWords.prefix { $0.endedAt ?? 0 > since && $0.end == .agreed && $0.no?.isEmpty != false && $0.hadNo != true }
+            .filter { $0.spared == right.rawValue }
     }
 
     /// Without the ended ones no refusal or news needs any more: a no is kept its whole life, however many came since.
