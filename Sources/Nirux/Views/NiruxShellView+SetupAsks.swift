@@ -121,11 +121,11 @@ extension NiruxShellView {
         let ticked = SetupAsk(ask, ask.yes ?? [], inSpace: spaceID), all = SetupAsk(ask, inSpace: spaceID)
         let known = SetupSetting.named(inSpace: spaceID), before = setupValues(ofSpace: spaceID)
         func setting(_ asked: [SetupAsk.Setting]) -> SetupSetting.Values { asked.reduce(into: before) { known[$1.name]?.set($1.value, &$0) } }
-        let wanted = setting(ticked.settings), idle = ticked.settings.filter { known[$0.name]?.needs(wanted) != nil }
+        let wanted = setting(ticked.settings), idle = ticked.settings.filter { known[$0.name]?.idles(wanted) != nil }
         let agreed = ticked.settings.filter { !idle.contains($0) }, after = setting(agreed)
         let (saved, stopped) = save(agreed.compactMap { known[$0.name] }, from: after, inSpace: spaceID)
         let alone = idle.compactMap { asked in
-            known[asked.name].flatMap { setting in setting.needs(wanted).map { "“\(setting.title)” does nothing without “\($0)”." } }
+            known[asked.name].flatMap { setting in setting.idles(wanted).map { "“\(setting.title)” \($0)." } }
         }
         let problem = (alone + [stopped].compactMap(\.self)).joined(separator: " ")
         if !saved.isEmpty {

@@ -523,7 +523,7 @@ final class NiruxShellView: NSView {
     ) {
         screenAccess = LiveScreenAccess(store: screenStore)
         self.rightsStore = rightsStore
-        givenRights = try? rightsStore.take(SpaceDefaultsStore.all())
+        givenRights = try? rightsStore.take()
         // How Nirux looks, from one read of the settings.
         let settings = Persistence.load()?.settings
         animatesInterface = settings?.animatesInterface ?? true

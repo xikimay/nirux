@@ -143,6 +143,24 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertEqual(auto.card(state, inSpace: "acme").lines.map(\.startsTicked), [true, false])
         let unknown = SetupAsk(settings: [.init(name: "claudeLaunchMode", value: .word("default"))]).card(state, inSpace: "acme")
         XCTAssertEqual(unknown.lines.first?.warnings, ["Claude Code’s own configuration decides, and may run commands without asking you."])
+        XCTAssertEqual(auto.card(state, inSpace: "acme").lines.first?.warnings, ["Commands that Claude Code finds safe run without asking you."])
+    }
+
+    /// Left on when the user turned the first switch off, it comes back with it.
+    func testTheMergeRightSaysThatTheReviewIsSkippedToo() throws {
+        let queue = try XCTUnwrap(SetupSetting.named(inSpace: "acme")["leadStartsMergeQueue"])
+        XCTAssertEqual(queue.warnings(.flag(true), values()), ["A merge can’t be taken back."])
+        XCTAssertEqual(queue.warnings(.flag(true), values { $0.space.leadStartsMergeQueueWithoutLocalReview = true }).last,
+                       "“Allow without local code review” is on: the Lead merges without one.")
+    }
+
+    /// On for every space since: the card doesn't ask for it, and a click on it sets nothing.
+    func testWhatAnotherSwitchTurnedOnLeavesTheCard() throws {
+        let everywhere = values { $0.app.showsAllSpacesInCloud = true }
+        let asked = SetupAsk(settings: [.init(name: "cloudJournal", value: .flag(true)), .init(name: "dayPlan", value: .flag(true))])
+        XCTAssertEqual(asked.left(in: SetupAsk.State(values: everywhere), ofSpace: "acme").settings.map(\.name), ["dayPlan"])
+        XCTAssertEqual(SetupSetting.named(inSpace: "acme")["cloudJournal"]?.idles(everywhere),
+                       "does nothing while “Show all my spaces” in Settings › Nirux Cloud is on")
     }
 
     /// The card is worded from its lines' ids: what it asked is read back whole, whose idea each was too.

@@ -103,6 +103,8 @@ struct AskCard: Equatable, Sendable {
     var lines: [Line]
     /// The button that agrees.
     let yes: String
+    /// A line that came unticked and stays so is a no too.
+    var leavingIsNo = false
     /// What the button beside it opens (`AskSubject.review`).
     var review: String?
 
@@ -112,8 +114,8 @@ struct AskCard: Equatable, Sendable {
         return card
     }
 
-    /// Their ticks taken off: a no, once the card is answered.
-    var leftOut: [Line] { lines.filter { $0.startsTicked && !$0.isTicked } }
+    /// Their ticks taken off, or never put: a no, once the card is answered.
+    var leftOut: [Line] { lines.filter { !$0.isTicked && ($0.startsTicked || leavingIsNo && $0.button == nil) } }
 
     /// As it was asked, before the user's ticks.
     var asAsked: AskCard {
@@ -229,7 +231,7 @@ struct AskBook: Equatable, Sendable {
     }
 
     /// The click on its card: nil when there is none, or nothing ticked to
-    /// agree to. A line that came ticked and isn't any more is a no.
+    /// agree to. `AskCard.leftOut` is a no.
     mutating func answer(_ id: String, isYes: Bool, at now: TimeInterval) -> (ask: Ask, card: AskCard)? {
         guard let index = asks.firstIndex(where: { $0.id == id && $0.end == nil }), let card = cards[id] else { return nil }
         let yes = isYes ? card.lines.filter(\.isTicked) : []

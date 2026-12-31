@@ -82,13 +82,18 @@ struct SetupSetting {
     let allows: (Value, Values) -> Bool
     let set: (Value, inout Values) -> Void
     private let fields: [Field]
-    /// The setting that decides in its place, when one does.
+    /// The one that has it on whatever it says, while that one is on.
     private var decidedBy: (Values) -> String? = { _ in nil }
     private var needsToo: (Values) -> String? = { _ in nil }
 
     /// The setting it does nothing without, while that one is off.
     func needs(_ values: Values) -> String? {
         place == .lead && !isStaffing && !values.space.hasTeam ? Self.teamTitle : needsToo(values)
+    }
+
+    /// Why it would do nothing, in words to follow its name.
+    func idles(_ values: Values) -> String? {
+        decidedBy(values).map { "does nothing while \($0) is on" } ?? needs(values).map { "does nothing without “\($0)”" }
     }
 
     /// Off, and still in the space's file (`GivenRights.counted`): off again takes it out.
@@ -324,7 +329,7 @@ extension SetupSetting {
     ) -> SetupSetting {
         SetupSetting(
             name: name, title: title, place: place, choices: [.flag(true), .flag(false)],
-            value: { .flag($0[keyPath: path] ?? byDefault) }, allows: { value, _ in mover.allows(value) },
+            value: { .flag(decidedBy($0) != nil || $0[keyPath: path] ?? byDefault) }, allows: { value, _ in mover.allows(value) },
             set: { value, values in
                 values[keyPath: path] = value == .flag(byDefault) ? nil : value == .flag(true)
                 if value == .flag(false) { clearing(&values.space) }

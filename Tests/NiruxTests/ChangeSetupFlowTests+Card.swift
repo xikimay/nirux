@@ -67,6 +67,8 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(news(shell).count, 1)
             XCTAssertTrue(heard.hasPrefix("[Nirux Mission] The user agreed on the card, and Nirux set: "), heard)
             XCTAssertTrue(heard.contains("They left out: Daily pass: on."), heard)
+            let again = try change(["settings": ["leadDailyPass": true], "proposed": ["leadDailyPass"]], from: task, harness)
+            XCTAssertEqual(shell.askRequests, [], "left unticked is a no: \(again.text)")
 
             let row = try XCTUnwrap(row(of: task.0, shell))
             XCTAssertEqual(row.line, "Set up: 3 settings and 1 more")

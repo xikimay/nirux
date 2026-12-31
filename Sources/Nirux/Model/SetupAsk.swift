@@ -99,7 +99,7 @@ struct SetupAsk: Equatable {
             verb: ticks.isEmpty ? "needs you to finish the setup" : "wants to change the setup",
             question: question(ticks.map(\.title)),
             text: "What is ticked changes now, with Undo on this task’s row for an hour.",
-            lines: ticks + steps.map { $0.askLine(state) }, yes: "Allow"
+            lines: ticks + steps.map { $0.askLine(state) }, yes: "Allow", leavingIsNo: true
         )
     }
 }
@@ -203,7 +203,7 @@ extension SetupSetting {
         case (Key.claudeDeniesIrreversible.rawValue, .flag(false)):
             "Claude Code no longer refuses common commands on .env files, ~/.ssh or Git history that could lose work."
         case (Key.claudeSandbox.rawValue, .flag(true)):
-            "Commands can’t use the network or write outside their folder. Claude Code may then run them without asking."
+            "Commands can’t use the network or write outside their folder."
         case (Key.claudeSandbox.rawValue, _): "Commands reach the network and your files as Claude Code’s permissions allow."
         case (Key.keepsConversations.rawValue, .flag(true)):
             "Nirux keeps a copy of each conversation started here for a year, on this Mac. Claude Code deletes them after 30 days."
@@ -223,14 +223,18 @@ extension SetupSetting {
     private func costs(_ value: Value, _ values: Values) -> [String] {
         if let agent = Self.modes[name] {
             return isNeverTicked(value) ? ["Commands run without asking you."]
-                : value == .word("default") ? ["\(agent)’s own configuration decides, and may run commands without asking you."] : []
+                : value == .word("default") ? ["\(agent)’s own configuration decides, and may run commands without asking you."]
+                : value == .word("auto") ? ["Commands that \(agent) finds safe run without asking you."] : []
         }
         guard value != .flag(false) else { return [] }
         return switch name {
         case "alertOnlyWhenClaudeAsks", "showTurnStatus", "triageCIFailures", "generateTaskNames": ["Uses your Claude plan."]
         case Self.leadName: ["It starts now, on your \(values.space.preferredLeadAgent.productName) plan."]
         case Key.leadStartsTasks.rawValue: ["Each task uses its agent’s plan."]
+        case Key.leadStartsMergeQueue.rawValue where values.space.leadStartsMergeQueueWithoutLocalReview == true:
+            ["A merge can’t be taken back.", "“Allow without local code review” is on: the Lead merges without one."]
         case Key.leadStartsMergeQueue.rawValue, Key.tasksQueuePullRequests.rawValue: ["A merge can’t be taken back."]
+        case Key.claudeSandbox.rawValue: ["Claude Code may then run commands without asking you."]
         case Key.leadDailyPass.rawValue, Key.prFollowUp.rawValue, Key.resumeWorkOnRelaunch.rawValue: ["Uses your plan without a word from you."]
         case Key.continueAtPlanLimit.rawValue: ["The task’s request and progress go to the other provider, on that plan."]
         case Key.cloudJournal.rawValue: [SpaceDefaults.cloudSharing]

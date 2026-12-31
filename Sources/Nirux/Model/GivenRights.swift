@@ -25,12 +25,15 @@ extension SpaceDefaults {
 struct GivenRights: Codable, Equatable, Sendable {
     /// By raw value: a newer build's stay.
     private var spaces: [String: Set<String>] = [:]
+    /// Their files couldn't be read when the others were trusted: each is, the first time it can.
+    private(set) var unread: Set<String> = []
 
     init() {}
 
     /// What each space's file says when there is no record yet: trusted that once.
-    init(trusting files: [String: SpaceDefaults]) {
-        spaces = files.mapValues { Set($0.mergeRights.map(\.rawValue)) }.filter { !$0.value.isEmpty }
+    init(trusting files: [String: SpaceDefaults?]) {
+        unread = Set(files.keys)
+        self = keeping(files)
     }
 
     func has(_ right: MergeRight, inSpace id: String) -> Bool { spaces[id]?.contains(right.rawValue) == true }
@@ -47,19 +50,22 @@ struct GivenRights: Codable, Equatable, Sendable {
         let left = (spaces[id] ?? []).subtracting(MergeRight.allCases.map(\.rawValue)).union(given.map(\.rawValue))
         var next = self
         next.spaces[id] = left.isEmpty ? nil : left
+        next.unread.remove(id)
         return next
     }
 
     func forgetting(space id: String) -> GivenRights {
         var next = self
         next.spaces[id] = nil
+        next.unread.remove(id)
         return next
     }
 
     /// Without those a space's file no longer has: back in it, they would be the file's word again.
-    func keeping(_ files: [String: SpaceDefaults]) -> GivenRights {
+    func keeping(_ files: [String: SpaceDefaults?]) -> GivenRights {
         files.reduce(self) { rights, file in
-            rights.setting(file.value.mergeRights.filter { has($0, inSpace: file.key) }, inSpace: file.key)
+            guard let held = file.value?.mergeRights else { return rights }
+            return rights.setting(unread.contains(file.key) ? held : held.intersection(given(inSpace: file.key)), inSpace: file.key)
         }
     }
 
@@ -99,12 +105,15 @@ struct GivenRights: Codable, Equatable, Sendable {
         func save(_ rights: GivenRights) throws { try write(JSONEncoder().encode(rights)) }
 
         /// The record, given what the spaces' files hold: the first one trusts them.
-        func take(_ files: [String: SpaceDefaults]) throws -> GivenRights {
-            do {
-                let record = try load(), rights = record?.keeping(files) ?? GivenRights(trusting: files)
-                if rights != record { try save(rights) }
-                return rights
-            } catch {
+        func take(_ files: [String: SpaceDefaults?]) throws -> GivenRights {
+            let record = try load(), rights = record?.keeping(files) ?? GivenRights(trusting: files)
+            if rights != record { try save(rights) }
+            return rights
+        }
+
+        /// Given what every space's file holds now.
+        func take() throws -> GivenRights {
+            do { return try take(SpaceDefaultsStore.all()) } catch {
                 NiruxDebugLog.log("GivenRights: no record: \(error)")
                 throw error
             }

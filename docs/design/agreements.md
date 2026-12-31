@@ -91,7 +91,7 @@ A yes that stands serves the Lead's next `queue_merge` for the same versions, wi
 
 **The agent names, Nirux writes.** The call gives names and values of `SetupSetting`'s catalogue, and steps (`github`, `iphone`). The titles, what each gives and its warnings are in `SetupAsk.swift`. One name or value that isn't in the catalogue refuses the whole call.
 
-**Ticks.** A line comes ticked when the agent says that the user asked for it, unticked when it says it is its own idea (`proposed`). Nirux can't check which: the user sees each line before the click. A right to merge and a mode where commands run unasked never come ticked, whoever asked. A CLI's `default` mode says that its own configuration decides.
+**Ticks.** A line comes ticked when the agent says that the user asked for it, unticked when it says it is its own idea (`proposed`). Nirux can't check which: the user sees each line before the click. A right to merge and a mode where every command runs unasked never come ticked, whoever asked. A CLI's `auto` and `default` modes and Claude Code's sandbox may come ticked, and say under their title which commands can run unasked. What stays unticked under **Allow** is a no, kept 90 days as **Not Now** is.
 
 **One card for a space.** The same agent's next call replaces it, and it hears what is no longer asked. Another agent's call is refused while the first one lives.
 
@@ -107,7 +107,7 @@ A space's rights live in `defaults.json`, which Nirux reads again at each use, s
 
 The record is one Keychain item (`com.xikimay.nirux.rights`, this Mac only), read at launch, then only written. The mark stops a file edit, by mistake or on purpose. It isn't a wall against a program that sets out to forge it.
 
-**At an update**, the first launch without a record writes one from what every space's file holds. This trusts the files once: a right an agent had written before then counts. Nothing is asked again, and no right is lost. From then on, a right that shows up in a file doesn't count, and each launch drops from the record those that a file no longer has. `read_setup` and Space Settings › Lead say so, and the switch there reads off until the user turns it on.
+**At an update**, the first launch without a record writes one from what every space's file holds. This trusts the files once: a right an agent had written before then counts. Nothing is asked again, and no right is lost: a file that can't be read at that launch is trusted the first time it can. From then on, a right that shows up in a file doesn't count, and each launch drops from the record those that a file no longer has. `read_setup` and Space Settings › Lead say so, and the switch there reads off until the user turns it on.
 
 | It protects against | It doesn't |
 | --- | --- |

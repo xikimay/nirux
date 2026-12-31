@@ -30,12 +30,15 @@ extension NiruxShellView {
         }
     }
 
-    /// The record, read again when the launch couldn't.
+    /// The record, read again while it, or a space's file it is to trust, couldn't be.
     func rightsRecord() throws -> GivenRights {
-        if let givenRights { return givenRights }
-        let rights = try rightsStore.take(SpaceDefaultsStore.all())
-        givenRights = rights
-        return rights
+        guard let known = givenRights else {
+            let rights = try rightsStore.take()
+            givenRights = rights
+            return rights
+        }
+        if !known.unread.isEmpty, let rights = try? rightsStore.take() { givenRights = rights }
+        return givenRights ?? known
     }
 
     /// The space's rights are `given` from now on. One taken back is out for this run even when that can't be written.

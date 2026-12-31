@@ -57,6 +57,20 @@ final class GivenRightsTests: XCTestCase {
         XCTAssertEqual(try record.store.load(), next)
     }
 
+    /// Unreadable at the update, a space's file is trusted once it reads, and the click that comes first decides in its place.
+    func testAFileTheUpdateCouldntReadIsTrustedOnceItCan() throws {
+        let record = Record()
+        let first = try record.store.take(["acme": nil, "torn": nil, "plain": SpaceDefaults()])
+        XCTAssertEqual(first.unread, ["acme", "torn"])
+        XCTAssertEqual(first.counted(given, inSpace: "acme").mergeRights, [])
+        try record.store.save(first.setting([.tasksQueue], inSpace: "torn"))
+        let next = try record.store.take(["acme": given, "torn": given, "plain": given])
+        XCTAssertEqual(next.given(inSpace: "acme"), given.mergeRights)
+        XCTAssertEqual(next.given(inSpace: "torn"), [.tasksQueue])
+        XCTAssertEqual(next.given(inSpace: "plain"), [])
+        XCTAssertEqual(try record.store.take(["acme": SpaceDefaults()]).given(inSpace: "acme"), [], "once")
+    }
+
     func testEachSpaceHasItsOwn() {
         let rights = GivenRights().setting([.leadStartsQueue, .tasksQueue], inSpace: "acme")
         XCTAssertEqual(rights.counted(given, inSpace: "acme"), given)

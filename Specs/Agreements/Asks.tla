@@ -30,7 +30,8 @@
 \* Assumed: a click is on the card on screen (RequestArming), and only Nirux
 \* writes or deletes the record. Not modeled: more lines on one card (a merge's
 \* are all its version), a record that can't be read (no right counts) or
-\* written (the right isn't given), 90 days, a file that can't
+\* written (the right isn't given), a file that can't be read at the first launch
+\* (it is as before it, until it can), 90 days, a file that can't
 \* be written (no card then: the sheet opens), an ask that can't be asked again
 \* yet after a relaunch (it stays open, and the agent hears why), two subjects
 \* (each has its own open ask).

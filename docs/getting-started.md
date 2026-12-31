@@ -35,7 +35,7 @@ Later, ask the agent in a Nirux terminal what isn't set up yet, or to set it up.
 | | The Lead and team, showing tasks in Nirux Cloud | Turning the team off, setup scripts, environment variables, the Nirux Cloud server |
 | | Signing in to GitHub and pairing your iPhone: the card's button opens the right place | The sign-in itself |
 
-The card waits under **Needs you**, and **⌘J** opens it. Nirux writes its words, not the agent. What you asked for comes ticked, and what the agent suggests doesn't. You always tick these yourself: merging without asking you, and a mode where commands run without asking. **Allow** sets what is ticked. **Not Now** is kept for 90 days, unless you bring it up again. A yes typed to the agent gives nothing.
+The card waits under **Needs you**, and **⌘J** opens it. Nirux writes its words, not the agent. What you asked for comes ticked, and what the agent suggests doesn't. You always tick these yourself: merging without asking you, and a mode where every command runs without asking. **Allow** sets what is ticked. What you leave out, or answer with **Not Now**, isn't asked again for 90 days, unless you bring it up. A yes typed to the agent gives nothing.
 
 A right to merge counts only when you gave it with a click in Nirux: [one written into its files](design/agreements.md#the-mark-on-a-right) doesn't.
 
