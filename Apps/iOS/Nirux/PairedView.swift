@@ -18,7 +18,7 @@ struct PairedView: View {
                 await keep { await list.load() }
                 await starts
             }
-            .onChange(of: ringer.tapped, initial: true) { _, tap in
+            .onChange(of: phone.opensRings ? ringer.tapped : nil, initial: true) { _, tap in
                 guard let tap, phone.active === list, phone.pairings.destination(for: tap.ring)?.id == pairing.id else { return }
                 opened = Ringer.Opened(task: tap.ring.task, review: tap.review ? tap.ring.wait : nil, opened: tap.ring.opened)
                 ringer.tapped = nil
