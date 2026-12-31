@@ -17,13 +17,14 @@ extension NiruxShellView {
     /// The right that would spare the user the merge cards of this space: with a Lead, what tasks propose is its to queue.
     func sparingRight(inSpace spaceID: String) -> MergeRight { leadWorkspace(inSpace: spaceID) == nil ? .tasksQueue : .leadStartsQueue }
 
-    /// A queue starts with these yeses.
+    /// A queue starts with these yeses. One it has a part of isn't marked: the rest may be the user's to judge.
     func noteSpared(_ offer: MergeAskOffer, in key: MergeQueueKey) {
         guard let right = offer.spared else { return }
-        let given = mergeAsks.yeses[key].filter { offer.numbers.contains($0.key) }
         do {
             try changeAsks(inSpace: key.projectID) { book in
-                for (answer, yeses) in Dictionary(grouping: given, by: \.value.answer) {
+                for (answer, yeses) in Dictionary(grouping: mergeAsks.yeses[key], by: \.value.answer) {
+                    let agreed = book[answer].map { Self.versions($0.yes).map(\.number) } ?? yeses.map(\.key)
+                    guard offer.numbers.isSuperset(of: agreed) else { continue }
                     if book[answer] == nil, let yes = yeses.first?.value, let asker = yes.asker {
                         let lines = yeses.compactMap { number, yes in yes.heads.first.map { MergeVersion(number: number, head: $0).line } }.sorted()
                         _ = book.note(isYes: true, to: lines, of: Self.mergeSubject(key.repository), by: asker, id: answer, at: yes.at)
@@ -112,8 +113,10 @@ extension NiruxShellView {
                 showToast("It is on until \(MergeRule.time(rule.end)). Turn it off in Space Settings › Lead.")
             }
         }
+        let missed = rights.filter { right in !saved.contains { $0.right == right } }
+        if !missed.isEmpty { try? changeAsks(inSpace: spaceID) { $0.dropYes(ask.id, to: missed.map(\.rawValue)) } }
         // The toast says why it wasn't written: the card stays, to try again.
-        if saved.count < rights.count, rule.end > sideEffects.wallNow(),
+        if !missed.isEmpty, rule.end > sideEffects.wallNow(),
            case .asked = openAsk(card, by: ask.asker, inSpace: spaceID, again: true, following: ask.id) { return }
         settleAsk(ask)
     }

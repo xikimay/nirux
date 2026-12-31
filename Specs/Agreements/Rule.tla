@@ -55,7 +55,7 @@ VARIABLES
     current, \* it counted when the queue took it
     refused, \* the user said no to that pull request
     words,   \* the user's words to merges, oldest first
-    since,   \* how many of them came before the last rule they agreed to
+    since,   \* how many of them came before the last rule they were given
     notNow,  \* when they last said Not Now to a rule, 0 for never
     due,     \* what the user gave and nothing took: what really holds
     bad,     \* what went wrong, by name
@@ -151,8 +151,7 @@ Click ==
               /\ card' = 0
            \* The card stays, to try again.
            \/ /\ failures < MaxFailures /\ failures' = failures + 1
-              /\ since' = Len(words)
-              /\ UNCHANGED <<record, due, undo, card>>
+              /\ UNCHANGED <<record, due, undo, since, card>>
         /\ UNCHANGED <<now, app, queue, words, notNow, bad, turns, quits, writes>>
 
 \* The switch in Space Settings, or a setup card's tick while it is off.

@@ -319,6 +319,12 @@ struct AskBook: Equatable, Sendable {
         asks[index].hadNo = true
     }
 
+    /// What could not be done of a yes: it counts as never said.
+    mutating func dropYes(_ id: String, to lines: [String]) {
+        guard let index = asks.firstIndex(where: { $0.id == id }) else { return }
+        asks[index].yes?.removeAll(where: lines.contains)
+    }
+
     /// The user's to merges, latest first.
     private var mergeWords: [Ask] {
         asks.filter { $0.subject.kind == MergeVersion.kind && [.agreed, .refused].contains($0.end) }.sorted { $0.endedAt ?? 0 > $1.endedAt ?? 0 }

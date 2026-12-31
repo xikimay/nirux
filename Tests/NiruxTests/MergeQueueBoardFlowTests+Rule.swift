@@ -163,6 +163,23 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// The queue has a part of it: the rest may be the user's to judge.
+    @MainActor
+    func testAYesUsedInPartDoesNotCount() throws {
+        try withTrains { trains in
+            let shell = trains.shell
+            let lead = try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" })
+            shell.mergeAsks.yeses.note(
+                [.init(number: 12, head: Self.a), .init(number: 14, head: Self.b)], on: nil, by: .init(workspaceID: lead.id, agentUUID: "agent"),
+                answer: "both", at: Date().timeIntervalSince1970, as: .standing, in: trains.queue.key
+            )
+            _ = try callQueueTool(#"{"prs":[14]\#(Self.train)}"#, shell: shell)
+            XCTAssertEqual(shell.askRequests, [])
+            XCTAssertEqual(trains.queue.engine?.entries.map(\.number), [14])
+            XCTAssertEqual(try yeses(sparedBy: .leadStartsQueue, in: shell, trains.board), 0)
+        }
+    }
+
     /// A card with a warning, and one asked again after a no.
     @MainActor
     func testAYesToWhatTheRightWouldRefuseDoesNotCount() throws {
@@ -270,6 +287,7 @@ extension MergeQueueBoardFlowTests {
             XCTAssertEqual(shell.mergeRights(inSpace: trains.board.projectID), [])
             XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: trains.board.projectID).mergeRights, [])
             _ = try card(in: shell)
+            XCTAssertEqual(try yeses(sparedBy: .leadStartsQueue, in: shell, trains.board), 3, "a relaunch would offer it again")
             shell.rightsStore = kept
             try answer(.yes, in: shell)
             XCTAssertEqual(shell.mergeRights(inSpace: trains.board.projectID), [.leadStartsQueue])

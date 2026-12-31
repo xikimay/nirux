@@ -194,7 +194,7 @@ After the third yes in a row to merges, the agent's row offers **Always…**. It
 
 **Which right.** The one that would have spared the user those cards: the Lead's in a space that has a Lead, on the Lead's row; the tasks' in one that has none, on the row of the task whose merge was agreed to last.
 
-**Which yeses.** Those that the right would have made needless: Nirux applies the checks of a start without a click to what the card shows, and marks the yes once the queue starts with it. So a card that warned of something, a workflow file or a missing review doesn't count, nor does a pull request they had said no to before, nor a Start of the user's own on the Board. A yes typed with no card does. A no ends the row, and so do a box unticked, an Undo, a Stop and a pull request taken off the queue's list. Only the yeses of the last 30 days count, once each: after a rule, it takes three new ones. The offer stays a day after the last yes and gives nothing. **Not Now** on its card puts it away for 90 days.
+**Which yeses.** Those that the right would have made needless: Nirux applies the checks of a start without a click to what the card shows, and marks the yes once the queue starts with it. So a card that warned of something, a workflow file or a missing review (unless the Lead may merge without one) doesn't count, nor does a pull request they had said no to before, nor a Start of the user's own on the Board. A yes typed with no card does. A no ends the row, and so do a box unticked, an Undo, a Stop and a pull request taken off the queue's list. Only the yeses of the last 30 days count, once each: after a rule, it takes three new ones. The offer stays a day after the last yes and gives nothing. **Not Now** on its card puts it away for 90 days.
 
 **What the card says is what is given**: that right, until the minute it names, at most. The moment is set when the card opens, not at the click. A right that lasts longer already, or has no end, stays as it is. When the Keychain refuses, nothing is given and the card stays. A relaunch drops an open one, since its offer comes back.
 
@@ -204,7 +204,7 @@ After the third yes in a row to merges, the agent's row offers **Always…**. It
 
 **A shorter end the Keychain refuses** takes the right out at once, and out of the file: the Keychain still has the later end, which would hold again at the next launch.
 
-**What You Agreed To…** starts with what is allowed now in the space, until when, and how many merges it let through since when, as far as the log goes back. It says so of a right without an end too. The row opens the switch.
+**What You Agreed To…** starts with what is allowed now in the space, until when, and how many merges it let through since when, as far as the log goes back, once GitHub was read whole. It says so of a right without an end too. The row opens the switch.
 
 To open such a card with other rights or another end: `NiruxShellView.openRule(_:sparing:by:inSpace:)` with a `MergeRule`.
 

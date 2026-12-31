@@ -139,15 +139,11 @@ extension NiruxShellView {
             let count = log.judged.count { $0.isBySetting && $0.isAskedByTask == (right == .tasksQueue) }
             let what = right == .tasksQueue ? "tasks queue their own pull request"
                 : "the Lead starts the merge queue" + (rights.contains(.leadSkipsLocalReview) ? " without a local code review" : "")
-            let merges: String? = switch count {
-            case 0: isWhole ? "no merge" : nil
-            case 1: "1 merge"
-            default: "\(count) merges"
-            }
+            let merges = count == 0 ? "no merge" : count == 1 ? "1 merge" : "\(count) merges"
             return PaletteAction(
                 icon: .symbol("gearshape"), title: "Allowed now: \(what)",
                 subtitle: (ends[right].map { "Until \(MergeRule.time($0))" } ?? "Until you turn it off")
-                    + (merges.map { " · it let \($0) through\(since)" } ?? ""),
+                    + (isWhole ? " · it let \(merges) through\(since)" : ""),
                 shortcut: nil
             ) { [weak self] in
                 self?.showSpaceSettings(profileID: spaceID, tab: .lead)
