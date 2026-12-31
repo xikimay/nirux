@@ -87,6 +87,7 @@ struct ShellSideEffects {
     /// The longest archive the server takes, in base64 (`NiruxCloud.maxArchiveLength`).
     var cloudArchiveLimit = NiruxCloud.maxArchiveLength
     var cloudToken: @Sendable (URL) throws -> NiruxCloud.ServiceToken? = { try CloudTokenKeychain().token(for: $0) }
+    var phonesToken: @Sendable (URL) throws -> NiruxCloud.ServiceToken? = { try CloudTokenKeychain.phones().token(for: $0) }
     var forgetCloudToken: (URL) throws -> Void = { try CloudTokenKeychain().delete(for: $0) }
 
     /// Task switches can still be refused when a draft arrives during handover.
@@ -299,6 +300,7 @@ struct ShellSideEffects {
         column.terminalView?.setSurfaceVisible(visible)
     }
 
+    var openCloudSettings: @MainActor () -> Void = { NSApp.sendAction(#selector(NiruxApp.showCloudSettings(_:)), to: nil, from: nil) }
     var pairPhone: @MainActor () -> Void = { NSApp.sendAction(#selector(NiruxApp.showAddDevice(_:)), to: nil, from: nil) }
 
     /// Opens a link in the default browser.

@@ -57,7 +57,14 @@ extension NiruxShellView {
 
     /// `read_setup` (SetupReport).
     func readSetup(_ request: LeadChannel.Request, answer: @escaping LeadAnswer) {
-        guard let (_, space) = setupCaller(request, answer: answer) else { return }
+        guard setupCaller(request, answer: answer) != nil else { return }
+        withSetupPhone(again: true) { shell in
+            guard let (_, space) = shell.setupCaller(request, answer: answer) else { return }
+            shell.reportSetup(of: space, answer: answer)
+        }
+    }
+
+    private func reportSetup(of space: WorkspaceProfile, answer: @escaping LeadAnswer) {
         let hasLead = leadWorkspace(inSpace: space.id) != nil
         let keptAgents = workspaces.filter { $0.profileID == space.id && $0.isResident && !$0.isClosing && !$0.isInactive }.map(\.title)
         let checklist = currentOnboardingChecklist()
@@ -65,6 +72,8 @@ extension NiruxShellView {
         let uncountedRights = defaults.flatMap { self.uncountedRights(in: $0.defaults, ofSpace: space.id) }
         let asked = (try? askBook(ofSpace: space.id))?.shown.map(\.ask).filter { $0.subject.kind == SetupAsk.kind }
             .flatMap { SetupAsk($0, inSpace: space.id).titles(inSpace: space.id) } ?? []
+        // Not answered in time, what it said before may be over.
+        let phone = setupPhone.isReading ? PhoneSetup(step: setupPhone.found.step) : setupPhone.found, shares = cloudShares(ofSpace: space.id)
         Self.offMain({
             let board = BoardConfigStore(spaceID: space.id).map { BoardSections.read($0, anchors: space.anchors) }
             return SetupReport(
@@ -72,7 +81,7 @@ extension NiruxShellView {
                 repositories: BoardSections.repositoryAnchors(space.anchors).map(\.name), checklist: checklist,
                 settings: Persistence.load()?.settings ?? PersistedSettings(), defaults: counted,
                 defaultsProblem: defaults?.problem, uncountedRights: uncountedRights, asked: asked, boardProblem: board.flatMap { $0.loaded.isWritable ? nil : $0.loaded.queueStartProblems.first },
-                hasLead: hasLead, keptAgents: keptAgents,
+                hasLead: hasLead, phone: phone, shares: shares, keptAgents: keptAgents,
                 queues: board.map { loaded, sections in
                     sections.map { section in
                         let own = loaded.view(for: section.slot)
@@ -85,5 +94,14 @@ extension NiruxShellView {
                 hasRules: SpaceBrief.briefURL(spaceID: space.id).flatMap { SpaceBrief.readBrief(at: $0) }.flatMap(SpaceBrief.body(of:)) != nil
             ).text
         }) { answer($0, false) }
+    }
+
+    private func cloudShares(ofSpace spaceID: String) -> [CloudShare] {
+        guard let server = Self.currentCloudServer() else { return [] }
+        let values = setupValues(ofSpace: spaceID), canShareLead = Self.spaceCanHaveLead(spaceID)
+        return CloudShare.all(
+            values, isLeadCardOn: canShareLead ? values.space.cloudLeadProfileID == CloudPresence.leadID(spaceID: spaceID, server: server) : nil,
+            isLeadThreadOn: canShareLead ? cloudJournalCenter.leads.consents[spaceID]?.server == server : nil
+        )
     }
 }

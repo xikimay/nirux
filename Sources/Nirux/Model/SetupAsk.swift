@@ -25,17 +25,19 @@ struct SetupAsk: Equatable {
     struct State {
         var values: SetupSetting.Values
         var gitHub = GitHubCLIStatus.signedOut
-        var hasPhone = false
+        var phone = PhoneSetup()
 
         func isDone(_ step: Step) -> Bool {
             switch step {
             case .gitHub: gitHub == .signedIn
-            case .iPhone: hasPhone
+            case .iPhone: phone.isPaired == true
             }
         }
     }
 
     static let kind = "setup"
+    /// The line that puts the space's tasks on the iPhone.
+    static let sharesTasks = "\(SpaceDefaults.CodingKeys.cloudJournal.rawValue)=true"
 
     var settings: [Setting] = []
     var steps: [Step] = []
@@ -99,21 +101,21 @@ struct SetupAsk: Equatable {
                 )
             }
         }
-        let proposed = settings.filter(\.isProposed).map(\.name)
+        let proposed = settings.filter(\.isProposed).map(\.name), buttons = steps.map { $0.askLine(state) }
         return AskCard(
             subject: .init(kind: Self.kind, scope: spaceID), option: proposed.isEmpty ? nil : proposed.joined(separator: ","),
             verb: ticks.isEmpty ? "needs you to finish the setup" : "wants to change the setup",
-            question: question(ticks.map(\.title)),
+            question: Self.question(ticks.map(\.title), buttons.map(\.title)),
             text: "What is ticked changes now, with Undo on this task’s row for an hour.",
-            lines: ticks + steps.map { $0.askLine(state) }, yes: "Allow", leavingIsNo: true
+            lines: ticks + buttons, yes: "Allow", leavingIsNo: true
         )
     }
 }
 
 private extension SetupAsk {
-    func question(_ ticks: [String]) -> String {
+    static func question(_ ticks: [String], _ steps: [String]) -> String {
         switch (ticks.count, steps.count) {
-        case (0, 1): "\(steps[0].title)?"
+        case (0, 1): "\(steps[0])?"
         case (0, let count): "Finish \(count) steps only you can do?"
         case (1, _): "Set “\(ticks[0])”?"
         case (let count, _): "Change \(count) settings?"
@@ -130,18 +132,17 @@ extension SetupAsk.Step {
     }
 
     fileprivate func askLine(_ state: SetupAsk.State) -> AskCard.Line {
-        let (detail, button) = switch self {
+        switch self {
         case .gitHub:
-            state.gitHub == .missing(canInstall: false)
+            let (detail, button) = state.gitHub == .missing(canInstall: false)
                 ? ("It needs Homebrew first, in its usual folder.", "Open brew.sh…")
                 : ("For pull requests, checks and the merge queue. You sign in with GitHub, in a terminal and your browser."
                     + (state.gitHub == .signedOut ? "" : " It installs GitHub’s command-line tool first."), "Sign In…")
+            return AskCard.Line(id: line, thing: rawValue, title: title, detail: detail, button: button)
         case .iPhone:
-            state.values.app.cloudServer == nil
-                ? ("It goes through a Nirux Cloud server of your own: its address and token come first.", "Open Settings…")
-                : ("You scan a code in the Nirux app on your iPhone.", "Pair iPhone…")
+            let step = state.phone.stepLeft(hasServer: state.values.app.cloudServer != nil)
+            return AskCard.Line(id: line, thing: step.rawValue, title: step.title, detail: step.detail, button: step.button)
         }
-        return AskCard.Line(id: line, thing: rawValue, title: title, detail: detail, button: button)
     }
 }
 

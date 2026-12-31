@@ -2,23 +2,30 @@ import AppKit
 
 // MARK: - The card of change_setup (SetupAsk)
 
-/// Whether the user's server lists a paired iPhone, as last read. Nil: it couldn't be, for `problem`.
+/// The way to a paired iPhone, and what the next reading of it goes by.
 struct SetupPhone {
     let id = UUID()
-    var isPaired: Bool?
-    var problem: String?
+    var found = PhoneSetup()
     var reading: Task<Void, Never>?
     var isReading: Bool { reading != nil }
     /// No token that works, and the Keychain may ask the user for one: read less often.
     var isLocked = false
+    /// Settings changed during the reading: its answer may be from before.
+    var isOutdated = false
     /// What the last reading used.
-    var access: (server: URL, token: NiruxCloud.ServiceToken)?
+    var access: Access?
     var readAt: TimeInterval?
+
+    struct Access {
+        let server: URL
+        var mac: NiruxCloud.ServiceToken?
+        var phones: NiruxCloud.ServiceToken?
+    }
+
+    var isDue: Bool { Date().timeIntervalSince1970 - (readAt ?? 0) >= (isLocked ? 600 : 30) }
 }
 
 extension NiruxShellView {
-    private static func setupPhoneReadInterval(isLocked: Bool) -> TimeInterval { isLocked ? 600 : 30 }
-
     var setupAskSubject: AskSubject {
         AskSubject(
             answered: { [weak self] ask, _ in self?.setupAnswered(ask) },
@@ -35,14 +42,13 @@ extension NiruxShellView {
         _ ask: SetupAsk, for request: LeadChannel.Request, inSpace spaceID: String, again: Bool
     ) -> (text: String, isError: Bool)? {
         let state = setupState(ofSpace: spaceID, for: ask.steps), left = ask.left(in: state, ofSpace: spaceID)
-        let titles = left.titles(inSpace: spaceID)
         func say(_ text: String, _ isError: Bool = false) -> (text: String, isError: Bool) {
-            let done = ask.subtracting(left).titles(inSpace: spaceID)
-            return ((done.isEmpty ? "" : "Done already: \(done.joined(separator: "; ")).\n") + text, isError)
+            let done = ask.subtracting(left).titles(inSpace: spaceID), next = afterPhone(ask, left, state, inSpace: spaceID).map { $0 + "\n" }
+            return ((done.isEmpty ? "" : "Done already: \(done.joined(separator: "; ")).\n") + (next ?? "") + text, isError)
         }
         guard !ask.isEmpty else { return nil }
         guard !left.isEmpty else { return say("") }
-        let card = left.card(state, inSpace: spaceID)
+        let card = left.card(state, inSpace: spaceID), titles = card.lines.map(\.title)
         let open = (try? askBook(ofSpace: spaceID))?.open.first { $0.subject == card.subject }
         if let open, open.asker.agentUUID != request.agentUUID, liveColumn(where: { $0.agentUUID == open.asker.agentUUID }) != nil {
             return say("Not asked: another agent’s setup card waits for the user in this space. Ask them to answer it, then call again.", true)
@@ -84,48 +90,101 @@ extension NiruxShellView {
         SetupAsk.State(
             values: setupValues(ofSpace: spaceID),
             gitHub: steps.contains(.gitHub) ? sideEffects.gitHubStatus(sideEffects.homeDirectory()) : .signedOut,
-            hasPhone: setupPhone.isPaired == true
+            phone: setupPhone.found
         )
     }
 
-    /// `again`: while its card waits, with the same token. The Keychain may ask the user for one: off the main
-    /// thread, and one reading for all who want it meanwhile.
+    /// `again`: with the same token. The Keychain may ask the user for one: off the main thread, and one reading
+    /// for all who want it meanwhile.
     func readSetupPhone(again: Bool = false) {
         guard !setupPhone.isReading else { return }
         setupPhone.reading = Task { await takeSetupPhone(again: again) }
     }
 
+    /// Reads it for an agent's call, which goes on `setupPhonePatience` later without an answer. A Keychain that
+    /// just refused isn't asked `again`.
+    func withSetupPhone(again: Bool, _ then: @escaping @MainActor (NiruxShellView) -> Void) {
+        if !again || setupPhone.access?.mac != nil || setupPhone.isDue { readSetupPhone(again: again) }
+        let end = ContinuousClock.now + setupPhonePatience
+        Task { [weak self] in
+            while self?.setupPhone.isReading == true, .now < end { try? await Task.sleep(for: .milliseconds(50)) }
+            if let self { then(self) }
+        }
+    }
+
+    /// The server or its token changed. The card keeps its words until the next reading.
+    func forgetSetupPhone() { setupPhone = SetupPhone(found: PhoneSetup(step: setupPhone.found.step)) }
+
+    /// The user checked their server or changed its phones in Settings: the card doesn't wait for its next reading.
+    func readSetupPhoneSoon() {
+        (setupPhone.isLocked, setupPhone.readAt, setupPhone.isOutdated) = (false, nil, setupPhone.isReading)
+        setupPhone.access?.phones = nil
+    }
+
     private func takeSetupPhone(again: Bool) async {
         var phone = setupPhone
-        let server = Self.currentCloudServer(), kept = again ? phone.access : nil
-        (phone.reading, phone.isLocked, phone.access) = (nil, false, nil)
-        defer {
-            phone.readAt = Date().timeIntervalSince1970
-            // Not when Settings changed the server or its token since.
-            if setupPhone.id == phone.id { setupPhone = phone }
+        let kept = again ? phone.access : nil
+        (phone.reading, phone.isLocked, phone.isOutdated, phone.access) = (nil, false, false, nil)
+        if let server = Self.currentCloudServer() {
+            var access = kept.flatMap { $0.server == server ? $0 : nil } ?? .init(server: server)
+            do {
+                phone.found = try await phoneSetup(with: &access)
+                phone.isLocked = phone.found.step == .newToken
+            } catch {
+                // Behind the user, whatever comes next.
+                let isDone = phone.found.step == .server || phone.found.step == .token && access.mac != nil
+                phone.found = PhoneSetup(step: isDone ? nil : phone.found.step, problem: PhoneSetup.problem(error))
+                phone.isLocked = error is PhoneSetup.KeychainRefusal
+                NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
+            }
+            phone.access = access
+        } else {
+            phone.found = .waits(.server)
         }
-        guard let server else { return phone.isPaired = false }
-        var token = kept.flatMap { $0.server == server ? $0.token : nil }
+        // Not when Settings changed the server or its token since.
+        guard setupPhone.id == phone.id else { return }
+        let isOutdated = setupPhone.isOutdated
+        phone.readAt = Date().timeIntervalSince1970
+        setupPhone = phone
+        if isOutdated { readSetupPhoneSoon() }
+    }
+
+    private func phoneSetup(with access: inout SetupPhone.Access) async throws -> PhoneSetup {
+        let server = access.server
+        func keychain(_ name: String, _ read: @escaping @Sendable (URL) throws -> NiruxCloud.ServiceToken?) async throws -> NiruxCloud.ServiceToken? {
+            do { return try await Task.detached { try read(server) }.value } catch { throw PhoneSetup.KeychainRefusal(token: name, reason: error) }
+        }
+        func client(_ token: NiruxCloud.ServiceToken) -> NiruxCloudClient {
+            NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
+        }
+        if access.mac == nil { access.mac = try await keychain("the server’s token", sideEffects.cloudToken) }
+        guard let mac = access.mac else { return .waits(.token) }
         do {
-            if token == nil { token = try await Task.detached(operation: { [read = sideEffects.cloudToken] in try read(server) }).value }
-        } catch {
-            (phone.isPaired, phone.isLocked) = (nil, true)
-            phone.problem = cloudProblem(on: server, token: .failure(error))
-            return NiruxDebugLog.log("Setup: no token to read the paired phones: \(error)")
+            let phones = try await client(mac).capabilities().phones
+            // The tasks don't wait out a refusal that is over.
+            if cloudJournalCenter.turnedDown[server] != nil { cloudJournalCenter.recheck(server) }
+            switch phones {
+            case nil: return .waits(.serverUpdate)
+            case false?: return .waits(.serverPhones)
+            case true?: if try await !Self.leadPhones(client(mac).devices()).isEmpty { return .init(isPaired: true) }
+            }
+        } catch where PhoneSetup.isRefusal(error) {
+            _ = noteTurnedDown(error, sentWith: mac, to: server)
+            return .waits(.newToken)
         }
-        guard let token else { return phone.isPaired = false }
-        do {
-            let client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
-            phone.isPaired = !Self.leadPhones(try await client.devices()).isEmpty
-            phone.access = (server, token)
-        } catch {
-            phone.isPaired = nil
-            // Turned down, the token is read again: the user may have saved another.
-            phone.isLocked = noteTurnedDown(error, sentWith: token, to: server)
-            if !phone.isLocked { phone.access = (server, token) }
-            phone.problem = cloudProblem(on: server, token: .success(token)) ?? "Nirux couldn’t reach their Nirux Cloud server."
-            NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
-        }
+        if access.phones == nil { access.phones = try await keychain("the phones’ token", sideEffects.phonesToken) }
+        guard let phones = access.phones else { return .waits(.phonesToken) }
+        do { _ = try await client(phones).phones() } catch where PhoneSetup.isRefusal(error) { return .waits(.newPhonesToken) }
+        return .waits(.pairing)
+    }
+
+    /// What comes after an iPhone paired since, for the agent. Nil: none was asked for, or the user was asked for the rest.
+    private func afterPhone(_ asked: SetupAsk, _ left: SetupAsk, _ state: SetupAsk.State, inSpace spaceID: String) -> String? {
+        guard asked.steps.contains(.iPhone), !left.steps.contains(.iPhone) else { return nil }
+        let showsTasks = state.values.showsTasksInCloud, now = Date().timeIntervalSince1970
+        let refusal = (try? askBook(ofSpace: spaceID))?.refusal(of: SetupAsk.sharesTasks, in: .init(kind: SetupAsk.kind, scope: spaceID), at: now)
+        guard showsTasks || refusal == nil && !left.settings.map(\.line).contains(SetupAsk.sharesTasks) else { return nil }
+        return state.phone.news(showsTasks: showsTasks)
     }
 
     // MARK: While it waits
@@ -134,10 +193,8 @@ extension NiruxShellView {
     private func followSetupAsk(_ ask: Ask, _ card: AskCard?) {
         guard let spaceID = asks.space(of: ask.id) else { return }
         let asked = SetupAsk(ask, ask.lines.filter { ask.no?.contains($0) != true }, inSpace: spaceID)
-        if asked.steps.contains(.iPhone),
-           Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval(isLocked: setupPhone.isLocked) {
-            readSetupPhone(again: true)
-        }
+        // Turned down, the token is read again: the user may have saved another.
+        if asked.steps.contains(.iPhone), setupPhone.isDue { readSetupPhone(again: !setupPhone.isLocked) }
         // Unread, the file says nothing of what is set.
         if !asked.settings.isEmpty, let problem = SpaceDefaultsStore(spaceID: spaceID)?.load().problem {
             if card == nil {
@@ -146,15 +203,19 @@ extension NiruxShellView {
             return
         }
         let state = setupState(ofSpace: spaceID, for: asked.steps), left = asked.left(in: state, ofSpace: spaceID)
-        let done = asked.subtracting(left).titles(inSpace: spaceID).joined(separator: "; ")
+        let done = asked.subtracting(left).titles(inSpace: spaceID).joined(separator: "; "), after = afterPhone(asked, left, state, inSpace: spaceID)
         guard !left.isEmpty else {
-            return settleAsk(ask, saying: done.isEmpty ? nil : "Done, and the user isn’t asked any more: \(done).")
+            return settleAsk(ask, saying: done.isEmpty ? nil : ["Done, and the user isn’t asked any more: \(done).", after]
+                .compactMap(\.self).joined(separator: " "))
         }
         let next = left.card(state, inSpace: spaceID)
         guard card?.asAsked != next else { return }
-        guard case .asked = openAsk(next, by: ask.asker, inSpace: spaceID, again: true, following: ask.id), !done.isEmpty else { return }
+        guard case .asked = openAsk(next, by: ask.asker, inSpace: spaceID, again: true, following: ask.id) else { return }
+        let news = [done.isEmpty ? nil : "Done: \(done).", after, SetupAsk.Step.phoneNews(from: card, to: next)].compactMap(\.self)
+        guard !news.isEmpty else { return }
         asks.toldWaiting.remove(ask.id)
-        tellAskWaits(ask, saying: "Done: \(done). The card still asks the user: \(left.titles(inSpace: spaceID).joined(separator: "; ")).")
+        let titles = next.lines.map(\.title).joined(separator: "; ")
+        tellAskWaits(ask, saying: news.joined(separator: " ") + " The card still asks the user: \(titles).")
     }
 
     private func openSetupStep(_ line: String) {
@@ -166,7 +227,8 @@ extension NiruxShellView {
                 ? sideEffects.openURL(OnboardingChecklist.homebrewURL) : install(.gitHub)
         case .iPhone:
             setupPhone.isLocked = false
-            sideEffects.pairPhone()
+            setupPhone.found.stepLeft(hasServer: Self.currentCloudServer() != nil) == .pairing
+                ? sideEffects.pairPhone() : sideEffects.openCloudSettings()
         case nil: break
         }
     }
@@ -200,7 +262,8 @@ extension NiruxShellView {
         }
         if !problem.isEmpty { showToast("Not everything was set: \(problem)", tone: .error) }
 
-        let steps = SetupAsk(steps: all.steps), stepTitles = steps.titles(inSpace: spaceID).joined(separator: "; ")
+        let steps = SetupAsk(steps: all.steps), card = steps.card(setupState(ofSpace: spaceID, for: steps.steps), inSpace: spaceID)
+        let stepTitles = card.lines.map(\.title).joined(separator: "; ")
         // The Lead brings its team, unticked or not.
         let unticked = SetupAsk(settings: all.settings).subtracting(ticked)
         let leftOut = unread == nil ? unticked.left(in: SetupAsk.State(values: setupValues(ofSpace: spaceID)), ofSpace: spaceID) : unticked
@@ -214,11 +277,12 @@ extension NiruxShellView {
                 leftOut.isEmpty ? nil : "They left out: \(leftOut.titles(inSpace: spaceID).joined(separator: "; ")). Don’t bring it up again unless they do.",
                 steps.isEmpty ? nil : stepsWait ? "Still theirs to do, on a card: \(stepTitles). A line comes once it is done."
                     : "Still theirs to do, but Nirux couldn’t keep a card for it: \(stepTitles).",
+                !agreed.map(\.line).contains(SetupAsk.sharesTasks) || !after.showsTasksInCloud || steps.steps.contains(.iPhone) ? nil
+                    : setupPhone.isDue ? "\(SetupTool.name) says whether an iPhone shows them." : setupPhone.found.news(showsTasks: true),
             ].compactMap(\.self).joined(separator: " ")
         }
         if !steps.isEmpty {
             asks.news[ask.id] = news(stepsWait: true)
-            let card = steps.card(setupState(ofSpace: spaceID, for: steps.steps), inSpace: spaceID)
             if case .asked = openAsk(card, by: ask.asker, inSpace: spaceID, again: true, following: ask.id) { return }
         }
         settleAsk(ask, saying: news(stepsWait: false))

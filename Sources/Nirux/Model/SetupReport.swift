@@ -52,15 +52,19 @@ struct SetupReport: Sendable {
     /// Why Nirux won't write board.json (`BoardConfigStore.ReadOnlyReason`).
     let boardProblem: String?
     let hasLead: Bool
+    var phone = PhoneSetup.waits(.server)
+    /// What the user may send to their server.
+    var shares: [CloudShare] = []
     let keptAgents: [String]
     let queues: [Queue]
     let hasRules: Bool
 
     private var isGeneral: Bool { spaceID == WorkspaceProfile.defaultID }
+    private var values: SetupSetting.Values { .init(space: defaults, app: settings, hasLead: hasLead) }
 
     /// The most useful first.
     var features: [Feature] {
-        [agents, repository, git, gitHub, lead, mergeQueue, rights, cloud, kept, planLimit, rules].compactMap(\.self)
+        [agents, repository, git, gitHub, lead, mergeQueue, rights, cloud, sharing, kept, planLimit, rules].compactMap(\.self)
     }
 
     var text: String {
@@ -79,7 +83,7 @@ struct SetupReport: Sendable {
     }
 
     private var whatAnAgentSets: String {
-        let settings = SetupSetting.openLines(.init(space: defaults, app: settings, hasLead: hasLead), inSpace: spaceID).map { "- " + $0 }
+        let settings = SetupSetting.openLines(values, inSpace: spaceID).map { "- " + $0 }
         let steps = SetupAsk.Step.allCases.map { "\"\($0.rawValue)\" (\($0.title))" }.joined(separator: ", ")
         return """
             \(ChangeSetupTool.name) does this when the user asks: the settings of a repository's merge queue, {"merge_queue": {"repo": "…"}}, \
@@ -189,23 +193,25 @@ struct SetupReport: Sendable {
         )
     }
 
+    /// Every step to an iPhone, in order, and the next one alone.
     private var cloud: Feature {
-        let name = "iPhone and Nirux Cloud"
-        guard settings.cloudServer != nil else {
-            return Feature(
-                name: name, state: "no server.",
-                step: "Settings › Nirux Cloud, on a server of their own: its address and Cloudflare token, then Pair iPhone…."
-            )
-        }
-        guard settings.showsAllSpacesInCloud || defaults.showsTasksInCloud else {
-            return Feature(
-                name: name, state: "a server is set; this space's tasks aren't on it.",
-                step: "Space Settings › Defaults › Show tasks in Nirux Cloud. \(SpaceDefaults.cloudSharing)"
-            )
+        let road = phone.road + [values.showsTasksInCloud ? "this space's tasks show there" : "this space's tasks don't show there"]
+        return Feature(
+            name: "iPhone and Nirux Cloud", state: road.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "; ") + ".",
+            step: phone.isPaired == nil ? "the user's Test Connection, in Settings › Nirux Cloud, says more and has Nirux check again. Then call \(SetupTool.name)."
+                : phone.nextStep(showsTasks: values.showsTasksInCloud)
+        )
+    }
+
+    private var sharing: Feature? {
+        guard settings.cloudServer != nil else { return nil }
+        let places = [SetupSetting.Place.defaults, .cloud].map { place in
+            "In \(place.rawValue): " + shares.filter { $0.place == place }
+                .map { "“\($0.title)” (\($0.isOn ? "on" : "off")): \($0.leaves)" }.joined(separator: " ")
         }
         return Feature(
-            name: name, state: "a server is set for this space's tasks. Nirux checked neither its token (Settings › Nirux Cloud › Test Connection does) "
-                + "nor the paired iPhones (Devices lists them)."
+            name: "What leaves this Mac for their server", state: "each is the user's switch, and one Settings doesn't show isn't offered by "
+                + "their server. " + places.joined(separator: " ")
         )
     }
 

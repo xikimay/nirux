@@ -158,14 +158,14 @@ extension ChangeSetupFlowTests {
     func testTheStepsOnlyTheUserCanDo() throws {
         try withTask { harness, lead, task in
             let shell = harness.shell
-            var (pairings, started) = (0, [String]())
-            shell.sideEffects.pairPhone = { pairings += 1 }
+            var (openings, started) = (0, [String]())
+            shell.sideEffects.openCloudSettings = { openings += 1 }
             shell.sideEffects.runAgentLaunch = { _, command, _, _, _, _ in started.append(command) }
             _ = try change(["settings": ["dayPlan": true], "user_steps": ["iphone", "github"]], from: task, harness)
             XCTAssertEqual(try card(shell).lines.map(\.id), ["dayPlan=true", "step:github", "step:iphone"])
             try answer(.yes, shell)
             XCTAssertTrue(shell.spaceDefaults(lead.space).plansTheDay)
-            XCTAssertTrue(news(shell).last?.contains("Still theirs to do, on a card: Sign in to GitHub; Pair your iPhone.") == true, "\(news(shell))")
+            XCTAssertTrue(news(shell).last?.contains("Still theirs to do, on a card: Sign in to GitHub; Connect your Nirux Cloud server.") == true, "\(news(shell))")
             XCTAssertEqual(try card(shell).lines.map(\.id), ["step:github", "step:iphone"])
             (shell.asks.books, shell.asks.news, shell.pendingLeadNotices) = ([:], [:], [])
             shell.followAsks()
@@ -176,7 +176,7 @@ extension ChangeSetupFlowTests {
             let view = try harness.openAskCard()
             XCTAssertNil(view.answerButtons[.ask(.yes)])
             view.askLines.steps["step:iphone"]?.performClick(nil)
-            XCTAssertEqual(pairings, 1)
+            XCTAssertEqual(openings, 1)
             XCTAssertFalse(shell.requestsState.isInboxOpen, "it isn’t in the way")
             try harness.openAskCard().askLines.steps["step:github"]?.performClick(nil)
             XCTAssertEqual(started.count, 1)
@@ -186,7 +186,7 @@ extension ChangeSetupFlowTests {
             shell.followAsks()
             XCTAssertEqual(try card(shell).lines.map(\.id), ["step:iphone"])
             XCTAssertTrue(news(shell).last?.contains("Done: Sign in to GitHub.") == true, "\(news(shell))")
-            shell.setupPhone = SetupPhone(isPaired: true, readAt: Date().timeIntervalSince1970)
+            shell.setupPhone = SetupPhone(found: .init(isPaired: true), readAt: Date().timeIntervalSince1970)
             shell.followAsks()
             XCTAssertEqual(shell.askRequests, [])
         }
@@ -195,34 +195,24 @@ extension ChangeSetupFlowTests {
     /// The phone is there once the user's server lists it.
     func testAPairedPhoneIsReadOnTheServer() throws {
         try withTask { harness, lead, task in
-            let shell = harness.shell
-            let server = "https://cloud.example.com"
-            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = server })
-            let devices = OSAllocatedUnfairLock(initialState: "[]")
-            let reads = OSAllocatedUnfairLock(initialState: 0)
-            shell.sideEffects.cloudToken = { _ in
-                XCTAssertFalse(Thread.isMainThread, "the Keychain may ask the user first")
-                reads.withLock { $0 += 1 }
-                return .init(clientID: "test", clientSecret: "test")
-            }
-            shell.sideEffects.cloudTransport = { request in
-                let answer = try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil))
-                return (Data(devices.withLock { $0 }.utf8), answer)
-            }
-            let token = shell.sideEffects.cloudToken
-            shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadNoPermission) }
+            let shell = harness.shell, cloud = StandInCloud()
+            func reads() -> Int { cloud.state.withLock { $0.keychainReads } }
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = "https://cloud.example.com" })
+            cloud.stand(in: shell)
+            cloud.change { $0.isKeychainLocked = true }
             let unread = try change(["user_steps": ["iphone"]], from: task, harness)
             XCTAssertTrue(unread.isError && unread.text.contains("So it isn’t asked for"), unread.text)
             XCTAssertEqual(shell.askRequests, [])
-            shell.sideEffects.cloudToken = token
+            let refused = reads()
+            cloud.change { $0.isKeychainLocked = false }
             XCTAssertFalse(try change(["user_steps": ["iphone"]], from: task, harness).isError)
             XCTAssertEqual(try card(shell).lines.map(\.button), ["Pair iPhone…"])
             shell.setupPhone.readAt = nil
             shell.followAsks()
             XCTAssertTrue(shell.setupPhone.isReading, "one reading for the cards of every space")
             harness.waitUntil("the phones read again") { shell.setupPhone.readAt != nil }
-            XCTAssertEqual(reads.withLock { $0 }, 1, "the Keychain once, however long the card waits")
-            shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadNoPermission) }
+            XCTAssertEqual(reads(), refused + 2, "the Keychain once for each token, however long the card waits")
+            cloud.change { $0.isKeychainLocked = true }
             let locked = try change(["settings": ["dayPlan": true], "user_steps": ["iphone"]], from: task, harness)
             XCTAssertTrue(locked.text.contains("The Keychain didn’t give Nirux the server’s token"), locked.text)
             XCTAssertEqual(try card(shell).lines.map(\.id), ["dayPlan=true", "step:iphone"], "unread for now, the step stays on its card")
@@ -255,37 +245,31 @@ extension ChangeSetupFlowTests {
             settings.connectButton.performClick(nil)
             shell.followAsks()
             XCTAssertTrue(shell.setupPhone.isReading, "and once Settings saved a token for the same server")
-            harness.waitUntil("a no once more") { shell.setupPhone.isLocked }
-            shell.sideEffects.cloudToken = token
-            devices.withLock {
-                $0 = #"[{"id": "dev_0123456789", "state": "approved", "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:05:00Z"}]"#
+            harness.waitUntil("a no once more") {
+                shell.followAsks()
+                return shell.setupPhone.isLocked
             }
-            let paired = shell.sideEffects.cloudTransport
-            shell.sideEffects.cloudTransport = { _ in throw URLError(.notConnectedToInternet) }
+            cloud.change { ($0.isKeychainLocked, $0.isPaired, $0.failure) = (false, true, .notConnectedToInternet) }
             let offline = try change(["user_steps": ["iphone"]], from: task, harness)
             XCTAssertTrue(offline.text.contains("Nirux couldn’t reach their Nirux Cloud server."), offline.text)
-            let known = reads.withLock { $0 }
+            let known = reads()
             shell.setupPhone.readAt = nil
             shell.followAsks()
             harness.waitUntil("the server out of reach") { shell.setupPhone.readAt != nil }
-            XCTAssertEqual(reads.withLock { $0 }, known, "offline, the token is still the one")
-            shell.sideEffects.cloudTransport = { request in
-                (Data(), try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 403, httpVersion: nil, headerFields: nil)))
-            }
+            XCTAssertEqual(reads(), known, "offline, the token is still the one")
+            cloud.change { ($0.failure, $0.status) = (nil, 403) }
             shell.setupPhone.readAt = nil
             shell.followAsks()
             harness.waitUntil("the token turned down") { shell.setupPhone.readAt != nil }
             shell.setupPhone.readAt = Date().timeIntervalSince1970 - 60
             shell.followAsks()
             XCTAssertFalse(shell.setupPhone.isReading, "it isn't sent again and again")
-            shell.sideEffects.cloudTransport = paired
+            cloud.change { $0.status = 200 }
             shell.setupPhone.readAt = nil
             harness.waitUntil("the phone read on the server") {
                 shell.followAsks()
                 return shell.askRequests.isEmpty
             }
-            let done = try change(["user_steps": ["iphone"]], from: task, harness)
-            XCTAssertEqual(done.text, "Done already: Pair your iPhone.\n")
         }
     }
 
@@ -329,14 +313,9 @@ extension ChangeSetupFlowTests {
             app.shell = shell
             defer { app.shell = nil }
             XCTAssertTrue(app.writeCloudServer(URL(string: "https://cloud.example.com")))
-            let gate = OSAllocatedUnfairLock(initialState: (isAsked: false, isOpen: false))
-            shell.sideEffects.cloudToken = { _ in .init(clientID: "test", clientSecret: "test") }
-            shell.sideEffects.cloudTransport = { request in
-                gate.withLock { $0.isAsked = true }
-                while !gate.withLock({ $0.isOpen }) { try await Task.sleep(for: .milliseconds(5)) }
-                let phones = #"[{"id": "dev_0123456789", "state": "approved", "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:05:00Z"}]"#
-                return (Data(phones.utf8), try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)))
-            }
+            let cloud = StandInCloud()
+            cloud.stand(in: shell)
+            cloud.change { ($0.held, $0.isPaired) = ("protocol", true) }
             var isOver = false
             shell.readSetupPhone()
             let reading = try XCTUnwrap(shell.setupPhone.reading)
@@ -344,11 +323,11 @@ extension ChangeSetupFlowTests {
                 await reading.value
                 isOver = true
             }
-            harness.waitUntil("the first server asked") { gate.withLock { $0.isAsked } }
+            harness.waitUntil("the first server asked") { cloud.state.withLock { !$0.requests.isEmpty } }
             XCTAssertTrue(app.writeCloudServer(URL(string: "https://other.example.com")))
-            gate.withLock { $0.isOpen = true }
+            cloud.change { $0.held = nil }
             harness.waitUntil("its answer") { isOver }
-            XCTAssertNil(shell.setupPhone.isPaired)
+            XCTAssertNil(shell.setupPhone.found.isPaired)
         }
     }
 

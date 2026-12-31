@@ -53,6 +53,7 @@ struct SetupSetting {
         case appearance = "Settings › Appearance"
         case agents = "Settings › Agents"
         case notifications = "Settings › Notifications"
+        case cloud = "Settings › Nirux Cloud"
 
         var isSpaces: Bool { rawValue.hasPrefix("Space") }
     }
@@ -267,7 +268,7 @@ extension SetupSetting {
             ),
             space(
                 \.space.cloudAgentProfiles, .cloudAgentProfiles, "Show agent profiles on iPhone", .defaults, byDefault: false, .agentTo(false),
-                needs: { $0.app.showsAllSpacesInCloud || $0.space.showsTasksInCloud ? nil : "Show tasks in Nirux Cloud" }
+                needs: { $0.showsTasksInCloud ? nil : "Show tasks in Nirux Cloud" }
             ),
             space(
                 \.space.claudeTrustsRepositories, .claudeTrustsRepositories, "Trust this space’s repositories in auto mode", .safety,
