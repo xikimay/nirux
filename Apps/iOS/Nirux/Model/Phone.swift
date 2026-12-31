@@ -26,6 +26,8 @@ final class Phone {
     private(set) var pairings = PhonePairings()
     private(set) var lists: [String: TaskList] = [:]
     var active: TaskList? { pairings.selected.flatMap { lists[$0] } }
+    /// Why: leaving the thread would lose the photo being taken in it, so a tapped notification waits.
+    var opensRings: Bool { stage == .ready && active?.isTakingPhoto != true }
     var notice: String?
     let noteFiles: NoteFiles
     private let store: Storage
