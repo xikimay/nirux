@@ -43,9 +43,7 @@ extension NiruxShellView {
                 shortcut: nil, aliases: [
                     "Add a Device…", "Pair your iPhone with \(CloudSettingsPane.name(server))", "QR code", "Devices"
                 ]
-            ) {
-                NSApp.sendAction(#selector(NiruxApp.showAddDevice(_:)), to: nil, from: nil)
-            }
+            ) { [weak self] in self?.sideEffects.pairPhone() }
         ]
     }
 }

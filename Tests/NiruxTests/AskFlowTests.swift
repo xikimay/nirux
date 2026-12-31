@@ -44,17 +44,6 @@ final class AskFlowTests: XCTestCase {
         }
     }
 
-    /// The inbox's card, its answers armed.
-    private func openCard(_ harness: UIFlowHarness) throws -> RequestCardView {
-        harness.shell.jumpToNextWaitingAgent()
-        XCTAssertTrue(harness.shell.requestsState.isInboxOpen)
-        let inbox = try XCTUnwrap(harness.shell.requestsState.inbox)
-        inbox.layoutSubtreeIfNeeded()
-        let card = try XCTUnwrap(inbox.chosenID.flatMap { inbox.cards[$0] })
-        harness.waitUntil("its answers take a click") { card.armedViews.keys.allSatisfy { card.canAnswer?($0) == true } }
-        return card
-    }
-
     /// Asked while the agent's terminal is on screen, the sidebar unfolded:
     /// ⌘J opens it, closing it answers nothing, and the click's answer
     /// reaches the agent once.
@@ -75,13 +64,13 @@ final class AskFlowTests: XCTestCase {
             XCTAssertTrue(shell.requestsState.isInboxOpen, "the header's list too")
             shell.closeInbox()
 
-            _ = try openCard(harness)
+            _ = try harness.openAskCard()
             try XCTUnwrap(shell.requestsState.inbox).cancelOperation(nil)
             XCTAssertFalse(shell.requestsState.isInboxOpen)
             XCTAssertEqual(lamps.answers.count, 0)
             XCTAssertEqual(shell.askRequests.count, 1)
 
-            let card = try openCard(harness)
+            let card = try harness.openAskCard()
             XCTAssertEqual(card.askLines.boxes["paint@1"]?.state, .off)
             card.askLines.boxes["paint@1"]?.performClick(nil)
             XCTAssertEqual(card.askLines.boxes["paint@1"]?.state, .on)
@@ -136,10 +125,38 @@ final class AskFlowTests: XCTestCase {
             XCTAssertEqual(fresh.askLines.boxes["dim@1"]?.state, .on)
             shell.closeInbox()
 
-            let card = try openCard(harness)
+            let card = try harness.openAskCard()
             card.askLines.boxes["dim@1"]?.performClick(nil)
             XCTAssertEqual(card.answerButtons[.ask(.yes)]?.isEnabled, false)
             XCTAssertEqual(lamps.answers.count, 0)
+        }
+    }
+
+    /// What only the user can do: no tick, a button that opens where, and no yes for it.
+    func testALineOnlyTheUserCanDoAnswersNothing() throws {
+        try withLamps { harness, asker, spaceID, lamps in
+            let shell = harness.shell, bulb = AskCard.Line(id: "bulb", thing: "bulb", title: "Buy a bulb", button: "Shop…")
+            var opened: [String] = []
+            shell.asks.subjects["lamp"]?.open = { opened.append($1) }
+            var asked = Self.card()
+            asked.lines.append(bulb)
+            shell.openAsk(asked, by: asker, inSpace: spaceID)
+            let card = try harness.openAskCard()
+            XCTAssertNil(card.askLines.boxes["bulb"])
+            card.askLines.steps["bulb"]?.performClick(nil)
+            XCTAssertEqual(opened, ["bulb"])
+            XCTAssertEqual(shell.askRequests.count, 1)
+            shell.answerRequest(try XCTUnwrap(shell.askRequests.first), .ask(.tick(line: "bulb")), button: NSView())
+            card.answerButtons[.ask(.yes)]?.performClick(nil)
+            XCTAssertEqual(lamps.answers.map(\.yes), [["dim@1"]])
+            XCTAssertEqual(lamps.answers.map(\.no), [[]])
+
+            asked.lines = [bulb]
+            shell.openAsk(asked, by: asker, inSpace: spaceID)
+            let alone = try harness.openAskCard()
+            XCTAssertNil(alone.answerButtons[.ask(.yes)])
+            alone.answerButtons[.ask(.no)]?.performClick(nil)
+            XCTAssertEqual(lamps.answers.last?.no, ["bulb"])
         }
     }
 

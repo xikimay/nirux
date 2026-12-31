@@ -1091,7 +1091,7 @@ extension NiruxShellView {
         guard board.loaded != nil else { return answer("The Board is still loading: try again in a moment.", true) }
         guard let chosen = leadQueueRepository(LeadTools.string(arguments, "repo"), sections: board.sections, answer: answer) else { return }
         let replace = LeadTools.optionalFlag(arguments, "replace") == true
-        let enabled = SpaceDefaultsStore.defaults(forSpace: space.id).leadCanStartMergeQueue
+        let enabled = mergeRights(inSpace: space.id).contains(.leadStartsQueue)
         guard !replace || enabled else {
             return answer("Replacing the Board selection requires enabling Lead auto-start in Space Settings › Lead.", true)
         }
@@ -1270,7 +1270,6 @@ extension NiruxShellView {
         let previousList = controller.nextList
         let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: numbers, cadence: cadence) { [self] reading, problem in
             if let problem = leadQueuePermissionProblem(parent, spaceID: key.projectID) ?? problem { return answer(problem, true) }
-            let spaceDefaults = SpaceDefaultsStore.defaults(forSpace: key.projectID)
             controller.refreshSavedForLead()
             let left = controller.saved?.resumableTrain?.leftBehind ?? ""
             guard controller.nextList == previousList, !controller.isRepositoryBusy(key.repository),
@@ -1279,7 +1278,7 @@ extension NiruxShellView {
             }
             if let refusal = controller.startUnattended(
                 reading, numbers: numbers, cadence: cadence,
-                allowWithoutLocalReview: spaceDefaults.leadCanStartMergeQueueWithoutLocalReview
+                allowWithoutLocalReview: mergeRights(inSpace: key.projectID).contains(.leadSkipsLocalReview)
             ) {
                 if replace, case .invalidSettings = refusal {
                     return presentLeadQueueProposal(controller, board: board, section: section, numbers: numbers, cadence: cadence) { text, error in
@@ -1302,7 +1301,7 @@ extension NiruxShellView {
 
 extension NiruxShellView {
     fileprivate func leadQueuePermissionProblem(_ parent: NewTask.MissionParent, spaceID: String) -> String? {
-        isSpaceLead(parent, spaceID: spaceID) && SpaceDefaultsStore.defaults(forSpace: spaceID).leadCanStartMergeQueue ? nil
+        isSpaceLead(parent, spaceID: spaceID) && mergeRights(inSpace: spaceID).contains(.leadStartsQueue) ? nil
             : "The Lead no longer has permission to start this queue."
     }
 
@@ -1317,7 +1316,7 @@ extension NiruxShellView {
             if let problem = leadQueuePermissionProblem(parent, spaceID: key.projectID) ?? problem { return answer(problem, true) }
             if let refusal = controller.addUnattended(
                 reading, numbers: numbers,
-                allowWithoutLocalReview: SpaceDefaultsStore.defaults(forSpace: key.projectID).leadCanStartMergeQueueWithoutLocalReview
+                allowWithoutLocalReview: mergeRights(inSpace: key.projectID).contains(.leadSkipsLocalReview)
             ) {
                 return answer("The Lead couldn’t add to the running train. " + refusal.message, true)
             }

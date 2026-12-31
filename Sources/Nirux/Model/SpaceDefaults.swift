@@ -25,13 +25,11 @@ struct SpaceDefaults: Equatable, Sendable {
     /// Space Settings › Lead, "Starts tasks without asking". Nil: on. Off,
     /// the Lead's `start_task` opens the New sheet for the user to start.
     var leadStartsTasks: Bool?
+    /// Nil: off, as the two below (`MergeRight`).
     var leadStartsMergeQueue: Bool?
-    var leadCanStartMergeQueue: Bool { leadStartsMergeQueue ?? false }
     var leadStartsMergeQueueWithoutLocalReview: Bool?
-    var leadCanStartMergeQueueWithoutLocalReview: Bool { leadStartsMergeQueueWithoutLocalReview ?? false }
-    /// Space Settings › Lead, "Allow tasks to queue their own pull request". Nil: off.
+    /// Space Settings › Lead, "Allow tasks to queue their own pull request".
     var tasksQueuePullRequests: Bool?
-    var tasksCanQueuePullRequests: Bool { tasksQueuePullRequests ?? false }
     /// Space Settings › Lead, "Fresh start when idle with a heavy context".
     /// Nil: on.
     var leadFreshStart: Bool?
@@ -390,11 +388,11 @@ extension SpaceDefaults: Codable {
             try container.encode(environment.map { StoredVariable(name: $0.name, value: $0.value) }, forKey: .environment)
         }
         try container.encodeIfPresent(leadStartsTasks, forKey: .leadStartsTasks)
-        if leadCanStartMergeQueue { try container.encode(true, forKey: .leadStartsMergeQueue) }
-        if leadCanStartMergeQueueWithoutLocalReview {
+        if leadStartsMergeQueue == true { try container.encode(true, forKey: .leadStartsMergeQueue) }
+        if leadStartsMergeQueueWithoutLocalReview == true {
             try container.encode(true, forKey: .leadStartsMergeQueueWithoutLocalReview)
         }
-        if tasksCanQueuePullRequests { try container.encode(true, forKey: .tasksQueuePullRequests) }
+        if tasksQueuePullRequests == true { try container.encode(true, forKey: .tasksQueuePullRequests) }
         try container.encodeIfPresent(leadDailyPass, forKey: .leadDailyPass)
         try container.encodeIfPresent(leadGroupsResults, forKey: .leadGroupsResults)
         try container.encodeIfPresent(reviewChecklist, forKey: .reviewChecklist)

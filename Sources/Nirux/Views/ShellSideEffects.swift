@@ -156,6 +156,7 @@ struct ShellSideEffects {
 
     /// The agent CLIs a Nirux terminal would find.
     var installedAgents: @MainActor (_ home: String) -> AgentCLIAvailability = { AgentCLILocator.locate(home: $0) }
+    var gitHubStatus: @MainActor (_ home: String) -> GitHubCLIStatus = { InstallTools.locate(home: $0).gitHub }
 
     /// Writes Nirux's hooks into the agents' settings and reads back what
     /// they hold. Tests replace it: they never touch the real ~/.claude.
@@ -297,6 +298,8 @@ struct ShellSideEffects {
     var setSurfaceVisible: @MainActor (ColumnState, Bool) -> Void = { column, visible in
         column.terminalView?.setSurfaceVisible(visible)
     }
+
+    var pairPhone: @MainActor () -> Void = { NSApp.sendAction(#selector(NiruxApp.showAddDevice(_:)), to: nil, from: nil) }
 
     /// Opens a link in the default browser.
     var openURL: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }

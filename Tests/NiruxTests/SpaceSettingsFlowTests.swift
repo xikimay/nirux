@@ -132,7 +132,7 @@ final class SpaceSettingsFlowTests: XCTestCase {
                 toggle.state = on ? .on : .off
                 XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
                 XCTAssertEqual(toggle.state, on ? .on : .off)
-                XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space.id).leadCanStartMergeQueue, on)
+                XCTAssertEqual(harness.shell.mergeRights(inSpace: space.id).contains(.leadStartsQueue), on)
                 XCTAssertEqual(pane.manualMergeRow.isHidden, on)
                 XCTAssertEqual(withoutReview.isEnabled, on)
                 if on {
@@ -140,7 +140,7 @@ final class SpaceSettingsFlowTests: XCTestCase {
                         withoutReview.state = allow ? .on : .off
                         XCTAssertTrue(withoutReview.sendAction(withoutReview.action, to: withoutReview.target))
                         XCTAssertEqual(withoutReview.state, allow ? .on : .off)
-                        XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space.id).leadCanStartMergeQueueWithoutLocalReview, allow)
+                        XCTAssertEqual(harness.shell.mergeRights(inSpace: space.id).contains(.leadSkipsLocalReview), allow)
                     }
                 }
             }
@@ -159,9 +159,7 @@ final class SpaceSettingsFlowTests: XCTestCase {
                 toggle.state = on ? .on : .off
                 XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
                 XCTAssertEqual(toggle.state, on ? .on : .off)
-                let defaults = SpaceDefaultsStore.defaults(forSpace: space.id)
-                XCTAssertEqual(defaults.tasksCanQueuePullRequests, on)
-                XCTAssertFalse(defaults.leadCanStartMergeQueue)
+                XCTAssertEqual(harness.shell.mergeRights(inSpace: space.id), on ? [.tasksQueue] : [])
                 XCTAssertEqual(pane.manualMergeRow.isHidden, on, "no merge needs the user’s click")
             }
         }

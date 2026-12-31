@@ -80,13 +80,15 @@ struct AskCard: Equatable, Sendable {
         /// Whether it comes ticked: taking that tick off is a no.
         let startsTicked: Bool
         var isTicked: Bool
+        /// What only the user can do has no tick: this button opens where (`AskSubject.open`).
+        let button: String?
 
         init(
             id: String, thing: String, title: String, detail: String = "", warnings: [String] = [], notes: [String] = [],
-            startsTicked: Bool = true
+            startsTicked: Bool = true, button: String? = nil
         ) {
             (self.id, self.thing, self.title, self.detail, self.warnings, self.notes) = (id, thing, title, detail, warnings, notes)
-            (self.startsTicked, isTicked) = (startsTicked, startsTicked)
+            (self.startsTicked, isTicked, self.button) = (startsTicked && button == nil, startsTicked && button == nil, button)
         }
     }
 
@@ -105,6 +107,8 @@ struct AskCard: Equatable, Sendable {
     var lines: [Line]
     /// The button that agrees.
     let yes: String
+    /// A line that came unticked and stays so is a no too.
+    var leavingIsNo = false
     /// What the button beside it opens (`AskSubject.review`).
     var review: String?
 
@@ -114,8 +118,8 @@ struct AskCard: Equatable, Sendable {
         return card
     }
 
-    /// Their ticks taken off: a no, once the card is answered.
-    var leftOut: [Line] { lines.filter { $0.startsTicked && !$0.isTicked } }
+    /// Their ticks taken off, or never put: a no, once the card is answered.
+    var leftOut: [Line] { lines.filter { !$0.isTicked && ($0.startsTicked || leavingIsNo && $0.button == nil) } }
 
     /// As it was asked, before the user's ticks.
     var asAsked: AskCard {
@@ -182,7 +186,7 @@ struct AskBook: Equatable, Sendable {
     subscript(_ id: String) -> Ask? { asks.first { $0.id == id } }
 
     /// Opens an ask for `card`, in the place of its subject's open one, whose
-    /// ticks it keeps. The user's last word on one of its lines was a no:
+    /// ticks it keeps, unless the same agent asks the same. The user's last word on one of its lines was a no:
     /// nothing opens, unless they want to be asked `again`. `following`: the
     /// ask whose click or whose earlier run this goes on from.
     mutating func ask(
@@ -192,21 +196,30 @@ struct AskBook: Equatable, Sendable {
         if let answered = asks.first(where: { $0.subject == card.subject && clicked.contains($0.id) && $0.id != following }) {
             return Set(lines).isSubset(of: answered.lines) ? .alreadyAsked(since: answered.openedAt) : .beingAnswered(lines: answered.lines)
         }
-        if let same = asks.first(where: { $0.subject == card.subject && $0.end == nil && cards[$0.id]?.asAsked == card }) {
+        if let same = asks.first(where: {
+            $0.subject == card.subject && $0.end == nil && $0.asker.agentUUID == asker.agentUUID && cards[$0.id]?.asAsked == card
+        }) {
             return .alreadyAsked(since: same.openedAt)
         }
-        let refused = lines.compactMap { line in refusal(of: line, in: card.subject, at: now).map { (line: line, at: $0) } }
+        // What waits already was asked again since.
+        let waiting = asks.first { $0.subject == card.subject && $0.end == nil }?.lines ?? []
+        let refused = lines.filter { !waiting.contains($0) }.compactMap { line in
+            refusal(of: line, in: card.subject, at: now).map { (line: line, at: $0) }
+        }
         if !again, let at = refused.map(\.at).max() { return .refused(lines: refused.map(\.line), at: at) }
         var card = card
         let before = asks.first { $0.subject == card.subject && $0.end == nil }
         for line in before.flatMap({ cards[$0.id] })?.lines ?? [] {
             guard let index = card.lines.firstIndex(where: { $0.thing == line.thing }) else { continue }
-            // Another version isn't agreed to by the tick of this one: only its absence stays.
-            card.lines[index].isTicked = line.isTicked && (card.lines[index].id == line.id || card.lines[index].isTicked)
+            // Another agent, another version or more to warn of isn't agreed to by the tick of this one: only its absence stays.
+            let isTheSame = before?.asker.agentUUID == asker.agentUUID && card.lines[index].id == line.id
+                && Set(card.lines[index].warnings).isSubset(of: line.warnings)
+            card.lines[index].isTicked = line.isTicked && (isTheSame || card.lines[index].isTicked)
         }
         // The same as before the last quit: that ask goes on.
         let kept = asks.first {
-            $0.subject == card.subject && $0.end == nil && cards[$0.id] == nil && $0.lines == lines && $0.option == card.option
+            $0.subject == card.subject && $0.end == nil && $0.asker.agentUUID == asker.agentUUID && cards[$0.id] == nil && $0.lines == lines
+                && $0.option == card.option
         }
         for index in asks.indices where asks[index].subject == card.subject && asks[index].id != kept?.id {
             if asks[index].end == nil {
@@ -226,12 +239,12 @@ struct AskBook: Equatable, Sendable {
     }
 
     mutating func tick(_ line: String, of id: String) {
-        guard let index = cards[id]?.lines.firstIndex(where: { $0.id == line }) else { return }
+        guard let index = cards[id]?.lines.firstIndex(where: { $0.id == line && $0.button == nil }) else { return }
         cards[id]?.lines[index].isTicked.toggle()
     }
 
     /// The click on its card: nil when there is none, or nothing ticked to
-    /// agree to. A line that came ticked and isn't any more is a no.
+    /// agree to. `AskCard.leftOut` is a no.
     mutating func answer(_ id: String, isYes: Bool, at now: TimeInterval) -> (ask: Ask, card: AskCard)? {
         guard let index = asks.firstIndex(where: { $0.id == id && $0.end == nil }), let card = cards[id] else { return nil }
         let yes = isYes ? card.lines.filter(\.isTicked) : []

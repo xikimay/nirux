@@ -4,17 +4,17 @@ import XCTest
 
 @MainActor
 final class ChangeSetupFlowTests: XCTestCase {
-    private func task(in lead: UIFlowHarness.Lead, _ harness: UIFlowHarness, title: String = "Task", linked: Bool = false) throws -> (WorkspaceState, String) {
+    func task(in lead: UIFlowHarness.Lead, _ harness: UIFlowHarness, title: String = "Task", linked: Bool = false) throws -> (WorkspaceState, String) {
         harness.shell.addWorkspace(title: title, cwd: harness.worktree, profileID: lead.space, startedOutsideNirux: linked)
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == title })
         return (task, try XCTUnwrap(task.columns.first?.agentUUID))
     }
 
-    private func change(_ arguments: [String: Any], from task: (WorkspaceState, String), _ harness: UIFlowHarness) throws -> (text: String, isError: Bool) {
+    func change(_ arguments: [String: Any], from task: (WorkspaceState, String), _ harness: UIFlowHarness) throws -> (text: String, isError: Bool) {
         try harness.callLeadTool(ChangeSetupTool.name, arguments, from: task.0, agentUUID: task.1)
     }
 
-    private func row(of task: WorkspaceState, _ shell: NiruxShellView) -> SidebarSetupChange? {
+    func row(of task: WorkspaceState, _ shell: NiruxShellView) -> SidebarSetupChange? {
         shell.setupChange(of: task, now: Date().timeIntervalSince1970)
     }
 
@@ -70,13 +70,14 @@ final class ChangeSetupFlowTests: XCTestCase {
         }
     }
 
-    func testARightIsTheUsersClick() throws {
+    func testOneRefusalChangesNothing() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             let task = try task(in: lead, harness)
-            let refused = try change(["settings": ["leadStartsMergeQueue": true, "showCatchUp": false]], from: task, harness)
+            let refused = try change(["settings": ["team": false, "leadStartsMergeQueue": true, "showCatchUp": false]], from: task, harness)
             XCTAssertTrue(refused.isError)
             XCTAssertTrue(refused.text.contains("the user's click"), refused.text)
+            XCTAssertEqual(harness.shell.askRequests, [])
             XCTAssertTrue(harness.shell.catchUpEnabled)
             XCTAssertNil(row(of: task.0, harness.shell))
             let linked = try self.task(in: lead, harness, title: "Linked", linked: true)

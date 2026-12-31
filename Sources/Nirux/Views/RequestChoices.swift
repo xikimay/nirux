@@ -28,6 +28,8 @@ enum RequestChoice: Hashable {
 enum AskAnswer: Hashable {
     case yes, no, review
     case tick(line: String)
+    /// Where the user does a line themselves.
+    case open(line: String)
 }
 
 /// One answer's button.
@@ -106,19 +108,18 @@ enum RequestChoices {
         )
     }
 
-    /// Review… apart, then Not Now and the yes, which needs a tick.
+    /// Review… apart, then Not Now and the yes, which needs a tick; without a line to tick, no yes.
     static func ask(_ card: AskCard) -> [RequestButton] {
         let ticked = card.ticked.lines
         let review = card.review.map {
             RequestButton(choice: .ask(.review), title: $0, accessibilityLabel: "\($0) \(card.question)", role: .quiet)
         }
-        return [review].compactMap { $0 } + [
-            RequestButton(choice: .ask(.no), title: "Not Now", accessibilityLabel: "Not Now: \(card.question)", role: .secondary),
-            RequestButton(
-                choice: .ask(.yes), title: card.yes, accessibilityLabel: "\(card.yes) \(ticked.map(\.title).joined(separator: ", "))",
-                role: .primary, isEnabled: !ticked.isEmpty
-            ),
-        ]
+        let yes = card.lines.allSatisfy { $0.button != nil } ? nil : RequestButton(
+            choice: .ask(.yes), title: card.yes, accessibilityLabel: "\(card.yes) \(ticked.map(\.title).joined(separator: ", "))",
+            role: .primary, isEnabled: !ticked.isEmpty
+        )
+        let no = RequestButton(choice: .ask(.no), title: "Not Now", accessibilityLabel: "Not Now: \(card.question)", role: .secondary)
+        return [review, no, yes].compactMap(\.self)
     }
 
     static func missionReply(_ question: SidebarMissionQuestion) -> RequestButton {

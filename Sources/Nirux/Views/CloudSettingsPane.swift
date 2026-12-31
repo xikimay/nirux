@@ -44,6 +44,7 @@ final class CloudSettingsPane: NSObject {
         under: liveBox
     )
     private(set) lazy var view = build()
+    var onTokenSaved: (() -> Void)?
     /// The status changed height: the window fits the pane again.
     var onResize: (() -> Void)? {
         didSet { devices?.onResize = onResize }
@@ -167,6 +168,7 @@ final class CloudSettingsPane: NSObject {
         if typed != nil || previous != server {
             do {
                 try keychain.save(token, for: server)
+                onTokenSaved?()
             } catch {
                 if previous != server { _ = writeServer(previous) }
                 return keychainFailed(error, "save")

@@ -423,14 +423,21 @@ final class SettingsWindowTests: XCTestCase {
                 defer { close(app) }
                 try click(app.settingsTurnStatusCheckbox)
                 XCTAssertNotNil(AgentHookCenter.shared.turnStatusWriter)
-                let old = PersistedSettings.effective(Persistence.load()?.settings)
+                var old = PersistedSettings.effective(Persistence.load()?.settings)
+                old.triageCIFailures = false
+                let prepare = NiruxApp.prepareCITriageModel
+                var prepared = 0
+                NiruxApp.prepareCITriageModel = { prepared += 1 }
+                defer { NiruxApp.prepareCITriageModel = prepare }
                 XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) {
+                    $0.triageCIFailures = true
                     $0.showTurnStatus = false
                     $0.showCatchUp = false
                     $0.stuckAgentMinutes = 30
                     $0.terminalOpacity = 0.8
                 })
                 shell.onSettingsSaved?(old, .effective(Persistence.load()?.settings))
+                XCTAssertEqual(prepared, 1)
                 XCTAssertNil(AgentHookCenter.shared.turnStatusWriter)
                 XCTAssertEqual(app.settingsTurnStatusCheckbox?.state, .off)
                 XCTAssertEqual(app.settingsCatchUpCheckbox?.state, .off)

@@ -12,7 +12,7 @@ enum SetupTool {
                 What is set up in Nirux for this space and what isn't: coding agents, GitHub, the Lead and its team, the merge queue, what \
                 agents may do alone, the iPhone, kept agents, the space's rules. Call it when the user asks to set up or configure Nirux, \
                 what else they could turn on, or why one of these does nothing. It changes nothing: what isn't set up comes with its step, \
-                for you to give the user, or to do with \(ChangeSetupTool.name).
+                for you to give the user, or to do or ask for with \(ChangeSetupTool.name).
                 """,
             properties: [:], required: [], readOnly: true
         )
@@ -42,9 +42,13 @@ struct SetupReport: Sendable {
     let repositories: [String]
     let checklist: OnboardingChecklist
     let settings: PersistedSettings
+    /// With only the rights that count (`GivenRights`).
     let defaults: SpaceDefaults
     /// Why `defaults` isn't all the user chose (`SpaceDefaultsStore.Loaded.problem`).
     let defaultsProblem: String?
+    var uncountedRights: String?
+    /// What the open setup card asks the user (`SetupAsk.titles`).
+    var asked: [String] = []
     /// Why Nirux won't write board.json (`BoardConfigStore.ReadOnlyReason`).
     let boardProblem: String?
     let hasLead: Bool
@@ -61,24 +65,27 @@ struct SetupReport: Sendable {
 
     var text: String {
         let (waiting, ready) = (features.filter { $0.step != nil }, features.filter { $0.step == nil })
-        let sections = [
+        let sections: [String?] = [
             "Nirux in the space “\(space)”, the most useful first in each list."
                 + (defaultsProblem.map { " Some choices below may not be the user's: \($0)" } ?? ""),
             "Set up:\n" + ready.map { "- \($0.name): \($0.state)" }.joined(separator: "\n"),
             waiting.isEmpty ? nil : "Not set up:\n" + waiting.map { "- \($0.name): \($0.state) Step: \($0.step ?? "")" }.joined(separator: "\n"),
+            asked.isEmpty ? nil : "A card waits for the user's answer: \(asked.joined(separator: "; ")).",
             whatAnAgentSets,
-            "Everything else is the user's click. Give them the steps that serve what they asked, not the whole list, and never write "
-                + "Nirux's own files to change one: each right is theirs to give. Sign-ins, tokens and pairing codes are theirs alone: never ask for them.",
+            "Everything else is the user's click in Nirux. Give them the steps that serve what they asked, not the whole list, and never write "
+                + "Nirux's own files to change one: a right found there doesn't count. Sign-ins, tokens and pairing codes are theirs alone: never ask for them.",
         ]
         return sections.compactMap(\.self).joined(separator: "\n\n")
     }
 
     private var whatAnAgentSets: String {
-        let settings = SetupSetting.openLines(.init(space: defaults, app: settings), inSpace: spaceID).map { "- " + $0 }
+        let settings = SetupSetting.openLines(.init(space: defaults, app: settings, hasLead: hasLead), inSpace: spaceID).map { "- " + $0 }
+        let steps = SetupAsk.Step.allCases.map { "\"\($0.rawValue)\" (\($0.title))" }.joined(separator: ", ")
         return """
-            \(ChangeSetupTool.name) does this at once when the user asks, and shows it to them with Undo: the settings of a repository's merge \
-            queue, {"merge_queue": {"repo": "…"}}, and any of these, {"settings": {"name": value}}:
+            \(ChangeSetupTool.name) does this when the user asks: the settings of a repository's merge queue, {"merge_queue": {"repo": "…"}}, \
+            and any of these, {"settings": {"name": value}}. What you may set, it sets at once, with Undo. The user's click, it asks for on a card.
             \(settings.joined(separator: "\n"))
+            Your own idea, not their request: name it in "proposed" too. Only they can do these, from the card's buttons, in "user_steps": \(steps).
             Without that tool, the same from your terminal:
             \(AgentToolCLI.command(ChangeSetupTool.name))
             """
@@ -145,7 +152,7 @@ struct SetupReport: Sendable {
         let problems = boardProblem.map { [$0] } ?? queues.compactMap { queue in queue.problem.map { (queue.repository.map { $0 + ": " } ?? "") + $0 } }
         let state = [ready.isEmpty ? nil : "its settings are ready for \(ready.joined(separator: ", "))."] + problems + [
             isSignedIn ? nil : "It merges through gh, which has no account here.",
-            defaults.leadCanStartMergeQueue && (ready.isEmpty || !isSignedIn) ? "The Lead may start it already, to no effect until then." : nil,
+            defaults.mergeRights.contains(.leadStartsQueue) && (ready.isEmpty || !isSignedIn) ? "The Lead may start it already, to no effect until then." : nil,
         ]
         let steps = [
             isSignedIn ? nil : "GitHub first",
@@ -159,13 +166,14 @@ struct SetupReport: Sendable {
 
     private var rights: Feature {
         func may(_ allowed: Bool, _ what: String) -> String { (allowed ? "may " : "may not ") + what }
+        let merges = defaults.mergeRights
         let trainProblems = queues.filter { $0.problem == nil }.map(\.trainProblem)
         let lead = defaults.hasTeam && !isGeneral ? [
             "the Lead " + may(defaults.leadStartsTasksWithoutAsking, "start tasks without asking"),
-            "the Lead " + may(defaults.leadCanStartMergeQueue, "start the merge queue")
-                + (defaults.leadCanStartMergeQueue && defaults.leadCanStartMergeQueueWithoutLocalReview ? ", without a local code review" : ""),
-            "tasks " + may(defaults.tasksCanQueuePullRequests, "queue their own pull request")
-                + (defaults.tasksCanQueuePullRequests && !trainProblems.isEmpty && !trainProblems.contains(nil)
+            "the Lead " + may(merges.contains(.leadStartsQueue), "start the merge queue")
+                + (merges.isSuperset(of: [.leadStartsQueue, .leadSkipsLocalReview]) ? ", without a local code review" : ""),
+            "tasks " + may(merges.contains(.tasksQueue), "queue their own pull request")
+                + (merges.contains(.tasksQueue) && !trainProblems.isEmpty && !trainProblems.contains(nil)
                     ? " (to no effect: \(trainProblems.compactMap(\.self)[0]))" : ""),
         ] : []
         let tasks = defaults.hasTeam ? ["tasks " + may(defaults.tasksCanManageSpaces(inSpace: spaceID), "manage spaces")] : []
@@ -177,6 +185,7 @@ struct SetupReport: Sendable {
         return Feature(
             name: "What agents may do alone",
             state: (lead + tasks + modes).joined(separator: "; ") + ". The user changes these in Space Settings › Lead and Space Settings › Defaults."
+                + (uncountedRights.map { " " + $0 } ?? "")
         )
     }
 
