@@ -172,6 +172,12 @@ final class AgreementsFlowTests: XCTestCase {
         try withQuestion { asked in
             let uuid = try XCTUnwrap(asked.task.columns.first?.agentUUID)
             let question = try XCTUnwrap(asked.pty.agentQuestion(foreground: asked.pty.foregroundProcess(snapshot: asked.harness.shownReading())))
+            // A click is refused while its terminal prints, as a slow shell still may.
+            asked.harness.waitUntil("Claude could take the answer") {
+                asked.pty.acceptsQuickAnswer(
+                    to: question.since, foreground: asked.pty.foregroundProcess(snapshot: asked.harness.shownReading())
+                )
+            }
             XCTAssertTrue(asked.harness.shell.answerTurnQuestion(agentUUID: uuid, turnEndedAt: question.since, answer: "yes"))
             XCTAssertTrue(try asked.verdict().hasPrefix("You agreed "))
         }
