@@ -182,7 +182,7 @@ struct AskBook: Equatable, Sendable {
     subscript(_ id: String) -> Ask? { asks.first { $0.id == id } }
 
     /// Opens an ask for `card`, in the place of its subject's open one, whose
-    /// ticks it keeps. The user's last word on one of its lines was a no:
+    /// ticks it keeps, unless the same agent asks the same. The user's last word on one of its lines was a no:
     /// nothing opens, unless they want to be asked `again`. `following`: the
     /// ask whose click or whose earlier run this goes on from.
     mutating func ask(
@@ -192,7 +192,9 @@ struct AskBook: Equatable, Sendable {
         if let answered = asks.first(where: { $0.subject == card.subject && clicked.contains($0.id) && $0.id != following }) {
             return Set(lines).isSubset(of: answered.lines) ? .alreadyAsked(since: answered.openedAt) : .beingAnswered(lines: answered.lines)
         }
-        if let same = asks.first(where: { $0.subject == card.subject && $0.end == nil && cards[$0.id]?.asAsked == card }) {
+        if let same = asks.first(where: {
+            $0.subject == card.subject && $0.end == nil && $0.asker.agentUUID == asker.agentUUID && cards[$0.id]?.asAsked == card
+        }) {
             return .alreadyAsked(since: same.openedAt)
         }
         let refused = lines.compactMap { line in refusal(of: line, in: card.subject, at: now).map { (line: line, at: $0) } }
@@ -206,7 +208,8 @@ struct AskBook: Equatable, Sendable {
         }
         // The same as before the last quit: that ask goes on.
         let kept = asks.first {
-            $0.subject == card.subject && $0.end == nil && cards[$0.id] == nil && $0.lines == lines && $0.option == card.option
+            $0.subject == card.subject && $0.end == nil && $0.asker.agentUUID == asker.agentUUID && cards[$0.id] == nil && $0.lines == lines
+                && $0.option == card.option
         }
         for index in asks.indices where asks[index].subject == card.subject && asks[index].id != kept?.id {
             if asks[index].end == nil {

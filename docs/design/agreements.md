@@ -93,7 +93,7 @@ A yes that stands serves the Lead's next `queue_merge` for the same versions, wi
 
 **Ticks.** A line comes ticked when the agent says that the user asked for it, unticked when it says it is its own idea (`proposed`). Nirux can't check which: the user sees each line before the click. A right to merge and a mode where every command runs unasked never come ticked, whoever asked. A CLI's `auto` and `default` modes and Claude Code's sandbox may come ticked, and say under their title which commands can run unasked. What stays unticked under **Allow** is a no, kept 90 days as **Not Now** is.
 
-**One card for a space.** The same agent's next call replaces it, and it hears what is no longer asked. Another agent's call is refused while the first one lives.
+**One card for a space.** The same agent's next call replaces it, and it hears what is no longer asked. Another agent's call is refused while the first one lives, and takes the card over once it is gone.
 
 **The click** sets what is ticked through the functions Settings and Space Settings use, starts the Lead as its menu does, and shows on the agent's row with Undo. The steps left keep a card of their own. What can't be saved is said to the user and to the agent. A setting that does nothing without another one is only asked with it, and only set with it. Once the task that asked is closed, the Lead's row has the card and the Undo.
 
@@ -107,7 +107,7 @@ A space's rights live in `defaults.json`, which Nirux reads again at each use, s
 
 The record is one Keychain item (`com.xikimay.nirux.rights`, this Mac only), read at launch, then only written. The mark stops a file edit, by mistake or on purpose. It isn't a wall against a program that sets out to forge it.
 
-**At an update**, the first launch without a record writes one from what every space's file holds. This trusts the files once: a right an agent had written before then counts. Nothing is asked again, and no right is lost: a file that can't be read at that launch is trusted the first time it can. From then on, a right that shows up in a file doesn't count, and each launch drops from the record those that a file no longer has. `read_setup` and Space Settings › Lead say so, and the switch there reads off until the user turns it on.
+**At an update**, the first launch without a record writes one from what every space's file holds. This trusts the files once: a right an agent had written before then counts. Nothing is asked again, and no right is lost: a file that can't be read at that launch is trusted the first time it can. From then on, a right that shows up in a file doesn't count, and each launch drops from the record those that a file no longer has, and those of a space that is gone. `read_setup` and Space Settings › Lead say so, and the switch there reads off until the user turns it on.
 
 | It protects against | It doesn't |
 | --- | --- |
@@ -115,7 +115,7 @@ The record is one Keychain item (`com.xikimay.nirux.rights`, this Mac only), rea
 | a right set by another Mac's copy of the file, or by an older Nirux run since | one that clicks in Nirux, or changes the app itself |
 | the right of a deleted space whose folder comes back | the other settings of the file: modes, budgets, what goes to Nirux Cloud |
 
-When the record can't be read, or the first one written, no right counts until Nirux can: it tries again at the next launch, and each time a setting of a space changes. A right that can't be recorded isn't given, and Nirux says why. One taken back stops counting as soon as the record or the file takes it. A copy of Nirux with a state folder of its own (a debug build, a test) keeps the record in a file beside its state, which protects nothing.
+When the record can't be read, or the first one written, no right counts until Nirux can: it tries again at the next launch, when Space Settings opens, and when a setting of a space changes. A right that can't be recorded isn't given, and Nirux says why. One taken back stops counting as soon as the record or the file takes it. A copy of Nirux with a state folder of its own (a debug build, a test) keeps the record in a file beside its state, which protects nothing.
 
 ## Task starts and cleanups
 

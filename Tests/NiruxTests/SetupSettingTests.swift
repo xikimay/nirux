@@ -133,10 +133,13 @@ final class SetupSettingTests: XCTestCase {
 
     func testWhatLetsAgentsActUnaskedNeverComesTicked() throws {
         let known = SetupSetting.named(inSpace: "acme")
-        let asked = SetupAsk(settings: try MergeRight.allCases.map { .init(name: $0.rawValue, value: .flag(true)) } + [
+        let rights = MergeRight.allCases.map { SetupAsk.Setting(name: $0.rawValue, value: .flag(true)) }
+        let modes: [SetupAsk.Setting] = [
             .init(name: "claudeLaunchMode", value: .word("bypassPermissions")), .init(name: "codexLaunchMode", value: .word("bypass")),
             .init(name: "agyLaunchMode", value: .word("bypassPermissions")),
-        ].map { try XCTUnwrap(known[$0.name]?.choices.contains($0.value) == true ? $0 : nil, $0.line) })
+        ]
+        for mode in modes { XCTAssertEqual(known[mode.name]?.choices.contains(mode.value), true, mode.line) }
+        let asked = SetupAsk(settings: rights + modes)
         let state = SetupAsk.State(values: values())
         XCTAssertEqual(asked.card(state, inSpace: "acme").lines.map(\.startsTicked), Array(repeating: false, count: 6))
         let auto = SetupAsk(settings: [.init(name: "claudeLaunchMode", value: .word("auto")), .init(name: "dayPlan", value: .flag(true), isProposed: true)])

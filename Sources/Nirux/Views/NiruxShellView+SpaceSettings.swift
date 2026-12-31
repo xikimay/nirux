@@ -31,6 +31,7 @@ extension NiruxShellView {
                 return refuseSpaceSwitch("Save or revert the changes in this space’s settings first", in: open)
             }
         }
+        _ = try? rightsRecord()
         let settings = spaceSettings.flatMap { $0.spaceID == profileID ? $0 : nil } ?? makeSpaceSettings(for: space)
         // The one it replaces is told first (`onClose`).
         settingsWindow.setSpace(settings)

@@ -18,7 +18,7 @@ extension NiruxShellView {
     func uncountedRights(in defaults: SpaceDefaults, ofSpace spaceID: String) -> String? {
         guard !defaults.mergeRights.subtracting(counted(defaults, inSpace: spaceID).mergeRights).isEmpty else { return nil }
         return givenRights == nil
-            ? "Nirux can’t keep in the Keychain which rights to merge you gave: none counts until it can."
+            ? "Nirux can’t keep in the Keychain which rights to merge you gave: none counts until it can. It tries again when you open Space Settings."
             : "defaults.json holds a right to merge that wasn’t given with a click in Nirux. It doesn’t count."
     }
 

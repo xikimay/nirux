@@ -45,6 +45,18 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(answered?.card.lines.map(\.id), ["dim@2"])
     }
 
+    /// The answer goes to who asks now: the first agent may be gone.
+    func testAnotherAgentsSameCardIsTheirs() {
+        var book = AskBook([])
+        let card = Self.card("dim@1", "paint@1"), other = Ask.Asker(workspaceID: "w", agentUUID: "b")
+        _ = ask(&book, card, id: "one")
+        book.tick("paint@1", of: "one")
+        XCTAssertEqual(book.ask(card, by: other, id: "two", again: false, following: nil, at: 1), .asked(inPlaceOf: []))
+        XCTAssertEqual(book.open.map(\.asker), [other])
+        XCTAssertEqual(book.answer("two", isYes: true, at: 2)?.ask.yes, ["dim@1"], "with the user's ticks")
+        XCTAssertEqual(book.untold(at: 2).map(\.id), [])
+    }
+
     func testAYesNeedsATick() {
         var book = AskBook([])
         XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "one"), .asked(inPlaceOf: []))

@@ -348,6 +348,18 @@ extension ChangeSetupFlowTests {
         }
     }
 
+    /// The Keychain was locked at launch: the user who goes to see why has their rights back.
+    func testSpaceSettingsReadTheRecordAgain() throws {
+        try withTask { harness, lead, _ in
+            let shell = harness.shell
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
+            shell.givenRights = nil
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
+        }
+    }
+
     /// The update's launch couldn't write the first record: the one that a click writes since has every space's rights.
     func testALateFirstRecordForgetsNoSpace() throws {
         try withTask { harness, lead, _ in

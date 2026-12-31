@@ -50,9 +50,10 @@ final class GivenRightsTests: XCTestCase {
     /// Taken out of the file by hand or by an older Nirux: back in it, it is the file's word.
     func testARightTheFileLostIsGone() throws {
         let record = Record()
-        _ = try record.store.take(["acme": given, "away": given])
-        let next = try record.store.take(["acme": SpaceDefaults(tasksQueuePullRequests: true)])
+        _ = try record.store.take(["acme": given, "away": given, "gone": given])
+        let next = try record.store.take(["acme": SpaceDefaults(tasksQueuePullRequests: true), "away": nil])
         XCTAssertEqual(next.counted(given, inSpace: "acme").mergeRights, [.tasksQueue])
+        XCTAssertEqual(next.counted(given, inSpace: "gone").mergeRights, [])
         XCTAssertEqual(next.counted(given, inSpace: "away"), given, "its file can't be read today")
         XCTAssertEqual(try record.store.load(), next)
     }
