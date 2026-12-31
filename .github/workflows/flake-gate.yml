@@ -25,7 +25,7 @@ jobs:
     runs-on: macos-15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v5
         with:
@@ -55,3 +55,10 @@ jobs:
         run: |
           read -ra classes <<< "${CLASSES//$'\n'/ }"
           scripts/run-tests.sh --repeat "$RUNS" "${classes[@]}"
+
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: crash-reports
+          path: ~/Library/Logs/DiagnosticReports
+          if-no-files-found: ignore
