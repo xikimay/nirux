@@ -9,6 +9,8 @@ final class StandInCloud: Sendable {
         var token: NiruxCloud.ServiceToken? = .init(clientID: "mac.access", clientSecret: "s3cr3t")
         var isKeychainLocked = false
         var hasPhonesToken = true
+        /// An item of its own: the Keychain may refuse it alone.
+        var isPhonesTokenLocked = false
         /// Every request fails so.
         var failure: URLError.Code?
         /// Every request is answered so, when it isn't 200.
@@ -41,7 +43,7 @@ final class StandInCloud: Sendable {
             XCTAssertFalse(Thread.isMainThread, "the Keychain may ask the user first")
             return try state.withLock {
                 $0.keychainReads += 1
-                if $0.isKeychainLocked { throw CocoaError(.fileReadNoPermission) }
+                if $0.isKeychainLocked || $0.isPhonesTokenLocked { throw CocoaError(.fileReadNoPermission) }
                 return $0.hasPhonesToken ? .init(clientID: "phones.access", clientSecret: "s3cr3t") : nil
             }
         }
@@ -275,6 +277,43 @@ final class PhoneSetupFlowTests: XCTestCase {
             cloud.change { $0.status = 200 }
             for _ in 1...2 { XCTAssertTrue(try setup.read().contains("no iPhone is paired")) }
             XCTAssertEqual(keychainReads(), 3, "each token once")
+        }
+    }
+
+    /// The Keychain refuses the phones' token alone: only the server is asked again, for ten minutes or until the user acts on it.
+    func testAPhonesTokenJustRefusedIsntReadAgain() throws {
+        try withTask { setup in
+            let (shell, cloud) = (setup.shell, setup.cloud), refused = "The Keychain didn’t give Nirux the phones’ token"
+            func reads() -> Int { cloud.state.withLock { $0.keychainReads } }
+            XCTAssertTrue(setup.app.writeCloudServer(Self.server))
+            XCTAssertFalse(try setup.change(["user_steps": ["iphone"]]).isError)
+            XCTAssertEqual(reads(), 2, "each token once")
+
+            cloud.change { ($0.isPhonesTokenLocked, $0.requests) = (true, []) }
+            shell.readSetupPhoneSoon()
+            for _ in 1...2 { XCTAssertTrue(try setup.read().contains(refused)) }
+            XCTAssertEqual(reads(), 3)
+            XCTAssertEqual(cloud.state.withLock { $0.requests.filter { $0 == "GET devices" }.count }, 2, "the server is asked again")
+            XCTAssertEqual(shell.setupPhone.readAt, shell.setupPhone.access?.refusal?.at, "the card's ten minutes start at the refusal")
+
+            cloud.change { $0.status = 502 }
+            XCTAssertTrue(try setup.read().contains("It answered 502"))
+            cloud.change { $0.status = 200 }
+            shell.setupPhone.readAt = nil
+            shell.followAsks()
+            setup.harness.waitUntil("the card's reading") { shell.setupPhone.isLocked }
+            XCTAssertEqual(reads(), 3, "a server that was down meanwhile changes nothing to it")
+
+            shell.setupPhone.access?.refusal?.at -= SetupPhone.rest
+            XCTAssertTrue(try setup.read().contains(refused))
+            XCTAssertEqual(reads(), 4, "ten minutes later")
+            setup.app.noteCloudCheck(CloudCheck(server: try XCTUnwrap(Self.server), outcome: ""))
+            XCTAssertTrue(try setup.read().contains(refused))
+            XCTAssertEqual(reads(), 5, "checked in Settings since")
+            cloud.change { $0.isPhonesTokenLocked = false }
+            shell.readSetupPhoneSoon()
+            XCTAssertTrue(try setup.read().contains("no iPhone is paired"), "saved in Settings since")
+            XCTAssertEqual(reads(), 6)
         }
     }
 

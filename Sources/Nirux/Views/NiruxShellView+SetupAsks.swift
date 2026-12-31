@@ -20,9 +20,18 @@ struct SetupPhone {
         let server: URL
         var mac: NiruxCloud.ServiceToken?
         var phones: NiruxCloud.ServiceToken?
+        /// The token it is about isn't asked for again before `rest`.
+        var refusal: PhoneSetup.KeychainRefusal?
     }
 
-    var isDue: Bool { Date().timeIntervalSince1970 - (readAt ?? 0) >= (isLocked ? 600 : 30) }
+    static let rest: TimeInterval = 600
+    var isDue: Bool { Date().timeIntervalSince1970 - (readAt ?? 0) >= (isLocked ? Self.rest : 30) }
+
+    /// The user acted on it: the Keychain may be asked again.
+    mutating func unlock() {
+        isLocked = false
+        access?.refusal = nil
+    }
 }
 
 extension NiruxShellView {
@@ -94,17 +103,16 @@ extension NiruxShellView {
         )
     }
 
-    /// `again`: with the same token. The Keychain may ask the user for one: off the main thread, and one reading
-    /// for all who want it meanwhile.
+    /// `again`: with the same tokens, and without the one the Keychain just refused. It may ask the user for one:
+    /// off the main thread, and one reading for all who want it meanwhile.
     func readSetupPhone(again: Bool = false) {
         guard !setupPhone.isReading else { return }
         setupPhone.reading = Task { await takeSetupPhone(again: again) }
     }
 
-    /// Reads it for an agent's call, which goes on `setupPhonePatience` later without an answer. A Keychain that
-    /// just refused isn't asked `again`.
+    /// Reads it for an agent's call, which goes on `setupPhonePatience` later without an answer.
     func withSetupPhone(again: Bool, _ then: @escaping @MainActor (NiruxShellView) -> Void) {
-        if !again || setupPhone.access?.mac != nil || setupPhone.isDue { readSetupPhone(again: again) }
+        readSetupPhone(again: again)
         let end = ContinuousClock.now + setupPhonePatience
         Task { [weak self] in
             while self?.setupPhone.isReading == true, .now < end { try? await Task.sleep(for: .milliseconds(50)) }
@@ -117,13 +125,15 @@ extension NiruxShellView {
 
     /// The user checked their server or changed its phones in Settings: the card doesn't wait for its next reading.
     func readSetupPhoneSoon() {
-        (setupPhone.isLocked, setupPhone.readAt, setupPhone.isOutdated) = (false, nil, setupPhone.isReading)
+        setupPhone.unlock()
+        (setupPhone.readAt, setupPhone.isOutdated) = (nil, setupPhone.isReading)
         setupPhone.access?.phones = nil
     }
 
     private func takeSetupPhone(again: Bool) async {
         var phone = setupPhone
         let kept = again ? phone.access : nil
+        var refusedAt: TimeInterval?
         (phone.reading, phone.isLocked, phone.isOutdated, phone.access) = (nil, false, false, nil)
         if let server = Self.currentCloudServer() {
             var access = kept.flatMap { $0.server == server ? $0 : nil } ?? .init(server: server)
@@ -134,7 +144,9 @@ extension NiruxShellView {
                 // Behind the user, whatever comes next.
                 let isDone = phone.found.step == .server || phone.found.step == .token && access.mac != nil
                 phone.found = PhoneSetup(step: isDone ? nil : phone.found.step, problem: PhoneSetup.problem(error))
-                phone.isLocked = error is PhoneSetup.KeychainRefusal
+                if let refusal = error as? PhoneSetup.KeychainRefusal {
+                    (access.refusal, refusedAt, phone.isLocked) = (refusal, refusal.at, true)
+                }
                 NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
             }
             phone.access = access
@@ -144,14 +156,16 @@ extension NiruxShellView {
         // Not when Settings changed the server or its token since.
         guard setupPhone.id == phone.id else { return }
         let isOutdated = setupPhone.isOutdated
-        phone.readAt = Date().timeIntervalSince1970
+        // From the refusal, however often an agent called since.
+        phone.readAt = refusedAt ?? Date().timeIntervalSince1970
         setupPhone = phone
         if isOutdated { readSetupPhoneSoon() }
     }
 
     private func phoneSetup(with access: inout SetupPhone.Access) async throws -> PhoneSetup {
-        let server = access.server
+        let server = access.server, refusal = access.refusal
         func keychain(_ name: String, _ read: @escaping @Sendable (URL) throws -> NiruxCloud.ServiceToken?) async throws -> NiruxCloud.ServiceToken? {
+            if let refusal, refusal.token == name, Date().timeIntervalSince1970 - refusal.at < SetupPhone.rest { throw refusal }
             do { return try await Task.detached { try read(server) }.value } catch { throw PhoneSetup.KeychainRefusal(token: name, reason: error) }
         }
         func client(_ token: NiruxCloud.ServiceToken) -> NiruxCloudClient {
@@ -226,7 +240,7 @@ extension NiruxShellView {
             sideEffects.gitHubStatus(sideEffects.homeDirectory()) == .missing(canInstall: false)
                 ? sideEffects.openURL(OnboardingChecklist.homebrewURL) : install(.gitHub)
         case .iPhone:
-            setupPhone.isLocked = false
+            setupPhone.unlock()
             setupPhone.found.stepLeft(hasServer: Self.currentCloudServer() != nil) == .pairing
                 ? sideEffects.pairPhone() : sideEffects.openCloudSettings()
         case nil: break

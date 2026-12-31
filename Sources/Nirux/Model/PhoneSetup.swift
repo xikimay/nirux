@@ -121,6 +121,7 @@ struct PhoneSetup: Equatable, Sendable {
     struct KeychainRefusal: Error {
         let token: String
         let reason: Error
+        var at = Date().timeIntervalSince1970
     }
 
     /// Whether Access or the server turned the token down.
