@@ -695,12 +695,16 @@ extension NiruxShellView {
         }
     }
 
-    func createTask(_ request: NewTask.Request, completion: @escaping @MainActor @Sendable (TaskResult) -> Void) {
-        createTask(request, names: nil) { _, result in completion(result) }
+    /// `isWanted`: read once more before anything is made.
+    func createTask(
+        _ request: NewTask.Request, isWanted: @escaping @MainActor @Sendable () -> Bool = { true },
+        completion: @escaping @MainActor @Sendable (TaskResult) -> Void
+    ) {
+        createTask(request, names: nil, isWanted: isWanted) { _, result in completion(result) }
     }
 
     private func createTask(
-        _ request: NewTask.Request, names: Task<TaskNameSuggestion?, Never>?,
+        _ request: NewTask.Request, names: Task<TaskNameSuggestion?, Never>?, isWanted: @escaping @MainActor @Sendable () -> Bool = { true },
         completion: @escaping @MainActor @Sendable (NewTask.Request, TaskResult) -> Void
     ) {
         Task {
@@ -722,6 +726,7 @@ extension NiruxShellView {
             } catch {
                 return completion(applied, .failed(error.localizedDescription))
             }
+            guard isWanted() else { return completion(named, .failed("It was closed.")) }
             let destination = named.target.map { $0.repository + "." + named.name.replacingOccurrences(of: "/", with: "-").lowercased() }
             if let destination, !taskWorktreesBeingCreated.insert(destination).inserted {
                 return completion(named, .failed("Another task is creating this worktree. Try again once it opens."))

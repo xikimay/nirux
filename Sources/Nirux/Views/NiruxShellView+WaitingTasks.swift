@@ -115,7 +115,7 @@ extension NiruxShellView {
         saveState()
         updateSidebar()
         Self.resolveWaitingBranch(suggested, in: repository, space: space, stateDirectory: Persistence.stateDirectory) { [weak self] target, branch in
-            guard let self, self.workspaces.contains(where: { $0 === task }),
+            guard let self, !task.isClosing, self.workspaces.contains(where: { $0 === task }),
                   let index = task.mergeWaits.firstIndex(where: { $0.id == wait.id }) else { return }
             guard let target else {
                 return self.failWaitingTask(task, reason: "No base branch of origin could be fetched for “\(repository.name)”")
@@ -133,8 +133,14 @@ extension NiruxShellView {
             request.productStart = start.options?.productStart
             request.title = task.title
             request.goal = task.purpose
-            self.createTask(request) { [weak self] result in
-                guard let self, self.workspaces.contains(where: { $0 === task }), task.waitingStart?.id == wait.id else { return }
+            self.createTask(request, isWanted: { !task.isClosing }) { [weak self] result in
+                guard let self else { return }
+                guard !task.isClosing, self.workspaces.contains(where: { $0 === task }), task.waitingStart?.id == wait.id else {
+                    if case .created(let created) = result {
+                        self.showToast("“\(task.title)” was closed while it started. Its worktree stays: \(created.path.abbreviatedPath())")
+                    }
+                    return
+                }
                 switch result {
                 case .fetchFailed(let error):
                     self.failWaitingTask(task, reason: "Couldn’t fetch \(target.remoteBranchName ?? "origin"): \(error)")

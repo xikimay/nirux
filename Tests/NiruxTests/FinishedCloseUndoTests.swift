@@ -167,7 +167,7 @@ extension FinishedCloseFlowTests {
         }
     }
 
-    func testInterruptedConversationStaysOpenForRecovery() throws {
+    func testAnInterruptedConversationLeavesItsTaskUnchecked() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
@@ -188,16 +188,16 @@ extension FinishedCloseFlowTests {
             var reason: String?
             harness.whileAlertIsUp = { alert in
                 let row = alert.accessoryView?.subviews.lazy.compactMap { ($0 as? NSStackView)?.arrangedSubviews.first as? NSButton }.first
-                if row?.isEnabled == false { reason = row?.accessibilityHelp() }
+                if row?.state == .off { reason = row?.accessibilityHelp() }
             }
             confirmFinished(in: harness)
-            XCTAssertTrue(reason?.contains("session to recover") == true, reason ?? "missing disabled row")
+            XCTAssertTrue(reason?.contains("session to recover") == true, reason ?? "no unchecked row")
             XCTAssertFalse(task.isClosing)
             XCTAssertNil(shell.finishedCloseUndo)
         }
     }
 
-    func testMissingConversationIsRefusedBeforeCloseAndFallsBackToItsDirectoryAfterClose() throws {
+    func testAMissingConversationLeavesItsTaskUncheckedAndFallsBackToItsDirectoryAfterClose() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let actor = AgentStandIn()
@@ -217,14 +217,14 @@ extension FinishedCloseFlowTests {
             shell.sessionLedger.importSession(record, spaceID: task.profileID)
             task.lastActivityAt = old
             shell.updateSidebar()
-            var refusals: [String] = []
+            var warnings: [String] = []
             harness.whileAlertIsUp = { alert in
                 let form = alert.accessoryView
                 let row = form?.subviews.lazy.compactMap { ($0 as? NSStackView)?.arrangedSubviews.first as? NSButton }.first
-                if row?.isEnabled == false { refusals.append(row?.accessibilityHelp() ?? "") }
+                if row?.state == .off { warnings.append(row?.accessibilityHelp() ?? "") }
             }
             confirmFinished(in: harness)
-            XCTAssertTrue(refusals.first?.contains("conversation file is missing") == true, refusals.description)
+            XCTAssertTrue(warnings.first?.contains("Undo can’t reopen its Claude conversation") == true, warnings.description)
             XCTAssertFalse(task.isClosing)
             XCTAssertNil(shell.finishedCloseUndo)
             harness.whileAlertIsUp = nil

@@ -345,7 +345,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/sub", subFolder], at: harness.repo)
             for (title, cwd) in [
                 ("Work", harness.worktree), ("Checkout", harness.repo), ("Peek", harness.worktree), ("Later", harness.worktree),
-                ("Typed", harness.worktree), ("Wrapped", harness.worktree)
+                ("Wrapped", harness.worktree)
             ] {
                 shell.addWorkspace(title: title, cwd: cwd, profileID: lead.space)
             }
@@ -405,14 +405,6 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             )
             try refusal("Later", "hasn't resumed since Nirux restarted, last seen working")
 
-            // Text typed at its prompt and not sent would be lost.
-            let typedAgent = AgentStandIn()
-            defer { typedAgent.remove() }
-            let typed = try startAgent(typedAgent.command(), in: try named("Typed"), harness: harness)
-            typed.hook(.userPromptSubmit)
-            typed.hook(.stop)
-            typed.pty.sendRaw("half a prompt")
-            try refusal("Typed", "text typed into its prompt and not sent")
             // Under a launcher, waiting on a permission: its hooks say so,
             // no screen read does, and a refresh keeps it. The dialog goes
             // with the task.
@@ -426,13 +418,13 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let dropped = try harness.callLeadTool(LeadTools.closeTask, ["task": "Wrapped"], lead: lead)
             XCTAssertFalse(dropped.isError, dropped.text)
             XCTAssertTrue(dropped.text.contains("What it waited on the user for (permission · Bash) was dropped with it."), dropped.text)
-            XCTAssertEqual(shell.workspaces.filter { $0.profileID == lead.space && !$0.isClosing }.count, 7, "Wrapped alone closed")
+            XCTAssertEqual(shell.workspaces.filter { $0.profileID == lead.space && !$0.isClosing }.count, 6, "Wrapped alone closed")
         }
     }
 
-    /// A question its agent's turn ended on goes with the task, and the
-    /// answer names it; text the user typed at it, or a turn still
-    /// running, keeps it open.
+    /// A question its agent's turn ended on goes with the task, and so does
+    /// what the user began to answer: close_task's answer names both. A turn
+    /// still running keeps it open.
     func testCloseTaskDropsTheQuestionItsAgentAsked() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -474,8 +466,10 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             answering.sendRaw("yes, but")
             harness.waitUntil("the user's draft") { answering.hasPromptDraft }
             let typed = try close("Answering")
-            XCTAssertTrue(typed.isError, typed.text)
-            XCTAssertTrue(typed.text.contains("text typed into its prompt and not sent"), typed.text)
+            XCTAssertFalse(typed.isError, typed.text)
+            XCTAssertTrue(typed.text.contains(" Its question to the user, “Shall I push it?”, was dropped with it."), typed.text)
+            XCTAssertTrue(typed.text.contains("any text typed there and not sent went with it."), typed.text)
+            XCTAssertTrue(try named("Answering").isClosing)
 
             let asksAgent = AgentStandIn()
             defer { asksAgent.remove() }
@@ -487,7 +481,6 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(closed.text.hasPrefix("Closed “Asks”"), closed.text)
             XCTAssertTrue(closed.text.hasSuffix(" Its question to the user, “Shall I merge it?”, was dropped with it."), closed.text)
             harness.waitUntil("Asks closed") { asks.isClosing || !shell.workspaces.contains { $0 === asks } }
-            XCTAssertFalse(try named("Answering").isClosing)
             XCTAssertFalse(try named("Busy").isClosing)
 
             // Not resumed since a relaunch, its question saved with it.
@@ -648,49 +641,41 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
-    func testCloseTaskRequiresAMergeToDiscardAnIdleCodexDraft() throws {
+    func testCloseTaskClosesAnIdleCodexWhosePromptItCantRead() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             _ = try harness.stubCleanupTools()
-            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
-            let folder = harness.root + "/repo.feat-codex"
-            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/codex", folder], at: harness.repo)
-            harness.shell.addWorkspace(title: "Codex work", cwd: folder, profileID: lead.space)
+            harness.shell.sideEffects.appIsActive = { false }
+            harness.shell.addWorkspace(title: "Codex work", cwd: harness.worktree, profileID: lead.space)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Codex work" })
             let standIn = AgentStandIn()
             defer { standIn.remove() }
-            task.addColumn(command: standIn.command(named: "codex"), cwd: folder)
+            task.addColumn(command: standIn.command(named: "codex"), cwd: task.cwd)
             let pty = try XCTUnwrap(task.columns.last?.pty)
             harness.waitUntil("Codex in the foreground") { pty.foregroundProcess(snapshot: harness.shownReading())?.interactiveAgent == .codex }
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
-            let report = { (state: AgentProgramStatus.State, kind: String?) in
-                pty.noteCodexStatus(.init(state: state, kind: kind, message: nil, agent: .codex), from: process)
+            let report = { (state: AgentProgramStatus.State) in
+                pty.noteCodexStatus(.init(state: state, kind: nil, message: nil, agent: .codex), from: process)
             }
             let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Codex work"], lead: lead) }
 
-            report(.idle, nil)
+            report(.working)
             pty.sendRaw("half a prompt")
-            let draft = try close()
-            XCTAssertTrue(draft.isError, draft.text)
-            XCTAssertTrue(draft.text.contains("text typed into its prompt"), draft.text)
-
-            try harness.markBranchMerged("feat/codex", in: folder, number: 17)
-            report(.working, nil)
             let working = try close()
             XCTAssertTrue(working.isError, working.text)
             XCTAssertTrue(working.text.contains("agent is working"), working.text)
-            // Its dialog would go with it; the user's draft keeps it.
-            report(.blocked, "permission")
-            let waiting = try close()
-            XCTAssertTrue(waiting.isError, waiting.text)
-            XCTAssertTrue(waiting.text.contains("text typed into its prompt"), waiting.text)
 
-            report(.done, nil)
+            report(.done)
             XCTAssertTrue(pty.hasPromptDraft)
             let closed = try close()
             XCTAssertFalse(closed.isError, closed.text)
-            XCTAssertTrue(closed.text.contains("pull request #17 merged"), closed.text)
-            harness.waitUntil("the merged Codex task to close") { !harness.shell.workspaces.contains { $0 === task } }
+            XCTAssertTrue(closed.text.contains("Its worktree and branch stay"), closed.text)
+            XCTAssertTrue(closed.text.contains("Nirux can’t read Codex’s prompt: any text typed there and not sent went with it."), closed.text)
+            harness.waitUntil("the Codex task to close") { !harness.shell.workspaces.contains { $0 === task } }
+            harness.shell.sideEffects.appIsActive = { true }
+            harness.shell.presentLeftText()
+            XCTAssertEqual(harness.shell.banner?.message, "“Codex work” was closed with any text not sent at its prompt.")
+            XCTAssertEqual(harness.shell.banner?.buttons.count, 0)
         }
     }
 

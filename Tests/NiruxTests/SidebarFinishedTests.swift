@@ -119,7 +119,7 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(turnEnded.rowSummary.status.text, "Done")
     }
 
-    func testClosePreviewChecksOnlyTheTasksHoldingNoWork() throws {
+    func testClosePreviewChecksOnlyTheTasksThatLoseNothing() throws {
         var held = task("held", index: 0, finish: .merged(pullRequest: 4))
         held.unpushedCommits = 2
         let entries = try [
@@ -127,10 +127,12 @@ final class SidebarFinishedTests: XCTestCase {
             XCTUnwrap(FinishedClosePreview.Entry(task("sent", index: 1, finish: .resultSent(at: 0)),
                 agents: [WorkspaceClosePolicy.LiveAgent(agent: .claude, status: .idle)])),
             XCTUnwrap(FinishedClosePreview.Entry(task("blocked", index: 2, finish: .closedUnmerged(pullRequest: 5)),
-                refusal: "The task is on screen."))
+                warnings: ["on screen"])),
+            XCTUnwrap(FinishedClosePreview.Entry(task("online", index: 3, finish: .resultSent(at: 0)), warnings: ["Nirux Cloud holds it"], isLocked: true))
         ]
         XCTAssertEqual(entries.map(\.detail), [
-            "Merged #4 · 2 commits not pushed", "Result sent · ends Claude (idle)", "Closed unmerged #5 · The task is on screen."
+            "Merged #4 · 2 commits not pushed", "Result sent · ends Claude (idle)", "Closed unmerged #5 · on screen",
+            "Result sent · Nirux Cloud holds it"
         ])
         var counts: [Int] = []
         let preview = FinishedClosePreview(entries: entries) { counts.append($0) }
@@ -138,8 +140,10 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(preview.view.subviews.compactMap { ($0 as? NSTextField)?.stringValue }, [
             "Result sent", "Pull request merged", "Pull request closed without merging"
         ])
-        let refused = try XCTUnwrap(preview.view.subviews.flatMap(\.subviews).first { $0.identifier?.rawValue == "nirux.finishedClose.blocked" } as? NSButton)
-        XCTAssertFalse(refused.isEnabled)
+        let isEnabled = { (id: String) in
+            (preview.view.subviews.flatMap(\.subviews).first { $0.identifier?.rawValue == "nirux.finishedClose." + id } as? NSButton)?.isEnabled
+        }
+        XCTAssertEqual(["blocked", "online"].map(isEnabled), [true, false])
         let heldBox = try XCTUnwrap(preview.view.subviews.lazy.flatMap(\.subviews).first { $0.identifier?.rawValue == "nirux.finishedClose.held" } as? NSButton)
         heldBox.performClick(nil)
         XCTAssertEqual(counts, [2])

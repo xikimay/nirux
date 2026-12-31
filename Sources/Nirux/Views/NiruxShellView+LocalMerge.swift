@@ -117,8 +117,9 @@ extension NiruxShellView {
         guard worktreeCleanupsInFlight.insert(key).inserted else { return showToast(Self.localMergeBusyText) }
         let title = workspace.title
         let refuse = { [weak self] (lines: [String]) in
-            self?.worktreeCleanupsInFlight.remove(key)
-            self?.showWorktreeCleanupNotice(message: "Can’t discard “\(title)”", lines: lines)
+            guard let self else { return }
+            worktreeCleanupsInFlight.remove(key)
+            offerToCloseOnly(worktreeCleanupCandidate(path: path), message: "Can’t discard “\(title)”", lines: lines)
         }
         let inUse = worktreeCleanupCandidate(path: path).inUseProblems
         guard inUse.isEmpty else { return refuse(inUse) }
@@ -171,7 +172,8 @@ extension NiruxShellView {
                             worktreeCleanupsInFlight.remove(key)
                             expireProjectBoardWorktrees()
                             let kept = closeWorkspaces(of: candidate)
-                            if !kept.isEmpty { showKeptOpenNotice(kept) }
+                            if !kept.isEmpty { showKeptOpenNotice(kept, of: candidate) }
+                            offerToCopy(from: [candidate])
                             let branch = plan.worktree.branch.map { branchDeleted ? "; branch \($0) deleted" : "; branch \($0) kept" } ?? ""
                             let message = "Discarded “\(title)”: its folder is in the Trash\(branch)"
                             if let problem { showWorktreeCleanupNotice(message: message, lines: [problem]) } else { showToast(message) }
@@ -216,6 +218,7 @@ extension NiruxShellView {
             let agents = candidate.agents.map { "\($0.agent.name) \($0.statusDescription)" }
             let ending = agents.isEmpty ? "" : ", ending \(agents.joined(separator: ", "))"
             lines.append("It closes \(WorktreeCleanupCandidate.quotedList(candidate.workspaces.map(\.title)))\(ending).")
+            lines += WorkspaceClosePolicy.unsentDetails(candidate.agents)
         }
         return lines
     }

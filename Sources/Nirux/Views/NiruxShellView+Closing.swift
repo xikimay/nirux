@@ -24,15 +24,16 @@ extension NiruxShellView {
               let closingColumn = workspace.columns[safe: workspace.focusedIndex],
               !closingColumn.isClosing // repeat ⌘W during its exit animation
         else { return }
-        guard closingColumn !== workspace.leadTerminal else { return refuseClosingLead() }
+        guard closingColumn !== workspace.leadTerminal else { return refuseClosingLead(workspace) }
         // Last column closes the workspace — same confirmation as the sidebar.
         guard closingColumn.isFront || workspace.openRowColumns.count > 1 else { return requestCloseWorkspace(at: activeWSIndex) }
         // Up without the focus, the front column goes back first.
         if workspace.isFrontShown, !closingColumn.isFront { return hideFront(in: workspace) }
-        guard confirmCloseColumn(closingColumn, in: workspace) else { return }
+        guard let unsent = confirmCloseColumn(closingColumn, in: workspace) else { return }
         afterUnsavedEdits(in: [closingColumn]) { [weak self] in
             guard let self, self.canStillClose(closingColumn, in: workspace) else { return }
             self.animateColumnClose(closingColumn, in: workspace)
+            self.offerToCopy(unsent)
         }
     }
 
@@ -80,38 +81,24 @@ extension NiruxShellView {
     /// Close-workspace entry point for the sidebar menu and for ⌘W on a
     /// workspace's last column: confirm before killing live agent sessions
     /// or multi-column workspaces. `turningLeadOff` (Space Settings › Lead)
-    /// is the one way a Lead closes; it closes even the last workspace of
-    /// all, once confirmed: a plain one opens in its space first. `closed`:
-    /// once it closes, by this request or another; never when the user cancels.
+    /// is the one way a Lead closes. `closed`: once it closes, by this
+    /// request or another; never when the user cancels.
     func requestCloseWorkspace(at index: Int, turningLeadOff: Bool = false, then closed: @escaping @MainActor () -> Void = {}) {
-        let remaining = workspaceStore.remainingWorkspaceCount + (turningLeadOff ? 1 : 0)
         guard let workspace = workspaces[safe: index] else { return }
         guard !workspace.isClosing else { return closed() }
-        guard !workspace.isLead || turningLeadOff else { return refuseClosingLead() }
-        guard WorkspaceClosePolicy.canClose(totalWorkspaceCount: remaining) else { return }
-        let close = { [weak self] (index: Int) in
-            guard let self else { return }
-            if turningLeadOff, self.workspaceStore.remainingWorkspaceCount <= 1 {
-                self.addWorkspace(profileID: workspace.profileID)
-                self.saveState()
-            }
-            self.closeWorkspace(at: index, turningLeadOff: turningLeadOff)
-            if workspace.isClosing {
-                if workspace.mustVerifyMissionFolder { self.showToast(WorkspaceState.legacyMissionCloseNotice) }
-                closed()
-            }
-        }
+        guard !workspace.isLead || turningLeadOff else { return refuseClosingLead(workspace) }
+        guard !cloudHolds(workspace) else { return refuseClosingOnlineTask(workspace) }
         let columns = workspace.openColumns
         let snapshot = ProcessSnapshot()
+        let agents = columns.compactMap { $0.liveAgent(snapshot: snapshot) }
         let context = WorkspaceClosePolicy.Context(
-            totalWorkspaceCount: remaining,
+            isLast: workspaceStore.remainingWorkspaceCount <= 1,
+            isStarting: workspace.isStarting,
             columnCount: columns.count,
-            liveAgents: columns.compactMap { $0.liveAgent(snapshot: snapshot) },
+            liveAgents: agents,
             isWorktreeBacked: GitWorktree.isLinkedWorktree(at: workspace.cwd)
         )
         switch (WorkspaceClosePolicy.decision(for: context), workspace.isResident) {
-        case (.blocked, _):
-            return
         case (.close, false):
             break
         case (.confirm(let details), false):
@@ -135,29 +122,75 @@ extension NiruxShellView {
             // deferred removal) — re-resolve the index by identity before
             // closing.
             guard let self else { return }
-            guard let currentIndex = self.workspaces.firstIndex(where: { $0 === workspace }), !workspace.isClosing
-            else { return closed() }
-            close(currentIndex)
+            guard self.workspaces.contains(where: { $0 === workspace }), !workspace.isClosing else { return closed() }
+            self.keepOneOpen(besides: workspace)
+            guard let index = self.workspaces.firstIndex(where: { $0 === workspace }) else { return }
+            self.closeWorkspace(at: index, turningLeadOff: turningLeadOff)
+            guard workspace.isClosing else { return }
+            if workspace.mustVerifyMissionFolder { self.showToast(WorkspaceState.legacyMissionCloseNotice) }
+            self.offerToCopy(agents.compactMap(\.unsent))
+            closed()
+        }
+    }
+
+    /// Nirux keeps one workspace open: closing the last one, a plain one
+    /// opens in its space first.
+    func keepOneOpen(besides workspace: WorkspaceState) {
+        guard workspaceStore.remainingWorkspaceCount <= 1 else { return }
+        addWorkspace(profileID: workspace.profileID)
+        saveState()
+    }
+
+    static let copyUnsentTitle = "Copy Text"
+
+    /// Text a closed session's prompt held, while the banner shows.
+    func offerToCopy(_ unsent: [UnsentText]) {
+        guard let action = copyAction(unsent) else { return }
+        presentBanner("Closed with text not sent at its prompt.", actions: [action])
+    }
+
+    /// The same for the Lead's closes, which the user may not see: once they
+    /// are in Nirux and no other banner shows, until they put it away.
+    func presentLeftText() {
+        guard !leftTexts.isEmpty, banner == nil || leftTextGeneration == bannerGeneration, sideEffects.appIsActive() else { return }
+        let copy = copyAction(leftTexts.flatMap(\.unsent))
+        let text = copy == nil ? "any text" : "text"
+        presentBanner(
+            leftTexts.count == 1 ? "“\(leftTexts[0].task)” was closed with \(text) not sent at its prompt."
+                : "\(leftTexts.count) tasks were closed with \(text) not sent at their prompts.",
+            actions: [copy].compactMap(\.self)
+        )
+        leftTextGeneration = bannerGeneration
+    }
+
+    /// Nil when Nirux read none of it.
+    func copyAction(_ unsent: [UnsentText]) -> ActionBanner.Action? {
+        let texts = unsent.compactMap { if case .read(let text) = $0 { text } else { nil } }
+        guard !texts.isEmpty else { return nil }
+        return ActionBanner.Action(title: Self.copyUnsentTitle) { [weak self] _ in
+            self?.sideEffects.copyText(texts.joined(separator: "\n\n"))
+            self?.showToast("Copied")
         }
     }
 
     /// Confirmation gate for closing one column of a multi-column workspace
-    /// (⌘W, sidebar Close Column). True when the column runs no live agent,
-    /// or the user confirmed and the column is still there to close —
-    /// main-queue work keeps running under the modal alert.
-    func confirmCloseColumn(_ column: ColumnState, in workspace: WorkspaceState) -> Bool {
+    /// (⌘W, sidebar Close Column). The unsent text that goes with it, or none,
+    /// when the column runs no live agent, or the user confirmed and the
+    /// column is still there to close — main-queue work keeps running under
+    /// the modal alert. Nil: it stays.
+    func confirmCloseColumn(_ column: ColumnState, in workspace: WorkspaceState) -> [UnsentText]? {
         if protectsCloudWorker(column, in: workspace) {
-            showToast("Choose Resume Here before closing the task’s terminal.", tone: .error)
-            return false
+            refuseClosingOnlineTask(workspace)
+            return nil
         }
         let agent = column.pty == nil ? nil : column.liveAgent(snapshot: ProcessSnapshot())
-        guard let details = WorkspaceClosePolicy.columnConfirmation(for: agent), let agent else { return true }
+        guard let details = WorkspaceClosePolicy.columnConfirmation(for: agent), let agent else { return [] }
         guard confirmDestructiveClose(
             message: agent.isPaused ? "Close paused \(agent.agent.name) column?" : "Close column running \(agent.agent.name)?",
             details: details,
             confirmTitle: "Close Column"
-        ) else { return false }
-        return canStillClose(column, in: workspace)
+        ), canStillClose(column, in: workspace) else { return nil }
+        return agent.unsent.map { [$0] } ?? []
     }
 
     /// The column is still there to close after a question, which main-queue
@@ -175,8 +208,8 @@ extension NiruxShellView {
               let column = workspace.columns[safe: columnIndex], !column.isClosing,
               column.isFront || workspace.openRowColumns.count > 1
         else { return }
-        guard column !== workspace.leadTerminal else { return refuseClosingLead() }
-        guard confirmCloseColumn(column, in: workspace) else { return }
+        guard column !== workspace.leadTerminal else { return refuseClosingLead(workspace) }
+        guard let unsent = confirmCloseColumn(column, in: workspace) else { return }
         afterUnsavedEdits(in: [column]) { [weak self] in
             guard let self, self.canStillClose(column, in: workspace),
                   let currentIndex = workspace.columns.firstIndex(where: { $0 === column })
@@ -187,18 +220,17 @@ extension NiruxShellView {
             self.updateSidebar()
             self.focusActiveTerminal(in: self.window)
             self.saveState()
+            self.offerToCopy(unsent)
         }
     }
 
     func closeWorkspace(at index: Int, refocusing: Bool = true, turningLeadOff: Bool = false) {
         guard workspaceStore.remainingWorkspaceCount > 1,
-              let wsToRemove = workspaces[safe: index], !wsToRemove.isClosing, !wsToRemove.isStarting,
+              let wsToRemove = workspaces[safe: index], !wsToRemove.isClosing,
               !wsToRemove.isLead || turningLeadOff
         else { return }
         // Its work would never come back from the server, its branch never go.
-        guard !cloudHolds(wsToRemove) else {
-            return showToast("“\(wsToRemove.title)” runs on Nirux Cloud. Resume Here first, then close it.", tone: .error)
-        }
+        guard !cloudHolds(wsToRemove) else { return refuseClosingOnlineTask(wsToRemove) }
         // The store keeps it until the exit animation ends — flag it so a
         // quick second ⌘W neither counts nor selects it meanwhile.
         wsToRemove.isClosing = true
@@ -330,6 +362,8 @@ extension ColumnState {
             return WorkspaceClosePolicy.LiveAgent(agent: deferredAgent.launch.agent, status: .idle, isPaused: true)
         }
         guard let pty, let agent = pty.terminalAgent(snapshot: snapshot) else { return nil }
-        return WorkspaceClosePolicy.LiveAgent(agent: agent, machineStatus: pty.cachedAgentState, hookAgent: pty.hookAgent)
+        var live = WorkspaceClosePolicy.LiveAgent(agent: agent, machineStatus: pty.cachedAgentState, hookAgent: pty.hookAgent)
+        live.unsent = pty.unsentText(at: pty.foregroundProcess(snapshot: snapshot))
+        return live
     }
 }

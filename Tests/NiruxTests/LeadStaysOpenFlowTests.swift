@@ -16,10 +16,10 @@ final class LeadStaysOpenFlowTests: XCTestCase {
             XCTAssertEqual(workspace.columns.count, 2, "Claude and its Board")
             let index = { try XCTUnwrap(shell.workspaces.firstIndex { $0 === workspace }) }
             @MainActor func refuses(_ what: String, columns: Int, _ close: () throws -> Void) rethrows {
-                let shown = shell.toastGeneration
+                let shown = shell.bannerGeneration
                 try close()
-                XCTAssertGreaterThan(shell.toastGeneration, shown, "\(what): a toast says why")
-                XCTAssertEqual(shell.toast?.message, NiruxShellView.leadStaysText, what)
+                XCTAssertGreaterThan(shell.bannerGeneration, shown, "\(what): a banner says why")
+                XCTAssertEqual(shell.banner?.message, NiruxShellView.leadStaysText, what)
                 XCTAssertFalse(workspace.isClosing, what)
                 XCTAssertEqual(workspace.openColumns.count, columns, what)
                 XCTAssertTrue(workspace.columns.contains { $0 === claude }, what)
@@ -61,7 +61,7 @@ final class LeadStaysOpenFlowTests: XCTestCase {
             XCTAssertEqual(shell.leadMissionParent(inSpace: lead.space)?.agentUUID, lead.agentUUID, "no Claude runs: its Claude column")
             lead.workspace.focusedIndex = 1
             shell.closeActiveColumn()
-            XCTAssertEqual(shell.toast?.message, NiruxShellView.leadStaysText)
+            XCTAssertEqual(shell.banner?.message, NiruxShellView.leadStaysText)
             XCTAssertTrue(lead.workspace.columns.contains { $0 === claude })
 
             shell.saveState()

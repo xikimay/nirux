@@ -55,14 +55,41 @@ struct ClaudePromptScreen: Equatable {
 /// would hide or take what is typed there.
 struct ClaudePromptBox {
     private let rows: ArraySlice<Substring>
+    private let width: Int
 
     init?(_ screen: String) {
         let (rows, rules) = ClaudePromptScreen.rows(of: screen)
         guard rules.count == 2 else { return nil }
+        width = Self.cells(rows[rules[0]].trimmingCharacters(in: .whitespaces))
         self.rows = rows[(rules[0] + 1)..<rules[1]]
     }
 
     var isEmpty: Bool { rows.count == 1 && Self.unspaced(rows.joined()) == "❯" }
+
+    /// What it holds, its wrapped rows joined; nil when it shows part of it
+    /// only (too tall, or a mark in place of a long paste or a picture), or
+    /// Claude's hint that messages wait elsewhere.
+    var text: String? {
+        guard rows.first?.hasPrefix("❯") == true,
+              rows.joined().firstMatch(of: #/\[(Image|Pasted text) #\d+|^❯\sPress up to edit queued messages\s*$/#) == nil else { return nil }
+        let lines = rows.map { $0.dropFirst(2).replacing(#/\s+$/#, with: "") }
+        return zip(lines, lines.dropFirst()).reduce(String(lines[0])) { $0 + separator(after: $1.0, before: $1.1) + $1.1 }
+    }
+
+    /// Claude Code 2.1.358 wraps two cells short of its rule: at a word, or
+    /// inside one longer than a row.
+    private func separator(after row: Substring, before next: Substring) -> String {
+        let room = width - 4, used = Self.cells(row)
+        let word = next.prefix { !$0.isWhitespace }
+        guard !word.isEmpty, used + 1 + Self.cells(word) > room else { return "\n" }
+        let last = row.split(whereSeparator: \.isWhitespace).last ?? ""
+        return used + Self.cells(word.prefix(1)) > room && Self.cells(last) + Self.cells(word) > room ? "" : " "
+    }
+
+    /// The columns `text` takes on screen: an ideograph or an emoji takes two.
+    private static func cells(_ text: some StringProtocol) -> Int {
+        text.reduce(0) { $0 + (String($1).range(of: #"[\p{ea=W}\p{ea=F}\x{FE0F}]"#, options: .regularExpression) == nil ? 1 : 2) }
+    }
 
     /// Whether it holds `text`, pasted there, and nothing else, as Claude Code
     /// shows it: wrapped anywhere, its last rows only when too tall, a mark in

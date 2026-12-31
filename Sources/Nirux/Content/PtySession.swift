@@ -1572,18 +1572,16 @@ final class PtySession: @unchecked Sendable {
     /// they stay on screen until it restarts.
     var leftDraft: Bool { state.exitedWithDraft || hasPromptDraft }
 
-    var shellInterruptKeyName: String? {
-        guard let byte = state.shellInterruptByte else { return nil }
-        switch byte {
-        case 1...31: return "Control-" + String(UnicodeScalar(byte + 64))
-        case 127: return "Delete"
-        case 32...126: return String(UnicodeScalar(byte))
-        default: return nil
-        }
-    }
+    /// A command may be typed at its shell and not run.
+    var mayHoldCommand: Bool { hasPromptDraft && state.machine.mayHoldCommand }
 
-    var shellHasDraft: Bool {
-        hasPromptDraft && state.machine.lastDraftInputAt > state.shellInterruptAt
+    /// What ending `front` loses from its prompt: as Claude's box shows it,
+    /// else as the keys typed there may have left it.
+    func unsentText(at front: ForegroundProcess?) -> UnsentText? {
+        guard hasPromptDraft else { return nil }
+        guard front?.interactiveAgent == .claude, terminalSession.pendingOutputByteCount == 0, let box = claudePromptBox
+        else { return state.machine.mayHoldText ? .unread : nil }
+        return box.isEmpty ? nil : box.text.map(UnsentText.read) ?? .unread
     }
 
     var taskResumeDraft: TimeInterval? {
@@ -1919,14 +1917,6 @@ private final class PtyState: @unchecked Sendable {
     /// an old URL — at most one proposal per port, and only if listening.
     private var hasTypedInput = false
     var exitedWithDraft = false
-    private(set) var shellInterruptAt: TimeInterval = 0
-
-    var shellInterruptByte: UInt8? {
-        var settings = termios()
-        guard ptyFd >= 0, tcgetattr(ptyFd, &settings) == 0, settings.c_lflag & tcflag_t(ISIG) != 0 else { return nil }
-        let byte = withUnsafeBytes(of: settings.c_cc) { $0[Int(VINTR)] }
-        return Int(byte) == fpathconf(ptyFd, _PC_VDISABLE) ? nil : byte
-    }
 
     /// What tells a message the user typed from any other (`KeepRequest`).
     private(set) var typedInput = TypedInput(since: Date().timeIntervalSince1970)
@@ -1969,10 +1959,6 @@ private final class PtyState: @unchecked Sendable {
             typedInput.noteEnterByNirux()
         }
         machine.noteKeystroke(now: time, keys: data, byNirux: byNirux, sendsPaste: sendsPaste)
-        if data.count == 1, let byte = data.first, !byNirux, childPid > 0, byte == shellInterruptByte,
-           tcgetpgrp(ptyFd) == childPid, foregroundProcess(snapshot: ProcessSnapshot()).map({ Shell.isShell($0.name) }) == true {
-            shellInterruptAt = time.timeIntervalSince1970
-        }
         hasTypedInput = true
     }
 

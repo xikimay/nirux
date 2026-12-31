@@ -39,6 +39,11 @@ final class CloudHandoffFlowTests: XCTestCase {
             )
             XCTAssertTrue(closed.isError && closed.text.contains("runs on Nirux Cloud"), closed.text)
             XCTAssertTrue(FileManager.default.fileExists(atPath: task.cwd + "/notes.md"), "its folder stays")
+            // The user's close says why, and how to get it back.
+            harness.shell.requestCloseWorkspace(at: try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
+            XCTAssertFalse(task.isClosing)
+            XCTAssertEqual(harness.shell.banner?.message, "Nirux Cloud holds “\(task.title)”. Close it once it is back here.")
+            XCTAssertEqual(harness.shell.banner?.buttons.map(\.title), ["Resume Here"])
             XCTAssertTrue(menu(of: task, in: harness).contains("Resume Here"))
 
             // A relaunch keeps it online, its Claude stopped.

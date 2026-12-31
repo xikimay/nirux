@@ -9,13 +9,15 @@ final class WorkspaceClosePolicyTests: XCTestCase {
     }
 
     private func context(
-        workspaces: Int = 2,
+        isLast: Bool = false,
+        isStarting: Bool = false,
         columns: Int = 1,
         agents: [LiveAgent] = [],
         worktree: Bool = false
     ) -> WorkspaceClosePolicy.Context {
         WorkspaceClosePolicy.Context(
-            totalWorkspaceCount: workspaces,
+            isLast: isLast,
+            isStarting: isStarting,
             columnCount: columns,
             liveAgents: agents,
             isWorktreeBacked: worktree
@@ -29,14 +31,25 @@ final class WorkspaceClosePolicyTests: XCTestCase {
 
     // MARK: - Workspace
 
-    func testLastWorkspaceIsBlockedEvenWithLiveAgents() {
-        XCTAssertEqual(WorkspaceClosePolicy.decision(for: context(workspaces: 1)), .blocked)
+    func testTheLastOrAStartingWorkspaceClosesOnceConfirmed() {
         XCTAssertEqual(
-            WorkspaceClosePolicy.decision(for: context(workspaces: 1, columns: 3, agents: [agent(.claude, .working)])),
-            .blocked
+            details(WorkspaceClosePolicy.decision(for: context(isLast: true))),
+            ["Nirux keeps one workspace open: a new one opens in its place."]
         )
-        XCTAssertFalse(WorkspaceClosePolicy.canClose(totalWorkspaceCount: 1))
-        XCTAssertTrue(WorkspaceClosePolicy.canClose(totalWorkspaceCount: 2))
+        XCTAssertEqual(
+            details(WorkspaceClosePolicy.decision(for: context(isStarting: true))),
+            ["It is starting — closing it stops that. A worktree already made for it stays on disk."]
+        )
+    }
+
+    func testTextNotSentIsNamedForEachAgent() {
+        var (claude, codex) = (agent(.claude), agent(.codex, .working))
+        (claude.unsent, codex.unsent) = (.read("fix the date filter"), .unread)
+        XCTAssertEqual(details(WorkspaceClosePolicy.decision(for: context(agents: [claude, codex]))), [
+            "2 agents are running (Claude idle, Codex working) — closing the workspace ends their sessions. "
+                + "“fix the date filter”, left at Claude’s prompt and not sent, goes with it. "
+                + "Nirux can’t read Codex’s prompt: any text typed there and not sent goes with it."
+        ])
     }
 
     func testPlainSingleColumnWorkspaceClosesWithoutConfirmation() {
@@ -146,6 +159,5 @@ final class WorkspaceClosePolicyTests: XCTestCase {
         XCTAssertEqual(store.remainingWorkspaceCount, 2)
         store.workspaces[0].isClosing = true
         XCTAssertEqual(store.remainingWorkspaceCount, 1)
-        XCTAssertFalse(WorkspaceClosePolicy.canClose(totalWorkspaceCount: store.remainingWorkspaceCount))
     }
 }

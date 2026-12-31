@@ -65,7 +65,7 @@ final class ClaudePromptScreenTests: XCTestCase {
     }
 
     /// The forms Claude Code 2.1.353 gives a text pasted in its box.
-    func testTheBoxHoldsATextAsClaudeShowsIt() {
+    func testTheBoxHoldsATextAsClaudeShowsIt() throws {
         let long = "the river runs past the old mill and over the stones"
         let held: [(text: String, rows: [String])] = [
             ("MSG vérifié, ça marche — « oui »", ["❯ MSG vérifié, ça marche —", "  « oui »"]),
@@ -93,6 +93,18 @@ final class ClaudePromptScreenTests: XCTestCase {
         for (text, rows) in others {
             XCTAssertEqual(ClaudePromptBox(box(rows.joined(separator: "\n")))?.holds(text), false, "\(text.debugDescription) as \(rows)")
         }
+        // As Claude Code 2.1.358 wraps in a box 30 wide: at 26, inside a longer word only.
+        for (rows, text) in [
+            (["❯ one", "", "  three  "], "one\n\nthree"), (["❯ the river runs past", "  the old mill"], "the river runs past\nthe old mill"),
+            (["❯ the river runs past the", "  mill"], "the river runs past the mill"),
+            (["❯ see example.com/part1/part2", "  /part3/part4"], "see example.com/part1/part2/part3/part4"),
+            (["❯ 川の流れと古い水車と石の橋", "  と月"], "川の流れと古い水車と石の橋と月"), (["❯ 川の流れ", "  古い水車"], "川の流れ\n古い水車")
+        ] {
+            XCTAssertEqual(ClaudePromptBox(box(rows.joined(separator: "\n")))?.text, text)
+        }
+        XCTAssertNil(try XCTUnwrap(ClaudePromptBox(box("❯ [Pasted text #1 +11 lines] and more"))).text, "a mark, not the paste")
+        XCTAssertNil(try XCTUnwrap(ClaudePromptBox(box("  the old mill"))).text, "its first row out of sight")
+        XCTAssertNil(try XCTUnwrap(ClaudePromptBox(box("❯\u{A0}Press up to edit queued messages"))).text, "Claude's words")
         XCTAssertNil(ClaudePromptBox(box("❯ " + long, String(repeating: "─", count: 30), " ❯ 1. Yes")), "a menu under it")
         XCTAssertNil(ClaudePromptBox("❯ " + long), "no box")
     }
