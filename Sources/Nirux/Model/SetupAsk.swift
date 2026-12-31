@@ -215,6 +215,11 @@ extension SetupSetting {
 
     /// What it spends, sends off this Mac or can't take back.
     func warnings(_ value: Value, _ values: Values) -> [String] {
+        if value == .flag(true), let other = needs(values) { return ["Does nothing without “\(other)”."] + costs(value, values) }
+        return costs(value, values)
+    }
+
+    private func costs(_ value: Value, _ values: Values) -> [String] {
         if Self.modes.keys.contains(name) { return isNeverTicked(value) ? ["Commands run without asking you."] : [] }
         guard value != .flag(false) else { return [] }
         return switch name {

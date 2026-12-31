@@ -35,8 +35,9 @@ struct GivenRights: Codable, Equatable, Sendable {
 
     func has(_ right: MergeRight, inSpace id: String) -> Bool { spaces[id]?.contains(right.rawValue) == true }
 
+    /// One that doesn't count reads false: off, and still in the file. Nil is off everywhere.
     func counted(_ defaults: SpaceDefaults, inSpace id: String) -> SpaceDefaults {
-        defaults.mergeRights.filter { !has($0, inSpace: id) }.reduce(into: defaults) { $0[keyPath: $1.key] = nil }
+        defaults.mergeRights.filter { !has($0, inSpace: id) }.reduce(into: defaults) { $0[keyPath: $1.key] = false }
     }
 
     func setting(_ right: MergeRight, to given: Bool, inSpace id: String) -> GivenRights {
@@ -86,15 +87,16 @@ struct GivenRights: Codable, Equatable, Sendable {
 
         func save(_ rights: GivenRights) throws { try write(JSONEncoder().encode(rights)) }
 
-        /// As Nirux starts, before an agent runs. Nil: the record can't be read, so no right counts.
+        /// As Nirux starts, before an agent runs. Nil: the record can't be read, or the first one written, so no right
+        /// counts.
         func take(trusting files: () -> [String: SpaceDefaults]) -> GivenRights? {
             do {
                 if let rights = try load() { return rights }
                 let trusted = GivenRights(trusting: files())
-                do { try save(trusted) } catch { NiruxDebugLog.log("GivenRights: could not write the first record: \(error)") }
+                try save(trusted)
                 return trusted
             } catch {
-                NiruxDebugLog.log("GivenRights: could not read the record: \(error)")
+                NiruxDebugLog.log("GivenRights: no record: \(error)")
                 return nil
             }
         }

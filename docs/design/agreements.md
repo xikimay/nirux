@@ -95,9 +95,9 @@ A yes that stands serves the Lead's next `queue_merge` for the same versions, wi
 
 **One card for a space.** The same agent's next call replaces it, and it hears what is no longer asked. Another agent's call is refused while the first one lives.
 
-**The click** sets what is ticked through the functions Settings and Space Settings use, starts the Lead as its menu does, and shows on the agent's row with Undo. The steps left keep a card of their own. What can't be saved is said to the user and to the agent.
+**The click** sets what is ticked through the functions Settings and Space Settings use, starts the Lead as its menu does, and shows on the agent's row with Undo. The steps left keep a card of their own. What can't be saved is said to the user and to the agent. A setting that does nothing without another one is only asked with it, and only set with it. Once the task that asked is closed, the Lead's row has the card and the Undo.
 
-**While it waits**, Nirux compares it with the settings at each heartbeat. What is set or done leaves the card, and the agent hears it once. GitHub is done when `gh` has an account. The iPhone is done when the user's server lists a paired phone, which Nirux reads every 30 seconds while that line waits. After a relaunch the card is worded again from the catalogue: a line written into `asks.json` that isn't in it shows nowhere.
+**While it waits**, Nirux compares it with the settings at each heartbeat. What is set or done leaves the card, and the agent hears it once. GitHub is done when `gh` has an account. The iPhone is done when the user's server lists a paired phone, which Nirux reads every 30 seconds while that line waits. A server it can't reach isn't asked about. After a relaunch the card is worded again from the catalogue: a line written into `asks.json` that isn't in it shows nowhere.
 
 **Where there is no card.** Turning the team off, which closes the Lead and the Board and asks for itself; setup scripts, environment variables, the Nirux Cloud server and its token.
 
@@ -115,7 +115,7 @@ The record is one Keychain item (`com.xikimay.nirux.rights`, this Mac only), rea
 | a right set by another Mac's copy of the file, or by an older Nirux run since | one that clicks in Nirux, or changes the app itself |
 | the right of a deleted space whose folder comes back | the other settings of the file: modes, budgets, what goes to Nirux Cloud |
 
-When the Keychain can't be read, no right counts until the next launch that can, or until the user turns the switch on again. A right that can't be recorded isn't given, and Nirux says why. A copy of Nirux with a state folder of its own (a debug build, a test) keeps the record in a file beside its state, which protects nothing.
+When the record can't be read, or the first one written, no right counts until the next launch that can, or until the user turns the switch on again. A right that can't be recorded isn't given, and Nirux says why. One taken back leaves the file even when the record can't be changed. A copy of Nirux with a state folder of its own (a debug build, a test) keeps the record in a file beside its state, which protects nothing.
 
 ## Task starts and cleanups
 

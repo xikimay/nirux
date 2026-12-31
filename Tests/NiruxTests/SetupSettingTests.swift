@@ -50,6 +50,25 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertEqual(try apply(["leadStartsMergeQueue": false, "team": true, "taskBudget": 0], to: values { $0.space.taskBudget = 0 }).changed.map(\.name), [])
     }
 
+    /// In the file without counting, a merge right is off, and turning it off takes it out.
+    func testARightThatDoesntCountIsStillTakenOut() throws {
+        let change = try apply(["leadStartsMergeQueue": false], to: values { $0.space.leadStartsMergeQueue = false })
+        XCTAssertEqual(change.changed.map(\.name), ["leadStartsMergeQueue"])
+        XCTAssertNil(change.values.space.leadStartsMergeQueue)
+    }
+
+    /// Given alone, it would wait for the day the other one is on.
+    func testWhatDoesNothingAloneIsAskedWithTheOther() throws {
+        for (alone, other) in [("leadStartsMergeQueueWithoutLocalReview", "leadStartsMergeQueue"), ("cloudAgentProfiles", "cloudJournal")] {
+            let refused = try XCTUnwrap(refusal([alone: true], to: values()), alone)
+            XCTAssertTrue(refused.contains("\(alone) does nothing without “"), refused)
+            XCTAssertEqual(try asks([alone: true, other: true], to: values()).count, 2)
+            let card = SetupAsk(settings: [.init(name: alone, value: .flag(true))]).card(.init(values: values()), inSpace: "acme")
+            XCTAssertTrue(card.lines.first?.warnings.first?.hasPrefix("Does nothing without “") == true, "\(card.lines)")
+        }
+        XCTAssertEqual(try asks(["cloudAgentProfiles": true], to: values { $0.app.showsAllSpacesInCloud = true }).count, 1)
+    }
+
     func testAModeOnlyGoesToOneThatAsksMore() throws {
         let bypass = values { $0.app.claudeLaunchMode = .bypassPermissions }
         let stricter = try apply(["claudeLaunchMode": "acceptEdits"], to: bypass)

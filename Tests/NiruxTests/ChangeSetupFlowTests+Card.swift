@@ -175,6 +175,12 @@ extension ChangeSetupFlowTests {
             devices.withLock {
                 $0 = #"[{"id": "dev_0123456789", "state": "approved", "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:05:00Z"}]"#
             }
+            let paired = shell.sideEffects.cloudTransport
+            shell.sideEffects.cloudTransport = { _ in throw URLError(.notConnectedToInternet) }
+            shell.setupPhone = SetupPhone()
+            let offline = try change(["user_steps": ["iphone"]], from: task, harness)
+            XCTAssertTrue(offline.isError && offline.text.hasPrefix("Not asked: Pair your iPhone."), offline.text)
+            shell.sideEffects.cloudTransport = paired
             shell.setupPhone.readAt = nil
             harness.waitUntil("the phone read on the server") {
                 shell.followAsks()
@@ -182,6 +188,51 @@ extension ChangeSetupFlowTests {
             }
             let done = try change(["user_steps": ["iphone"]], from: task, harness)
             XCTAssertEqual(done.text, "Done already: Pair your iPhone.\n")
+        }
+    }
+
+    /// Ticked without the right it adds to, it isn't given.
+    func testARightThatDoesNothingAloneIsntGivenAlone() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            _ = try change(["settings": ["leadStartsMergeQueue": true, "leadStartsMergeQueueWithoutLocalReview": true, "dayPlan": true]], from: task, harness)
+            let view = try harness.openAskCard()
+            view.askLines.boxes["leadStartsMergeQueueWithoutLocalReview=true"]?.performClick(nil)
+            view.answerButtons[.ask(.yes)]?.performClick(nil)
+            XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).mergeRights, [])
+            XCTAssertTrue(shell.spaceDefaults(lead.space).plansTheDay)
+            let heard = try XCTUnwrap(news(shell).last)
+            XCTAssertTrue(heard.contains("“Allow without local code review” does nothing without “Allow Lead to start the merge queue”."), heard)
+        }
+    }
+
+    /// Its task closed, the card is on the Lead's row, and so is its Undo.
+    func testTheLeadsRowHasTheUndoOfAClosedTask() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            _ = try change(["settings": ["dayPlan": true]], from: task, harness)
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task.0 }))
+            harness.waitUntil("the task closed") { !shell.workspaces.contains { $0 === task.0 } }
+            try answer(.yes, shell)
+            XCTAssertTrue(shell.spaceDefaults(lead.space).plansTheDay)
+            shell.undoSetupChange(try XCTUnwrap(row(of: lead.workspace, shell)).id, workspaceID: lead.workspace.id)
+            XCTAssertFalse(shell.spaceDefaults(lead.space).plansTheDay)
+        }
+    }
+
+    /// The steps' own card can't be written: the agent isn't told that one waits.
+    func testStepsThatLoseTheirCardAreSaid() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.generateTaskNames = false })
+            _ = try change(["settings": ["generateTaskNames": true], "user_steps": ["github"]], from: task, harness)
+            let folder = try XCTUnwrap(AskStore(spaceID: lead.space)).fileURL.deletingLastPathComponent().path
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+            shell.onSettingsSaved = { _, _ in try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder) }
+            try answer(.yes, shell)
+            XCTAssertEqual(shell.askRequests, [])
+            let heard = try XCTUnwrap(news(shell).last)
+            XCTAssertTrue(heard.contains("couldn’t keep a card for it: Sign in to GitHub."), heard)
         }
     }
 
@@ -256,10 +307,28 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(store.load().defaults.mergeRights, [.leadStartsQueue, .tasksQueue], "it stays as it was found")
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
 
+            let off = try change(["settings": ["tasksQueuePullRequests": false]], from: task, harness)
+            XCTAssertTrue(off.text.hasPrefix("Set:\n- Allow tasks to queue their own pull request: off"), off.text)
+            XCTAssertEqual(store.load().defaults.mergeRights, [.leadStartsQueue])
+
             pane.startsMergeQueueSwitch.state = .on
             XCTAssertTrue(pane.startsMergeQueueSwitch.sendAction(pane.startsMergeQueueSwitch.action, to: pane.startsMergeQueueSwitch.target))
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
             XCTAssertEqual(shell.rightsStore.take { [:] }, shell.givenRights, "the next launch has it")
+        }
+    }
+
+    /// The record can't be read at launch, then the space's file can't be written: the right that wasn't given isn't recorded.
+    func testARightThatCouldntBeSavedIsntRecorded() throws {
+        try withTask { harness, lead, _ in
+            let shell = harness.shell
+            let folder = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)).fileURL.deletingLastPathComponent().path
+            shell.givenRights = nil
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+            let problem = shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+            XCTAssertNotNil(problem)
+            XCTAssertEqual(try shell.rightsStore.load()?.has(.leadStartsQueue, inSpace: lead.space), false)
         }
     }
 }

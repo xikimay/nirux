@@ -97,7 +97,7 @@ extension NiruxShellView {
     }
 
     /// Where it shows: at the agent that asked, else at its space's Lead.
-    private func askPlace(of asker: Ask.Asker, inSpace spaceID: String) -> (workspace: WorkspaceState, columnIndex: Int, column: ColumnState)? {
+    func askPlace(of asker: Ask.Asker, inSpace spaceID: String) -> (workspace: WorkspaceState, columnIndex: Int, column: ColumnState)? {
         liveColumn { $0.agentUUID == asker.agentUUID } ?? leadWorkspace(inSpace: spaceID).flatMap { lead in
             let terminal = lead.leadTerminal ?? lead.columns.first { $0.agentUUID != nil }
             return liveColumn { $0 === terminal }

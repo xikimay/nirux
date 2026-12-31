@@ -2,9 +2,9 @@ import AppKit
 
 // MARK: - The card of change_setup (SetupAsk)
 
-/// Whether the user's server lists a paired iPhone, as last read.
+/// Whether the user's server lists a paired iPhone, as last read. Nil: not read yet.
 struct SetupPhone {
-    var isPaired = false
+    var isPaired: Bool?
     var readAt: TimeInterval?
 }
 
@@ -64,15 +64,18 @@ extension NiruxShellView {
         SetupAsk.State(
             values: setupValues(ofSpace: spaceID),
             gitHub: steps.contains(.gitHub) ? sideEffects.gitHubStatus(sideEffects.homeDirectory()) : .signedOut,
-            hasPhone: setupPhone.isPaired
+            hasPhone: setupPhone.isPaired == true
         )
     }
 
     func readSetupPhone() async {
         setupPhone.readAt = Date().timeIntervalSince1970
-        guard let server = Self.currentCloudServer(), let client = try? cloudClient(for: server), let devices = try? await client.devices()
-        else { return setupPhone.isPaired = false }
-        setupPhone.isPaired = !Self.leadPhones(devices).isEmpty
+        do {
+            guard let client = try Self.currentCloudServer().flatMap({ try cloudClient(for: $0) }) else { return setupPhone.isPaired = false }
+            setupPhone.isPaired = !Self.leadPhones(try await client.devices()).isEmpty
+        } catch {
+            NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
+        }
     }
 
     // MARK: While it waits
@@ -114,27 +117,42 @@ extension NiruxShellView {
     /// Sets what is ticked, as Settings does. The steps left stay on a card of their own.
     private func setupAnswered(_ ask: Ask) {
         guard ask.end == .agreed, let spaceID = asks.space(of: ask.id) else { return }
-        let agreed = SetupAsk(ask, ask.yes ?? [], inSpace: spaceID), all = SetupAsk(ask, inSpace: spaceID)
+        let ticked = SetupAsk(ask, ask.yes ?? [], inSpace: spaceID), all = SetupAsk(ask, inSpace: spaceID)
         let known = SetupSetting.named(inSpace: spaceID), before = setupValues(ofSpace: spaceID)
-        let after = agreed.settings.reduce(into: before) { known[$1.name]?.set($1.value, &$0) }
-        let (saved, problem) = save(agreed.settings.compactMap { known[$0.name] }, from: after, inSpace: spaceID)
-        let caller = workspaces.first { $0.id == ask.asker.workspaceID && !$0.isClosing }
-        if let caller, !saved.isEmpty { note(saved, before: before, after: after, inSpace: spaceID, by: caller) }
-        if let problem { showToast("Not everything was set: \(problem)", tone: .error) }
+        func setting(_ asked: [SetupAsk.Setting]) -> SetupSetting.Values { asked.reduce(into: before) { known[$1.name]?.set($1.value, &$0) } }
+        let wanted = setting(ticked.settings), idle = ticked.settings.filter { $0.value == .flag(true) && known[$0.name]?.needs(wanted) != nil }
+        let agreed = ticked.settings.filter { !idle.contains($0) }, after = setting(agreed)
+        let (saved, stopped) = save(agreed.compactMap { known[$0.name] }, from: after, inSpace: spaceID)
+        let alone = idle.compactMap { asked in
+            known[asked.name].flatMap { setting in setting.needs(wanted).map { "“\(setting.title)” does nothing without “\($0)”." } }
+        }
+        let problem = (alone + [stopped].compactMap(\.self)).joined(separator: " ")
+        if !saved.isEmpty {
+            if let row = askPlace(of: ask.asker, inSpace: spaceID)?.workspace {
+                note(saved, before: before, after: after, inSpace: spaceID, by: row)
+            } else {
+                showToast("It is set. The task that asked is closed, so there is no Undo: change it back in Settings.")
+            }
+        }
+        if !problem.isEmpty { showToast("Not everything was set: \(problem)", tone: .error) }
 
-        let steps = SetupAsk(steps: all.steps), unticked = SetupAsk(settings: all.settings).subtracting(agreed).titles(inSpace: spaceID)
-        let news = [
-            saved.isEmpty ? nil : "The user agreed on the card, and Nirux set: \(saved.map { $0.line(after) }.joined(separator: "; ")).",
-            problem.map { "The rest of what they agreed to isn’t set: \($0)" },
-            unticked.isEmpty ? nil : "They left out: \(unticked.joined(separator: "; ")). Don’t bring it up again unless they do.",
-            steps.isEmpty ? nil : "Still theirs to do, on a card: \(steps.titles(inSpace: spaceID).joined(separator: "; ")). A line comes once it is done.",
-        ].compactMap(\.self).joined(separator: " ")
+        let steps = SetupAsk(steps: all.steps), stepTitles = steps.titles(inSpace: spaceID).joined(separator: "; ")
+        let unticked = SetupAsk(settings: all.settings).subtracting(ticked).titles(inSpace: spaceID)
+        func news(stepsWait: Bool) -> String {
+            [
+                saved.isEmpty ? nil : "The user agreed on the card, and Nirux set: \(saved.map { $0.line(after) }.joined(separator: "; ")).",
+                problem.isEmpty ? nil : "The rest of what they agreed to isn’t set: \(problem)",
+                unticked.isEmpty ? nil : "They left out: \(unticked.joined(separator: "; ")). Don’t bring it up again unless they do.",
+                steps.isEmpty ? nil : stepsWait ? "Still theirs to do, on a card: \(stepTitles). A line comes once it is done."
+                    : "Still theirs to do, but Nirux couldn’t keep a card for it: \(stepTitles).",
+            ].compactMap(\.self).joined(separator: " ")
+        }
         if !steps.isEmpty {
-            asks.news[ask.id] = news
+            asks.news[ask.id] = news(stepsWait: true)
             let card = steps.card(setupState(ofSpace: spaceID, for: steps.steps), inSpace: spaceID)
             if case .asked = openAsk(card, by: ask.asker, inSpace: spaceID, again: true, following: ask.id) { return }
         }
-        settleAsk(ask, saying: news)
+        settleAsk(ask, saying: news(stepsWait: false))
     }
 
     /// From the ask alone: a refusal, or what a quit cut short.

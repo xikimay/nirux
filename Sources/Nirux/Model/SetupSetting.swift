@@ -84,6 +84,13 @@ struct SetupSetting {
     private let fields: [Field]
     /// The setting that decides in its place, when one does.
     private var decidedBy: (Values) -> String? = { _ in nil }
+    /// The setting it does nothing without, while that one is off.
+    private(set) var needs: (Values) -> String? = { _ in nil }
+
+    /// Off, and still in the space's file (`GivenRights.counted`): off again takes it out.
+    private func isLeftInTheFile(_ values: Values) -> Bool {
+        MergeRight(rawValue: name).map { values.space[keyPath: $0.key] == false } ?? false
+    }
 
     func isSame(_ one: Values, _ other: Values) -> Bool { value(one) == value(other) }
 
@@ -135,7 +142,7 @@ extension SetupSetting {
                 refusals.append("\(name) does nothing while \(other) is on: turning that one off is the user's click.")
                 continue
             }
-            if value == setting.value(values) {
+            if value == setting.value(values), !(value == .flag(false) && setting.isLeftInTheFile(values)) {
                 already.append(setting)
             } else if setting.allows(value, values), !proposed.contains(name) {
                 setting.set(value, &after)
@@ -145,6 +152,10 @@ extension SetupSetting {
             } else {
                 refusals.append("\(name) to \(value.json) is the user's click: “\(setting.title)” in \(setting.place.rawValue).")
             }
+        }
+        let wanted = asks.reduce(into: after) { known[$1.name]?.set($1.value, &$0) }
+        refusals += asks.compactMap { asked in
+            known[asked.name]?.needs(wanted).map { "\(asked.name) does nothing without “\($0)”: ask for both, or for neither." }
         }
         guard refusals.isEmpty else {
             return .failure(.init(message: "Nothing was changed.\n" + refusals.map { "- " + $0 }.joined(separator: "\n")
@@ -209,7 +220,7 @@ extension SetupSetting {
             space(\.space.leadStartsMergeQueue, .leadStartsMergeQueue, "Allow Lead to start the merge queue", .lead, byDefault: false, .agentTo(false)),
             space(
                 \.space.leadStartsMergeQueueWithoutLocalReview, .leadStartsMergeQueueWithoutLocalReview, "Allow without local code review", .lead,
-                byDefault: false, .agentTo(false)
+                byDefault: false, .agentTo(false), needs: { $0.space.leadStartsMergeQueue == true ? nil : "Allow Lead to start the merge queue" }
             ),
             space(
                 \.space.tasksQueuePullRequests, .tasksQueuePullRequests, "Allow tasks to queue their own pull request", .lead,
@@ -243,7 +254,10 @@ extension SetupSetting {
                 fields: [field(\.space.cloudAgentProfiles), field(\.space.cloudLeadProfileID)],
                 decidedBy: { $0.app.showsAllSpacesInCloud ? "“Show all my spaces” in Settings › Nirux Cloud" : nil }
             ),
-            space(\.space.cloudAgentProfiles, .cloudAgentProfiles, "Show agent profiles on iPhone", .defaults, byDefault: false, .agentTo(false)),
+            space(
+                \.space.cloudAgentProfiles, .cloudAgentProfiles, "Show agent profiles on iPhone", .defaults, byDefault: false, .agentTo(false),
+                needs: { $0.app.showsAllSpacesInCloud || $0.space.showsTasksInCloud ? nil : "Show tasks in Nirux Cloud" }
+            ),
             space(
                 \.space.claudeTrustsRepositories, .claudeTrustsRepositories, "Trust this space’s repositories in auto mode", .safety,
                 byDefault: ClaudeSpaceSettings.Part.trustRepositories.isOnByDefault, .agentTo(false)
@@ -291,9 +305,9 @@ extension SetupSetting {
     private static func space(
         _ path: WritableKeyPath<Values, Bool?>, _ key: SpaceDefaults.CodingKeys, _ title: String, _ place: Place,
         byDefault: Bool, _ mover: Mover, clearing: @escaping (inout SpaceDefaults) -> Void = { _ in }, fields: [Field] = [],
-        decidedBy: @escaping (Values) -> String? = { _ in nil }
+        decidedBy: @escaping (Values) -> String? = { _ in nil }, needs: @escaping (Values) -> String? = { _ in nil }
     ) -> SetupSetting {
-        flag(path, key.rawValue, title, place, byDefault: byDefault, mover, clearing: clearing, fields: fields, decidedBy: decidedBy)
+        flag(path, key.rawValue, title, place, byDefault: byDefault, mover, clearing: clearing, fields: fields, decidedBy: decidedBy, needs: needs)
     }
 
     /// Nothing is written for the default. `clearing`: what goes with it
@@ -301,7 +315,7 @@ extension SetupSetting {
     private static func flag(
         _ path: WritableKeyPath<Values, Bool?>, _ name: String, _ title: String, _ place: Place, byDefault: Bool, _ mover: Mover,
         clearing: @escaping (inout SpaceDefaults) -> Void = { _ in }, fields: [Field] = [],
-        decidedBy: @escaping (Values) -> String? = { _ in nil }
+        decidedBy: @escaping (Values) -> String? = { _ in nil }, needs: @escaping (Values) -> String? = { _ in nil }
     ) -> SetupSetting {
         SetupSetting(
             name: name, title: title, place: place, choices: [.flag(true), .flag(false)],
@@ -310,7 +324,7 @@ extension SetupSetting {
                 values[keyPath: path] = value == .flag(byDefault) ? nil : value == .flag(true)
                 if value == .flag(false) { clearing(&values.space) }
             },
-            fields: [field(path)] + fields, decidedBy: decidedBy
+            fields: [field(path)] + fields, decidedBy: decidedBy, needs: needs
         )
     }
 

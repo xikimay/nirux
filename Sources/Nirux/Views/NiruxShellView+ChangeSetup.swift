@@ -64,10 +64,14 @@ extension NiruxShellView {
         case .failure(let problem): return answer(problem.message, true)
         case .success(let asked): change = asked
         }
+        let isUnread = asked.steps.contains(.iPhone) && setupPhone.isPaired == nil
+        let steps = asked.steps.filter { !(isUnread && $0 == .iPhone) }
         let said = [
+            isUnread ? ("Not asked: \(SetupAsk.Step.iPhone.title). Nirux couldn’t reach their Nirux Cloud server to see whether one is paired. "
+                + "Call again later.", true) : nil,
             change.already.isEmpty ? nil : ("Set so already: \(change.already.map { $0.line(before) }.joined(separator: "; ")).", false),
             change.changed.isEmpty ? nil : setNow(change, from: before, by: caller, in: space),
-            openSetupAsk(SetupAsk(settings: change.asks, steps: asked.steps), for: request, inSpace: space.id, again: asked.asksAgain),
+            openSetupAsk(SetupAsk(settings: change.asks, steps: steps), for: request, inSpace: space.id, again: asked.asksAgain),
         ].compactMap(\.self)
         answer(said.map(\.text).joined(separator: "\n\n"), said.contains(where: \.isError))
     }

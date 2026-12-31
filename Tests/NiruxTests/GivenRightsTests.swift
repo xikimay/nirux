@@ -6,11 +6,12 @@ final class GivenRightsTests: XCTestCase {
     private final class Record {
         var data: Data?
         var isLocked = false
+        var takesWrites = true
 
         var store: GivenRights.Store {
             GivenRights.Store(
                 read: { if self.isLocked { throw CocoaError(.fileReadNoPermission) }; return self.data },
-                write: { if self.isLocked { throw CocoaError(.fileWriteNoPermission) }; self.data = $0 }
+                write: { if self.isLocked || !self.takesWrites { throw CocoaError(.fileWriteNoPermission) }; self.data = $0 }
             )
         }
     }
@@ -39,6 +40,11 @@ final class GivenRightsTests: XCTestCase {
         let garbled = Record()
         garbled.data = Data("{".utf8)
         XCTAssertEqual(garbled.store.take { ["acme": self.given] }, GivenRights())
+        let full = Record()
+        full.takesWrites = false
+        XCTAssertNil(full.store.take { ["acme": self.given] }, "trusted at each launch else")
+        full.takesWrites = true
+        XCTAssertEqual(full.store.take { ["acme": self.given] }?.counted(given, inSpace: "acme"), given, "the update still keeps them")
     }
 
     func testEachRightIsGivenAndTakenBackByItself() {
