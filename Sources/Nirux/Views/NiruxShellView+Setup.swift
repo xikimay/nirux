@@ -61,8 +61,8 @@ extension NiruxShellView {
         let hasLead = leadWorkspace(inSpace: space.id) != nil
         let keptAgents = workspaces.filter { $0.profileID == space.id && $0.isResident && !$0.isClosing && !$0.isInactive }.map(\.title)
         let checklist = currentOnboardingChecklist()
-        let defaults = SpaceDefaultsStore(spaceID: space.id)?.load(), counted = counted(defaults?.defaults ?? SpaceDefaults(), inSpace: space.id)
-        let uncountedRights = defaults.flatMap { uncountedRights(in: $0.defaults, ofSpace: space.id) }
+        let defaults = SpaceDefaultsStore(spaceID: space.id)?.load(), counted = self.counted(defaults?.defaults ?? SpaceDefaults(), inSpace: space.id)
+        let uncountedRights = defaults.flatMap { self.uncountedRights(in: $0.defaults, ofSpace: space.id) }
         let asked = (try? askBook(ofSpace: space.id))?.open.filter { $0.subject.kind == SetupAsk.kind }
             .flatMap { SetupAsk($0, inSpace: space.id).titles(inSpace: space.id) } ?? []
         Self.offMain({
