@@ -203,6 +203,12 @@ extension ChangeSetupFlowTests {
                 let answer = try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil))
                 return (Data(devices.withLock { $0 }.utf8), answer)
             }
+            let token = shell.sideEffects.cloudToken
+            shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadNoPermission) }
+            let unread = try change(["user_steps": ["iphone"]], from: task, harness)
+            XCTAssertTrue(unread.isError && unread.text.contains("So it isn’t asked for"), unread.text)
+            XCTAssertEqual(shell.askRequests, [])
+            shell.sideEffects.cloudToken = token
             XCTAssertFalse(try change(["user_steps": ["iphone"]], from: task, harness).isError)
             XCTAssertEqual(try card(shell).lines.map(\.button), ["Pair iPhone…"])
             shell.setupPhone.readAt = nil
@@ -210,10 +216,10 @@ extension ChangeSetupFlowTests {
             XCTAssertTrue(shell.setupPhone.isReading, "one reading for the cards of every space")
             harness.waitUntil("the phones read again") { shell.setupPhone.readAt != nil }
             XCTAssertEqual(reads.withLock { $0 }, 1, "the Keychain once, however long the card waits")
-            let token = shell.sideEffects.cloudToken
             shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadNoPermission) }
-            let locked = try change(["user_steps": ["iphone"]], from: task, harness)
-            XCTAssertTrue(locked.isError && locked.text.contains("The Keychain didn’t give Nirux the server’s token"), locked.text)
+            let locked = try change(["settings": ["dayPlan": true], "user_steps": ["iphone"]], from: task, harness)
+            XCTAssertTrue(locked.text.contains("The Keychain didn’t give Nirux the server’s token"), locked.text)
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["dayPlan=true", "step:iphone"], "unread for now, the step stays on its card")
             shell.setupPhone.readAt = Date().timeIntervalSince1970 - 60
             shell.followAsks()
             XCTAssertFalse(shell.setupPhone.isReading, "the Keychain said no a minute ago")
@@ -251,7 +257,7 @@ extension ChangeSetupFlowTests {
             let paired = shell.sideEffects.cloudTransport
             shell.sideEffects.cloudTransport = { _ in throw URLError(.notConnectedToInternet) }
             let offline = try change(["user_steps": ["iphone"]], from: task, harness)
-            XCTAssertTrue(offline.isError && offline.text.contains("Nirux couldn’t reach their Nirux Cloud server."), offline.text)
+            XCTAssertTrue(offline.text.contains("Nirux couldn’t reach their Nirux Cloud server."), offline.text)
             let known = reads.withLock { $0 }
             shell.setupPhone.readAt = nil
             shell.followAsks()

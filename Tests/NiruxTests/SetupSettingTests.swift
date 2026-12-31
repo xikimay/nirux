@@ -160,6 +160,8 @@ final class SetupSettingTests: XCTestCase {
         let bare = SetupAsk(settings: [.init(name: "claudeDeniesIrreversible", value: .flag(false))]).card(state, inSpace: "acme")
         XCTAssertEqual(bare.lines.map(\.startsTicked), [false])
         XCTAssertEqual(bare.lines.first?.warnings, ["What such a command loses or gives away can’t be undone."])
+        let unboxed = SetupAsk(settings: [.init(name: "claudeSandbox", value: .flag(false))]).card(state, inSpace: "acme")
+        XCTAssertEqual(unboxed.lines.first?.warnings, ["Commands can then use the network and write outside their folder."])
         XCTAssertEqual(auto.card(state, inSpace: "acme").lines.first?.warnings, ["Commands that Claude Code finds safe run without asking you."])
     }
 

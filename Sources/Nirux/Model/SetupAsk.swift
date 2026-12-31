@@ -214,7 +214,7 @@ extension SetupSetting {
             "Claude Code no longer refuses common commands on .env files, ~/.ssh or Git history that could lose work."
         case (Key.claudeSandbox.rawValue, .flag(true)):
             "Commands can’t use the network or write outside their folder."
-        case (Key.claudeSandbox.rawValue, _): "Commands reach the network and your files as Claude Code’s permissions allow."
+        case (Key.claudeSandbox.rawValue, _): "Claude Code’s permissions alone decide what a command may do."
         case (Key.keepsConversations.rawValue, .flag(true)):
             "Nirux keeps a copy of each conversation started here for a year, on this Mac. Claude Code deletes them after 30 days."
         case (Key.taskBudget.rawValue, .number(0)): "A task no longer warns, whatever it spends."
@@ -236,7 +236,8 @@ extension SetupSetting {
                 : value == .word("auto") ? ["Commands that \(agent) finds safe run without asking you."] : []
         }
         guard value != .flag(false) else {
-            return name == Key.claudeDeniesIrreversible.rawValue ? ["What such a command loses or gives away can’t be undone."] : []
+            return name == Key.claudeDeniesIrreversible.rawValue ? ["What such a command loses or gives away can’t be undone."]
+                : name == Key.claudeSandbox.rawValue ? ["Commands can then use the network and write outside their folder."] : []
         }
         return switch name {
         case "alertOnlyWhenClaudeAsks", "showTurnStatus", "triageCIFailures", "generateTaskNames": ["Uses your Claude plan."]

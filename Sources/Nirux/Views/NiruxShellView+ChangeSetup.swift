@@ -65,10 +65,12 @@ extension NiruxShellView {
         case .success(let asked): change = asked
         }
         let isUnread = asked.steps.contains(.iPhone) && setupPhone.isPaired == nil
-        let steps = asked.steps.filter { !(isUnread && $0 == .iPhone) }
-        let said = [
-            isUnread ? ("Not asked: \(SetupAsk.Step.iPhone.title). Nirux can’t see whether one is paired. \(setupPhone.problem ?? "Its server changed just now.") "
-                + "Call again once that is over.", true) : nil,
+        // Its card asks for it already: it stays there.
+        let isAsked = (try? askBook(ofSpace: space.id))?.shown.contains { $0.ask.lines.contains(SetupAsk.Step.iPhone.line) } == true
+        let steps = asked.steps.filter { !isUnread || isAsked || $0 != .iPhone }
+        let said: [(text: String, isError: Bool)] = [
+            isUnread ? ("Nirux can’t see whether an iPhone is paired. \(setupPhone.problem ?? "Its server changed just now.") "
+                + (isAsked ? "The card still asks for it." : "So it isn’t asked for: call again once that is over."), !isAsked) : nil,
             change.already.isEmpty ? nil : ("Set so already: \(change.already.map { $0.line(before) }.joined(separator: "; ")).", false),
             change.changed.isEmpty ? nil : setNow(change, from: before, by: caller, in: space),
             openSetupAsk(SetupAsk(settings: change.asks, steps: steps), for: request, inSpace: space.id, again: asked.asksAgain),
