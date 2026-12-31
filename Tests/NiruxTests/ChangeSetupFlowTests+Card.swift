@@ -280,6 +280,22 @@ extension ChangeSetupFlowTests {
         }
     }
 
+    /// Each reading may have macOS ask the user for the token.
+    func testCallsShareOneReadingOfThePhones() throws {
+        try withTask { harness, _, _ in
+            let shell = harness.shell, reads = OSAllocatedUnfairLock(initialState: 0)
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = "https://cloud.example.com" })
+            shell.sideEffects.cloudToken = { _ in reads.withLock { $0 += 1 }; throw CocoaError(.fileReadNoPermission) }
+            for round in 1...2 {
+                let calls = [shell.readSetupPhone(), shell.readSetupPhone()]
+                var ended = 0
+                for call in calls { Task { await call.value; ended += 1 } }
+                harness.waitUntil("both") { ended == calls.count }
+                XCTAssertEqual(reads.withLock { $0 }, round)
+            }
+        }
+    }
+
     /// Another server saved while the first one answers: its phones say nothing of the new one's.
     func testTheServerBeforeSaysNothingOfTheNewOne() throws {
         try withTask { harness, _, _ in
@@ -297,7 +313,7 @@ extension ChangeSetupFlowTests {
             }
             var isOver = false
             Task {
-                await shell.readSetupPhone()
+                await shell.readSetupPhone().value
                 isOver = true
             }
             harness.waitUntil("the first server asked") { gate.withLock { $0.isAsked } }
@@ -562,7 +578,7 @@ extension ChangeSetupFlowTests {
             try FileManager.default.removeItem(atPath: harness.root + "/rights/given-rights.json")
             shell.givenRights = nil
             try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
-            XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true })
+            _ = try shell.rightsRecord()
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
             let read = SpaceDefaultsStore.defaults(forSpace: lead.space)
             XCTAssertTrue(shell.uncountedRights(in: read, ofSpace: lead.space)?.contains("couldn’t read defaults.json at its update") == true)
@@ -601,14 +617,13 @@ extension ChangeSetupFlowTests {
             harness.waitUntil("as Space Settings says") { shell.spaceSettings?.lead.model.uncountedRights == nil }
 
             // Refused, then allowed, during one click: it may not write what it couldn't read.
-            let record = harness.root + "/rights/given-rights.json"
+            let kept = shell.rightsStore, reads = OSAllocatedUnfairLock(initialState: 0)
             shell.givenRights = nil
-            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: record)
-            let problem = shell.changeSpaceDefaults(spaceID: lead.space) {
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: record)
-                $0.tasksQueuePullRequests = true
-            }
-            XCTAssertNotNil(problem)
+            shell.rightsStore = GivenRights.Store(read: {
+                if reads.withLock({ $0 += 1; return $0 }) == 1 { throw CocoaError(.fileReadNoPermission) }
+                return try kept.read()
+            }, write: kept.write)
+            XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.tasksQueuePullRequests = true })
             shell.showSpaceSettings(profileID: lead.space, tab: .lead)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
         }
@@ -616,7 +631,7 @@ extension ChangeSetupFlowTests {
 
     /// macOS asks for the Keychain while the user is away: once, and one answer is enough.
     func testTheKeychainAsksOneQuestion() throws {
-        try withTask { harness, lead, _ in
+        try withTask { harness, lead, task in
             let shell = harness.shell, kept = shell.rightsStore
             shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
             let reads = OSAllocatedUnfairLock(initialState: 0), answer = DispatchSemaphore(value: 0)
@@ -626,6 +641,8 @@ extension ChangeSetupFlowTests {
                 return try kept.read()
             }, write: kept.write)
             shell.givenRights = nil
+            XCTAssertFalse(try change(["settings": ["leadDailyPass": false]], from: task, harness).isError)
+            XCTAssertEqual(reads.withLock { $0 }, 0, "an agent's change waits for nobody")
             for _ in 1...3 {
                 shell.rightsReadAt = .now - 601
                 XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
@@ -637,6 +654,9 @@ extension ChangeSetupFlowTests {
             harness.waitUntil("their answer brings the right back") { shell.mergeRights(inSpace: lead.space) == [.leadStartsQueue] }
             XCTAssertEqual(reads.withLock { $0 }, 1)
             XCTAssertNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.tasksQueuePullRequests = true })
+            shell.givenRights = nil
+            XCTAssertNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueueWithoutLocalReview = true })
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), Set(MergeRight.allCases), "read at the click, the others stay")
         }
     }
 

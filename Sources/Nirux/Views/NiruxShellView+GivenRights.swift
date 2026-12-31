@@ -58,9 +58,10 @@ extension NiruxShellView {
         try? keepRights(rights.setting(rights.counted(defaults, inSpace: spaceID).mergeRights, inSpace: spaceID))
     }
 
-    /// The record, read or written again while it, or a space's file it is to trust, couldn't be.
-    func rightsRecord() throws -> GivenRights {
-        guard !isReadingRights else { throw GivenRights.NoAnswerYet() }
+    /// The record, read or written again while it, or a space's file it is to trust, couldn't be. `mayAsk`: the user is
+    /// there to answer macOS.
+    func rightsRecord(mayAsk: Bool = true) throws -> GivenRights {
+        guard !isReadingRights, mayAsk || givenRights != nil else { throw GivenRights.NoAnswerYet() }
         rightsReadAt = Date()
         guard let known = givenRights else {
             let rights = try rightsStore.take()

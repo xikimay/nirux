@@ -345,24 +345,26 @@ extension NiruxShellView {
     @discardableResult
     func changeSpaceDefaults(spaceID: String, _ change: (inout SpaceDefaults) -> Void) -> SpaceDefaultsStore.SaveError? {
         guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .couldNotWrite("The space’s folder can’t be named.") }
-        let read = Result { try rightsRecord() }, record = try? read.get()
-        let loaded = store.load(), before = counted(loaded.defaults, inSpace: spaceID)
-        var defaults = before
+        let loaded = store.load(), shown = counted(loaded.defaults, inSpace: spaceID)
+        var defaults = shown
         change(&defaults)
-        let given = defaults.mergeRights, taken = before.mergeRights.subtracting(given)
-        let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != before[keyPath: $0.key] }
+        let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != shown[keyPath: $0.key] }
+        // Any other change may be an agent's, with nobody there to answer the Keychain.
+        let read = Result { try rightsRecord(mayAsk: !changed.isEmpty) }, record = try? read.get()
+        let before = counted(loaded.defaults, inSpace: spaceID).mergeRights
+        let given = before.subtracting(changed).union(changed.filter { defaults[keyPath: $0.key] == true }), taken = before.subtracting(given)
         // A right this change leaves alone stays as the file has it.
         for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
         var problem: SpaceDefaultsStore.SaveError?
         if loaded.isWritable, record != nil || !changed.isEmpty {
             do {
                 try keepRights(read.get().setting(given, inSpace: spaceID))
-            } catch where !given.isSubset(of: before.mergeRights) {
+            } catch where !given.isSubset(of: before) {
                 let refused = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
                 showToast(refused.message, tone: .error)
                 problem = refused
                 if let record { try? keepRights(record.removing(taken, fromSpace: spaceID)) }
-                for right in given.subtracting(before.mergeRights) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
+                for right in given.subtracting(before) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
             } catch {
                 showToast("The right to merge is off, but the Keychain still has it: \(error.localizedDescription)", tone: .error)
             }
