@@ -13,7 +13,9 @@ final class SetupSettingTests: XCTestCase {
     }
 
     /// What only the user's click sets of `asked`.
-    private func asks(_ asked: [String: Any], to values: SetupSetting.Values) throws -> [String] { try apply(asked, to: values).asks.map(\.line) }
+    private func asks(_ asked: [String: Any], proposed: Set<String> = [], to values: SetupSetting.Values) throws -> [String] {
+        try SetupSetting.apply(asked, proposed: proposed, to: values, inSpace: "acme").get().asks.map(\.line)
+    }
 
     private func refusal(_ asked: [String: Any], to values: SetupSetting.Values) -> String? {
         guard case .failure(let problem) = SetupSetting.apply(asked, to: values, inSpace: "acme") else { return nil }
@@ -71,6 +73,9 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertTrue(refusal(["dayPlan": true], to: alone)?.contains("dayPlan does nothing without “Lead and team”") == true)
         XCTAssertEqual(try asks(["dayPlan": true, "lead": true], to: alone).count, 2)
         XCTAssertEqual(try asks(["leadStartsTasks": false, "reviewChecklist": false], to: alone).count, 2, "tasks follow these without a Lead")
+        let both = values { ($0.space.leadStartsMergeQueue, $0.space.leadStartsMergeQueueWithoutLocalReview) = (true, true) }
+        let off: [String: Any] = ["leadStartsMergeQueue": false, "leadStartsMergeQueueWithoutLocalReview": false]
+        XCTAssertEqual(try asks(off, proposed: Set(off.keys), to: both).count, 2, "going off needs nothing")
     }
 
     func testAModeOnlyGoesToOneThatAsksMore() throws {
@@ -152,6 +157,9 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertEqual(auto.card(state, inSpace: "acme").lines.map(\.startsTicked), [true, false])
         let unknown = SetupAsk(settings: [.init(name: "claudeLaunchMode", value: .word("default"))]).card(state, inSpace: "acme")
         XCTAssertEqual(unknown.lines.first?.warnings, ["Claude Code’s own configuration decides, and may run commands without asking you."])
+        let bare = SetupAsk(settings: [.init(name: "claudeDeniesIrreversible", value: .flag(false))]).card(state, inSpace: "acme")
+        XCTAssertEqual(bare.lines.map(\.startsTicked), [false])
+        XCTAssertEqual(bare.lines.first?.warnings, ["What such a command loses or gives away can’t be undone."])
         XCTAssertEqual(auto.card(state, inSpace: "acme").lines.first?.warnings, ["Commands that Claude Code finds safe run without asking you."])
     }
 
@@ -168,7 +176,7 @@ final class SetupSettingTests: XCTestCase {
         let everywhere = values { $0.app.showsAllSpacesInCloud = true }
         let asked = SetupAsk(settings: [.init(name: "cloudJournal", value: .flag(true)), .init(name: "dayPlan", value: .flag(true))])
         XCTAssertEqual(asked.left(in: SetupAsk.State(values: everywhere), ofSpace: "acme").settings.map(\.name), ["dayPlan"])
-        XCTAssertEqual(SetupSetting.named(inSpace: "acme")["cloudJournal"]?.idles(everywhere),
+        XCTAssertEqual(SetupSetting.named(inSpace: "acme")["cloudJournal"]?.idles(.flag(true), everywhere),
                        "does nothing while “Show all my spaces” in Settings › Nirux Cloud is on")
     }
 

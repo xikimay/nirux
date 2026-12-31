@@ -148,9 +148,10 @@ extension SetupSetting {
         value != .flag(false) || ![Key.team.rawValue, Key.keepsConversations.rawValue].contains(name)
     }
 
-    /// Agents then act with nobody asked: the user ticks it, whoever asked for it.
+    /// Agents then act with nobody asked, or nothing refused: the user ticks it, whoever asked for it.
     func isNeverTicked(_ value: Value) -> Bool {
         MergeRight(rawValue: name) != nil && value == .flag(true) || Self.unguardedModes.contains(value) && Self.modes.keys.contains(name)
+            || name == Key.claudeDeniesIrreversible.rawValue && value == .flag(false)
     }
 
     private typealias Key = SpaceDefaults.CodingKeys
@@ -218,7 +219,7 @@ extension SetupSetting {
 
     /// What it spends, sends off this Mac or can't take back.
     func warnings(_ value: Value, _ values: Values) -> [String] {
-        if let other = needs(values) { return ["Does nothing without “\(other)”."] + costs(value, values) }
+        if let other = needs(value, values) { return ["Does nothing without “\(other)”."] + costs(value, values) }
         return costs(value, values)
     }
 
@@ -228,7 +229,9 @@ extension SetupSetting {
                 : value == .word("default") ? ["\(agent)’s own configuration decides, and may run commands without asking you."]
                 : value == .word("auto") ? ["Commands that \(agent) finds safe run without asking you."] : []
         }
-        guard value != .flag(false) else { return [] }
+        guard value != .flag(false) else {
+            return name == Key.claudeDeniesIrreversible.rawValue ? ["What such a command loses or gives away can’t be undone."] : []
+        }
         return switch name {
         case "alertOnlyWhenClaudeAsks", "showTurnStatus", "triageCIFailures", "generateTaskNames": ["Uses your Claude plan."]
         case Self.leadName: ["It starts now, on your \(values.space.preferredLeadAgent.productName) plan."]

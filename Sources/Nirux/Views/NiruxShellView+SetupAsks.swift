@@ -2,11 +2,12 @@ import AppKit
 
 // MARK: - The card of change_setup (SetupAsk)
 
-/// Whether the user's server lists a paired iPhone, as last read. Nil: it couldn't be.
+/// Whether the user's server lists a paired iPhone, as last read. Nil: it couldn't be, for `problem`.
 struct SetupPhone {
     var isPaired: Bool?
+    var problem: String?
     var isReading = false
-    /// The Keychain gave no token: not asked again before the next call, or the click on the step.
+    /// The Keychain gave no token: not asked again before the next call, the click on the step or a change in Settings.
     var isLocked = false
     /// What the last reading used.
     var access: (server: URL, token: NiruxCloud.ServiceToken)?
@@ -85,6 +86,7 @@ extension NiruxShellView {
             if token == nil { token = try await Task.detached(operation: { [read = sideEffects.cloudToken] in try read(server) }).value }
         } catch {
             (setupPhone.isPaired, setupPhone.isLocked) = (nil, true)
+            setupPhone.problem = cloudProblem(on: server, token: .failure(error))
             return NiruxDebugLog.log("Setup: no token to read the paired phones: \(error)")
         }
         guard let token else { return setupPhone.isPaired = false }
@@ -96,6 +98,7 @@ extension NiruxShellView {
             setupPhone.isPaired = nil
             // Turned down, the token is read again: the user may have saved another.
             if !noteTurnedDown(error, sentWith: token, to: server) { setupPhone.access = (server, token) }
+            setupPhone.problem = cloudProblem(on: server, token: .success(token)) ?? "Nirux couldn’t reach their Nirux Cloud server."
             NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
         }
     }
@@ -153,11 +156,11 @@ extension NiruxShellView {
         let known = SetupSetting.named(inSpace: spaceID), before = setupValues(ofSpace: spaceID)
         func setting(_ asked: [SetupAsk.Setting]) -> SetupSetting.Values { asked.reduce(into: before) { known[$1.name]?.set($1.value, &$0) } }
         let unread = SpaceDefaultsStore(spaceID: spaceID)?.load().problem, able = unread == nil ? ticked.settings : []
-        let wanted = setting(able), idle = able.filter { known[$0.name]?.idles(wanted) != nil }
+        let wanted = setting(able), idle = able.filter { known[$0.name]?.idles($0.value, wanted) != nil }
         let agreed = able.filter { !idle.contains($0) }, after = setting(agreed)
         let (saved, stopped) = save(agreed.compactMap { known[$0.name] }, from: after, inSpace: spaceID)
         let alone = idle.compactMap { asked in
-            known[asked.name].flatMap { setting in setting.idles(wanted).map { "“\(setting.title)” \($0)." } }
+            known[asked.name].flatMap { setting in setting.idles(asked.value, wanted).map { "“\(setting.title)” \($0)." } }
         }
         let problem = (alone + [ticked.settings.isEmpty ? nil : unread, stopped].compactMap(\.self)).joined(separator: " ")
         if !saved.isEmpty {

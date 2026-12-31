@@ -585,6 +585,8 @@ extension NiruxApp {
             $0.liveScreenConsent = nil
             $0.leadShares = nil
         }) else { return false }
+        // Its token may be new: read again, whatever the Keychain said before.
+        shell?.setupPhone = SetupPhone()
         if let center = shell?.cloudJournalCenter {
             shell?.screenAccess.select(nil)
             shell?.liveScreens.installation = nil

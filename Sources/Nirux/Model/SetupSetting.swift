@@ -86,14 +86,16 @@ struct SetupSetting {
     private var decidedBy: (Values) -> String? = { _ in nil }
     private var needsToo: (Values) -> String? = { _ in nil }
 
-    /// The setting it does nothing without, while that one is off.
-    func needs(_ values: Values) -> String? {
-        place == .lead && !isStaffing && !Self.followedByTasks.contains(name) && !values.space.hasTeam ? Self.teamTitle : needsToo(values)
+    /// The setting that `value` does nothing without, while that one is off. Going off needs none.
+    func needs(_ value: Value, _ values: Values) -> String? {
+        guard value != .flag(false) else { return nil }
+        let isLeads = place == .lead && !isStaffing && !Self.followedByTasks.contains(name)
+        return isLeads && !values.space.hasTeam ? Self.teamTitle : needsToo(values)
     }
 
     /// Why it would do nothing, in words to follow its name.
-    func idles(_ values: Values) -> String? {
-        decidedBy(values).map { "does nothing while \($0) is on" } ?? needs(values).map { "does nothing without “\($0)”" }
+    func idles(_ value: Value, _ values: Values) -> String? {
+        decidedBy(values).map { "does nothing while \($0) is on" } ?? needs(value, values).map { "does nothing without “\($0)”" }
     }
 
     /// Off, and still in the space's file (`GivenRights.counted`): off again takes it out.
@@ -164,7 +166,7 @@ extension SetupSetting {
         }
         let wanted = asks.reduce(into: after) { known[$1.name]?.set($1.value, &$0) }
         refusals += asks.compactMap { asked in
-            known[asked.name]?.needs(wanted).map { "\(asked.name) does nothing without “\($0)”: ask for both, or for neither." }
+            known[asked.name]?.needs(asked.value, wanted).map { "\(asked.name) does nothing without “\($0)”: ask for both, or for neither." }
         }
         guard refusals.isEmpty else {
             return .failure(.init(message: "Nothing was changed.\n" + refusals.map { "- " + $0 }.joined(separator: "\n")

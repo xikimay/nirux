@@ -186,14 +186,23 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(reads.withLock { $0 }, 1, "the Keychain once, however long the card waits")
             let token = shell.sideEffects.cloudToken
             shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadNoPermission) }
-            XCTAssertTrue(try change(["user_steps": ["iphone"]], from: task, harness).isError)
+            let locked = try change(["user_steps": ["iphone"]], from: task, harness)
+            XCTAssertTrue(locked.isError && locked.text.contains("The Keychain didn’t give Nirux the server’s token"), locked.text)
             shell.setupPhone.readAt = nil
             shell.followAsks()
             XCTAssertFalse(shell.setupPhone.isReading, "a no from the Keychain holds until the next call")
             shell.sideEffects.pairPhone = {}
             try harness.openAskCard().askLines.steps["step:iphone"]?.performClick(nil)
             shell.followAsks()
-            harness.waitUntil("asked again after the user's click") { shell.setupPhone.isLocked }
+            XCTAssertTrue(shell.setupPhone.isReading, "asked again after the user's click")
+            harness.waitUntil("a no again") { shell.setupPhone.isLocked }
+            let app = NiruxApp()
+            app.shell = shell
+            defer { app.shell = nil }
+            XCTAssertTrue(app.writeCloudServer(URL(string: server)))
+            shell.followAsks()
+            XCTAssertTrue(shell.setupPhone.isReading, "and after a change in Settings")
+            harness.waitUntil("a no once more") { shell.setupPhone.isLocked }
             shell.sideEffects.cloudToken = token
             devices.withLock {
                 $0 = #"[{"id": "dev_0123456789", "state": "approved", "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:05:00Z"}]"#
@@ -201,7 +210,7 @@ extension ChangeSetupFlowTests {
             let paired = shell.sideEffects.cloudTransport
             shell.sideEffects.cloudTransport = { _ in throw URLError(.notConnectedToInternet) }
             let offline = try change(["user_steps": ["iphone"]], from: task, harness)
-            XCTAssertTrue(offline.isError && offline.text.hasPrefix("Not asked: Pair your iPhone."), offline.text)
+            XCTAssertTrue(offline.isError && offline.text.contains("Nirux couldn’t reach their Nirux Cloud server."), offline.text)
             let known = reads.withLock { $0 }
             shell.setupPhone.readAt = nil
             shell.followAsks()

@@ -91,7 +91,7 @@ A yes that stands serves the Lead's next `queue_merge` for the same versions, wi
 
 **The agent names, Nirux writes.** The call gives names and values of `SetupSetting`'s catalogue, and steps (`github`, `iphone`). The titles, what each gives and its warnings are in `SetupAsk.swift`. One name or value that isn't in the catalogue refuses the whole call.
 
-**Ticks.** A line comes ticked when the agent says that the user asked for it, unticked when it says it is its own idea (`proposed`). Nirux can't check which: the user sees each line before the click. A right to merge and a mode where every command runs unasked never come ticked, whoever asked. A CLI's `auto` and `default` modes and Claude Code's sandbox may come ticked, and say under their title which commands can run unasked. What stays unticked under **Allow** is a no, kept 90 days as **Not Now** is.
+**Ticks.** A line comes ticked when the agent says that the user asked for it, unticked when it says it is its own idea (`proposed`). Nirux can't check which: the user sees each line before the click. A right to merge, a mode where every command runs unasked and **Refuse what can’t be undone** off never come ticked, whoever asked. A CLI's `auto` and `default` modes and Claude Code's sandbox may come ticked, and say under their title which commands can run unasked. What stays unticked under **Allow** is a no, kept 90 days as **Not Now** is.
 
 **One card for a space.** The same agent's next call replaces it, and it hears what is no longer asked. Another agent's call is refused while the first one lives, and takes the card over once it is gone.
 
