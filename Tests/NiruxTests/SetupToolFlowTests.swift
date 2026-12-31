@@ -83,7 +83,7 @@ final class SetupToolFlowTests: XCTestCase {
             shell.sideEffects.runAgentLaunch = { _, _, _, _, _, _ in }
             let session = try XCTUnwrap(shell.activeWorkspace), column = try XCTUnwrap(session.columns.first)
             let asked = try harness.callLeadTool(
-                ChangeSetupTool.name, ["settings": ["dayPlan": true]], from: session, agentUUID: try XCTUnwrap(column.agentUUID)
+                ChangeSetupTool.name, ["settings": ["claudeSandbox": true]], from: session, agentUUID: try XCTUnwrap(column.agentUUID)
             ).text
             XCTAssertTrue(asked.contains("Their answer isn’t brought to you: read_setup says"), asked)
             shell.addColumn()

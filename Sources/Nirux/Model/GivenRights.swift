@@ -40,9 +40,11 @@ struct GivenRights: Codable, Equatable, Sendable {
         defaults.mergeRights.filter { !has($0, inSpace: id) }.reduce(into: defaults) { $0[keyPath: $1.key] = false }
     }
 
-    func setting(_ right: MergeRight, to given: Bool, inSpace id: String) -> GivenRights {
+    /// The space's are `given`, and no other this build knows.
+    func setting(_ given: Set<MergeRight>, inSpace id: String) -> GivenRights {
+        let left = (spaces[id] ?? []).subtracting(MergeRight.allCases.map(\.rawValue)).union(given.map(\.rawValue))
         var next = self
-        if given { next.spaces[id, default: []].insert(right.rawValue) } else { next.spaces[id]?.remove(right.rawValue) }
+        next.spaces[id] = left.isEmpty ? nil : left
         return next
     }
 
@@ -50,6 +52,13 @@ struct GivenRights: Codable, Equatable, Sendable {
         var next = self
         next.spaces[id] = nil
         return next
+    }
+
+    /// Without those a space's file no longer has: back in it, they would be the file's word again.
+    func keeping(_ files: [String: SpaceDefaults]) -> GivenRights {
+        files.reduce(self) { rights, file in
+            rights.setting(file.value.mergeRights.filter { has($0, inSpace: file.key) }, inSpace: file.key)
+        }
     }
 
     /// Where the record is kept.
@@ -87,17 +96,15 @@ struct GivenRights: Codable, Equatable, Sendable {
 
         func save(_ rights: GivenRights) throws { try write(JSONEncoder().encode(rights)) }
 
-        /// As Nirux starts, before an agent runs. Nil: the record can't be read, or the first one written, so no right
-        /// counts.
-        func take(trusting files: () -> [String: SpaceDefaults]) -> GivenRights? {
+        /// The record, given what the spaces' files hold: the first one trusts them.
+        func take(_ files: [String: SpaceDefaults]) throws -> GivenRights {
             do {
-                if let rights = try load() { return rights }
-                let trusted = GivenRights(trusting: files())
-                try save(trusted)
-                return trusted
+                let record = try load(), rights = record?.keeping(files) ?? GivenRights(trusting: files)
+                if rights != record { try save(rights) }
+                return rights
             } catch {
                 NiruxDebugLog.log("GivenRights: no record: \(error)")
-                return nil
+                throw error
             }
         }
     }

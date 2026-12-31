@@ -67,6 +67,9 @@ final class SetupSettingTests: XCTestCase {
             XCTAssertTrue(card.lines.first?.warnings.first?.hasPrefix("Does nothing without “") == true, "\(card.lines)")
         }
         XCTAssertEqual(try asks(["cloudAgentProfiles": true], to: values { $0.app.showsAllSpacesInCloud = true }).count, 1)
+        let alone = values { $0.space.team = false }
+        XCTAssertTrue(refusal(["dayPlan": true], to: alone)?.contains("dayPlan does nothing without “Lead and team”") == true)
+        XCTAssertEqual(try asks(["dayPlan": true, "lead": true], to: alone).count, 2)
     }
 
     func testAModeOnlyGoesToOneThatAsksMore() throws {
@@ -138,6 +141,8 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertEqual(asked.card(state, inSpace: "acme").lines.map(\.startsTicked), Array(repeating: false, count: 6))
         let auto = SetupAsk(settings: [.init(name: "claudeLaunchMode", value: .word("auto")), .init(name: "dayPlan", value: .flag(true), isProposed: true)])
         XCTAssertEqual(auto.card(state, inSpace: "acme").lines.map(\.startsTicked), [true, false])
+        let unknown = SetupAsk(settings: [.init(name: "claudeLaunchMode", value: .word("default"))]).card(state, inSpace: "acme")
+        XCTAssertEqual(unknown.lines.first?.warnings, ["Claude Code’s own configuration decides, and may run commands without asking you."])
     }
 
     /// The card is worded from its lines' ids: what it asked is read back whole, whose idea each was too.

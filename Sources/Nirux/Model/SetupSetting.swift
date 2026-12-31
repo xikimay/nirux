@@ -84,8 +84,12 @@ struct SetupSetting {
     private let fields: [Field]
     /// The setting that decides in its place, when one does.
     private var decidedBy: (Values) -> String? = { _ in nil }
+    private var needsToo: (Values) -> String? = { _ in nil }
+
     /// The setting it does nothing without, while that one is off.
-    private(set) var needs: (Values) -> String? = { _ in nil }
+    func needs(_ values: Values) -> String? {
+        place == .lead && !isStaffing && !values.space.hasTeam ? Self.teamTitle : needsToo(values)
+    }
 
     /// Off, and still in the space's file (`GivenRights.counted`): off again takes it out.
     private func isLeftInTheFile(_ values: Values) -> Bool {
@@ -209,7 +213,7 @@ extension SetupSetting {
 
     private static func spaces(_ spaceID: String) -> [SetupSetting] {
         [
-            space(\.space.team, .team, "Lead and team", .lead, byDefault: true, .user),
+            space(\.space.team, .team, teamTitle, .lead, byDefault: true, .user),
             SetupSetting(
                 name: leadName, title: "Lead workspace", place: .lead, choices: [.flag(true)], value: { .flag($0.hasLead) },
                 allows: { _, _ in false },
@@ -284,6 +288,7 @@ extension SetupSetting {
         ]
     }
 
+    private static let teamTitle = "Lead and team"
     /// The Lead at work, which no file holds.
     static let leadName = "lead"
 
@@ -324,7 +329,7 @@ extension SetupSetting {
                 values[keyPath: path] = value == .flag(byDefault) ? nil : value == .flag(true)
                 if value == .flag(false) { clearing(&values.space) }
             },
-            fields: [field(path)] + fields, decidedBy: decidedBy, needs: needs
+            fields: [field(path)] + fields, decidedBy: decidedBy, needsToo: needs
         )
     }
 

@@ -18,7 +18,7 @@ extension NiruxShellView {
     func uncountedRights(in defaults: SpaceDefaults, ofSpace spaceID: String) -> String? {
         guard !defaults.mergeRights.subtracting(counted(defaults, inSpace: spaceID).mergeRights).isEmpty else { return nil }
         return givenRights == nil
-            ? "Nirux can’t keep in the Keychain which rights to merge you gave: none counts until it can, or you turn it on again here."
+            ? "Nirux can’t keep in the Keychain which rights to merge you gave: none counts until it can."
             : "defaults.json holds a right to merge that wasn’t given with a click in Nirux. It doesn’t count."
     }
 
@@ -30,14 +30,20 @@ extension NiruxShellView {
         }
     }
 
-    /// Has the record hold `given` and not the rest of `changed`. One taken back is out for this run even when that
-    /// can't be written. The record before.
-    func recordRights(_ changed: Set<MergeRight>, given: Set<MergeRight>, inSpace spaceID: String) throws -> GivenRights {
-        let rights = try givenRights ?? rightsStore.load() ?? GivenRights()
-        let next = changed.reduce(rights) { $0.setting($1, to: given.contains($1), inSpace: spaceID) }
-        if changed.isDisjoint(with: given) { givenRights = next }
+    /// The record, read again when the launch couldn't.
+    func rightsRecord() throws -> GivenRights {
+        if let givenRights { return givenRights }
+        let rights = try rightsStore.take(SpaceDefaultsStore.all())
+        givenRights = rights
+        return rights
+    }
+
+    /// The space's rights are `given` from now on. One taken back is out for this run even when that can't be written.
+    func recordRights(_ given: Set<MergeRight>, inSpace spaceID: String) throws {
+        let rights = try rightsRecord(), next = rights.setting(given, inSpace: spaceID)
+        guard next != rights else { return }
+        if given.allSatisfy({ rights.has($0, inSpace: spaceID) }) { givenRights = next }
         try rightsStore.save(next)
         givenRights = next
-        return rights
     }
 }

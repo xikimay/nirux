@@ -345,8 +345,9 @@ Launch ==
                 IF Flaw = "TrustsTheFile" /\ yes # {} THEN CHOOSE i \in yes : TRUE ELSE 0
     /\ mark' = IF Setup /\ (mark = "none" \/ Flaw = "TrustedAtEachLaunch")
                THEN IF right /\ Flaw # "NotAdopted" THEN "yes" ELSE IF Flaw = "NoRightNoRecord" THEN "none" ELSE "no"
+               ELSE IF mark = "yes" /\ ~right /\ Flaw # "StaleMark" THEN "no"
                ELSE mark
-    /\ given' = IF Setup /\ ~adopted THEN right ELSE given
+    /\ given' = IF Setup /\ ~adopted THEN right ELSE given /\ right
     /\ adopted' = Setup
     /\ UNCHANGED <<github, file, fresh, shown, back, lent, telling, bounds, truth, right, step>>
 

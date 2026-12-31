@@ -2,7 +2,7 @@ import AppKit
 
 // MARK: - The card of change_setup (SetupAsk)
 
-/// Whether the user's server lists a paired iPhone, as last read. Nil: not read yet.
+/// Whether the user's server lists a paired iPhone, as last read. Nil: it couldn't be.
 struct SetupPhone {
     var isPaired: Bool?
     var readAt: TimeInterval?
@@ -74,6 +74,7 @@ extension NiruxShellView {
             guard let client = try Self.currentCloudServer().flatMap({ try cloudClient(for: $0) }) else { return setupPhone.isPaired = false }
             setupPhone.isPaired = !Self.leadPhones(try await client.devices()).isEmpty
         } catch {
+            setupPhone.isPaired = nil
             NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
         }
     }
@@ -120,7 +121,7 @@ extension NiruxShellView {
         let ticked = SetupAsk(ask, ask.yes ?? [], inSpace: spaceID), all = SetupAsk(ask, inSpace: spaceID)
         let known = SetupSetting.named(inSpace: spaceID), before = setupValues(ofSpace: spaceID)
         func setting(_ asked: [SetupAsk.Setting]) -> SetupSetting.Values { asked.reduce(into: before) { known[$1.name]?.set($1.value, &$0) } }
-        let wanted = setting(ticked.settings), idle = ticked.settings.filter { $0.value == .flag(true) && known[$0.name]?.needs(wanted) != nil }
+        let wanted = setting(ticked.settings), idle = ticked.settings.filter { known[$0.name]?.needs(wanted) != nil }
         let agreed = ticked.settings.filter { !idle.contains($0) }, after = setting(agreed)
         let (saved, stopped) = save(agreed.compactMap { known[$0.name] }, from: after, inSpace: spaceID)
         let alone = idle.compactMap { asked in

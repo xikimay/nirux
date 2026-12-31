@@ -21,38 +21,48 @@ final class GivenRightsTests: XCTestCase {
     /// The update keeps what the files hold. A right that shows in one afterwards isn't the user's.
     func testTheFilesAreTrustedOnceThenNeverAgain() throws {
         let record = Record()
-        let first = try XCTUnwrap(record.store.take { ["acme": self.given, "plain": SpaceDefaults()] })
+        let first = try record.store.take(["acme": given, "plain": SpaceDefaults()])
         XCTAssertEqual(first.counted(given, inSpace: "acme"), given)
         XCTAssertEqual(first.counted(given, inSpace: "plain").mergeRights, [])
-        let next = try XCTUnwrap(record.store.take { ["acme": self.given, "plain": self.given] })
+        let next = try record.store.take(["acme": given, "plain": given])
         XCTAssertEqual(next, first)
 
         let empty = Record()
-        XCTAssertEqual(empty.store.take { [:] }, GivenRights())
-        XCTAssertEqual(empty.store.take { ["acme": self.given] }, GivenRights(), "no right yet is a record too")
+        XCTAssertEqual(try empty.store.take([:]), GivenRights())
+        XCTAssertEqual(try empty.store.take(["acme": given]), GivenRights(), "no right yet is a record too")
     }
 
     /// Neither is a reason to trust the files again.
     func testARecordThatCantBeReadGivesNothing() throws {
         let locked = Record()
         locked.isLocked = true
-        XCTAssertNil(locked.store.take { ["acme": self.given] })
+        XCTAssertThrowsError(try locked.store.take(["acme": given]))
         let garbled = Record()
         garbled.data = Data("{".utf8)
-        XCTAssertEqual(garbled.store.take { ["acme": self.given] }, GivenRights())
+        XCTAssertEqual(try garbled.store.take(["acme": given]), GivenRights())
         let full = Record()
         full.takesWrites = false
-        XCTAssertNil(full.store.take { ["acme": self.given] }, "trusted at each launch else")
+        XCTAssertThrowsError(try full.store.take(["acme": given]), "trusted at each launch else")
         full.takesWrites = true
-        XCTAssertEqual(full.store.take { ["acme": self.given] }?.counted(given, inSpace: "acme"), given, "the update still keeps them")
+        XCTAssertEqual(try full.store.take(["acme": given]).counted(given, inSpace: "acme"), given, "the update still keeps them")
     }
 
-    func testEachRightIsGivenAndTakenBackByItself() {
-        let rights = GivenRights().setting(.leadStartsQueue, to: true, inSpace: "acme").setting(.tasksQueue, to: true, inSpace: "acme")
+    /// Taken out of the file by hand or by an older Nirux: back in it, it is the file's word.
+    func testARightTheFileLostIsGone() throws {
+        let record = Record()
+        _ = try record.store.take(["acme": given, "away": given])
+        let next = try record.store.take(["acme": SpaceDefaults(tasksQueuePullRequests: true)])
+        XCTAssertEqual(next.counted(given, inSpace: "acme").mergeRights, [.tasksQueue])
+        XCTAssertEqual(next.counted(given, inSpace: "away"), given, "its file can't be read today")
+        XCTAssertEqual(try record.store.load(), next)
+    }
+
+    func testEachSpaceHasItsOwn() {
+        let rights = GivenRights().setting([.leadStartsQueue, .tasksQueue], inSpace: "acme")
         XCTAssertEqual(rights.counted(given, inSpace: "acme"), given)
-        let left = rights.setting(.leadStartsQueue, to: false, inSpace: "acme")
+        let left = rights.setting([.tasksQueue], inSpace: "acme")
         XCTAssertEqual(left.counted(given, inSpace: "acme").mergeRights, [.tasksQueue])
         XCTAssertEqual(left.counted(given, inSpace: "other").mergeRights, [])
-        XCTAssertEqual(left.forgetting(space: "acme").counted(given, inSpace: "acme").mergeRights, [])
+        XCTAssertEqual(left.forgetting(space: "acme"), GivenRights())
     }
 }

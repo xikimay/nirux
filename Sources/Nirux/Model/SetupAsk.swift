@@ -215,12 +215,15 @@ extension SetupSetting {
 
     /// What it spends, sends off this Mac or can't take back.
     func warnings(_ value: Value, _ values: Values) -> [String] {
-        if value == .flag(true), let other = needs(values) { return ["Does nothing without “\(other)”."] + costs(value, values) }
+        if let other = needs(values) { return ["Does nothing without “\(other)”."] + costs(value, values) }
         return costs(value, values)
     }
 
     private func costs(_ value: Value, _ values: Values) -> [String] {
-        if Self.modes.keys.contains(name) { return isNeverTicked(value) ? ["Commands run without asking you."] : [] }
+        if let agent = Self.modes[name] {
+            return isNeverTicked(value) ? ["Commands run without asking you."]
+                : value == .word("default") ? ["\(agent)’s own configuration decides, and may run commands without asking you."] : []
+        }
         guard value != .flag(false) else { return [] }
         return switch name {
         case "alertOnlyWhenClaudeAsks", "showTurnStatus", "triageCIFailures", "generateTaskNames": ["Uses your Claude plan."]

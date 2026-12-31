@@ -38,11 +38,14 @@ struct SpaceDefaultsStore: Sendable {
         SpaceDefaultsStore(spaceID: spaceID, stateDirectory: stateDirectory)?.load().defaults ?? SpaceDefaults()
     }
 
-    /// Every space's, by id.
+    /// Those of every space whose file reads, by id.
     static func all(stateDirectory: URL = Persistence.stateDirectory) -> [String: SpaceDefaults] {
         let folder = stateDirectory.appendingPathComponent("projects", isDirectory: true)
         let ids = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return Dictionary(uniqueKeysWithValues: ids.map { ($0, defaults(forSpace: $0, stateDirectory: stateDirectory)) })
+        return ids.reduce(into: [:]) { all, id in
+            guard let loaded = SpaceDefaultsStore(spaceID: id, stateDirectory: stateDirectory)?.load(), loaded.status == .loaded else { return }
+            all[id] = loaded.defaults
+        }
     }
 
     /// A deleted space's defaults (copies set aside included) and setup

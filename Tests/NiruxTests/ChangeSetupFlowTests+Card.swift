@@ -72,7 +72,7 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(row.line, "Set up: 3 settings and 1 more")
             shell.undoSetupChange(row.id, workspaceID: task.0.id)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
-            XCTAssertEqual(shell.rightsStore.take { [:] }?.has(.leadStartsQueue, inSpace: lead.space), false, "the record gave it back too")
+            XCTAssertEqual(try shell.rightsStore.load()?.has(.leadStartsQueue, inSpace: lead.space), false, "the record gave it back too")
             XCTAssertNotEqual(Persistence.load()?.settings?.generateTaskNames, true)
             XCTAssertFalse(shell.spaceDefaults(lead.space).followsUpPullRequests)
         }
@@ -177,7 +177,6 @@ extension ChangeSetupFlowTests {
             }
             let paired = shell.sideEffects.cloudTransport
             shell.sideEffects.cloudTransport = { _ in throw URLError(.notConnectedToInternet) }
-            shell.setupPhone = SetupPhone()
             let offline = try change(["user_steps": ["iphone"]], from: task, harness)
             XCTAssertTrue(offline.isError && offline.text.hasPrefix("Not asked: Pair your iPhone."), offline.text)
             shell.sideEffects.cloudTransport = paired
@@ -314,21 +313,38 @@ extension ChangeSetupFlowTests {
             pane.startsMergeQueueSwitch.state = .on
             XCTAssertTrue(pane.startsMergeQueueSwitch.sendAction(pane.startsMergeQueueSwitch.action, to: pane.startsMergeQueueSwitch.target))
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
-            XCTAssertEqual(shell.rightsStore.take { [:] }, shell.givenRights, "the next launch has it")
+            XCTAssertEqual(try shell.rightsStore.load(), shell.givenRights, "the next launch has it")
         }
     }
 
-    /// The record can't be read at launch, then the space's file can't be written: the right that wasn't given isn't recorded.
-    func testARightThatCouldntBeSavedIsntRecorded() throws {
+    /// The space's file can't be written: a right given then isn't recorded, and one taken back is, which is enough.
+    func testTheRecordAloneTakesARightBack() throws {
         try withTask { harness, lead, _ in
             let shell = harness.shell
             let folder = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)).fileURL.deletingLastPathComponent().path
-            shell.givenRights = nil
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
             try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
-            let problem = shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
-            XCTAssertNotNil(problem)
-            XCTAssertEqual(try shell.rightsStore.load()?.has(.leadStartsQueue, inSpace: lead.space), false)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+            XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.tasksQueuePullRequests = true })
+            XCTAssertEqual(try shell.rightsStore.load(), GivenRights().setting([.leadStartsQueue], inSpace: lead.space))
+            XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = nil })
+            XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).mergeRights, [.leadStartsQueue])
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+        }
+    }
+
+    /// The update's launch couldn't write the first record: the one that a click writes since has every space's rights.
+    func testALateFirstRecordForgetsNoSpace() throws {
+        try withTask { harness, lead, _ in
+            let shell = harness.shell
+            let other = shell.workspaceStore.createProfile(named: "Other", anchors: [], select: false).id
+            _ = try XCTUnwrap(SpaceDefaultsStore(spaceID: other)).save(SpaceDefaults(leadStartsMergeQueue: true)).get()
+            shell.givenRights = nil
+            try FileManager.default.removeItem(atPath: harness.root + "/rights/given-rights.json")
+            XCTAssertEqual(shell.mergeRights(inSpace: other), [])
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.tasksQueuePullRequests = true }
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.tasksQueue])
+            XCTAssertEqual(shell.mergeRights(inSpace: other), [.leadStartsQueue])
         }
     }
 }
