@@ -12,7 +12,9 @@ final class NiruxShellView: NSView {
     let asks = AsksState()
     var rightsStore: GivenRights.Store
     /// Nil while the record can't be read.
-    var givenRights: GivenRights?
+    var givenRights: GivenRights? { didSet { waitForRightsEnd() } }
+    /// The next end `endRights` is to run at.
+    var rightsEnd: Date?
     /// The record as last read or written.
     var storedRights: GivenRights?
     var rightsReadAt = Date()
@@ -534,7 +536,7 @@ final class NiruxShellView: NSView {
     ) {
         screenAccess = LiveScreenAccess(store: screenStore)
         self.rightsStore = rightsStore
-        givenRights = try? rightsStore.take()
+        givenRights = try? rightsStore.take(at: Date())
         storedRights = givenRights
         // How Nirux looks, from one read of the settings.
         let settings = Persistence.load()?.settings
@@ -671,8 +673,9 @@ final class NiruxShellView: NSView {
         sidebar.onAskClicked = { [weak self] taskID in
             self?.openInbox(choosing: self?.requestsState.requests.first { $0.isAsk && $0.taskID == taskID })
         }
-        asks.subjects[Self.mergeAskKind] = mergeAskSubject
+        asks.subjects[MergeVersion.kind] = mergeAskSubject
         asks.subjects[SetupAsk.kind] = setupAskSubject
+        asks.subjects[MergeRule.kind] = ruleSubject
         sidebar.header.onOpen = { [weak self] request in
             if request.isAsk { return self?.openInbox(choosing: request) ?? () }
             self?.beginRequestWalk()
@@ -733,6 +736,7 @@ final class NiruxShellView: NSView {
         sidebar.onUndoSetup = { [weak self] workspaceID, change in
             self?.undoSetupChange(change, workspaceID: workspaceID)
         }
+        sidebar.onAlways = { [weak self] workspaceID in self?.openOfferedRule(on: workspaceID) }
         sidebar.onContextOffer = { [weak self] wsIndex, colIndex, choice in
             self?.takeContextOffer(choice, workspaceIndex: wsIndex, columnIndex: colIndex)
         }

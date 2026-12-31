@@ -401,7 +401,8 @@ extension Agreement {
         /// This space's, each as its last line has it.
         private var acts: [Act] = []
         private var reads: [String: TimeInterval] = [:]
-        private let began: TimeInterval?
+        /// How far back it goes.
+        public let began: TimeInterval?
         /// Every message since then is noted.
         private let isWholeSince: TimeInterval?
 

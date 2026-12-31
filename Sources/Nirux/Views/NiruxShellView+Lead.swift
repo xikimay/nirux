@@ -295,6 +295,8 @@ extension NiruxShellView {
             startsMergeQueueWithoutLocalReview: rights.contains(.leadSkipsLocalReview),
             tasksQueuePullRequests: rights.contains(.tasksQueue),
             uncountedRights: defaults.flatMap { uncountedRights(in: $0.defaults, ofSpace: space.id) },
+            rightStates: rightEnds(inSpace: space.id).merging(endedRights(inSpace: space.id)) { $1 }
+                .mapValues { MergeRule.state(until: $0, at: sideEffects.wallNow()) },
             agent: defaults?.defaults.preferredLeadAgent ?? .claude,
             dailyPass: defaults?.defaults.dailyPassIsOn ?? false,
             dailyPassHour: defaults?.defaults.dailyPassHour ?? DailyPass.defaultHour,
@@ -341,46 +343,64 @@ extension NiruxShellView {
         updateSidebar()
     }
 
-    /// Saves `change` to the space's defaults.json at once, and records the merge rights it gives: only a click of the
-    /// user's may give one. An unreadable
+    /// Saves `change` to the space's defaults.json at once, and records the merge rights it gives, until `ends` or for good:
+    /// only a click of the user's may give one. An unreadable
     /// file is replaced (set aside first) even when nothing changes: what
     /// it held reads as unset until then. What stopped the save, which a
     /// toast says too.
     @discardableResult
-    func changeSpaceDefaults(spaceID: String, _ change: (inout SpaceDefaults) -> Void) -> SpaceDefaultsStore.SaveError? {
+    func changeSpaceDefaults(
+        spaceID: String, until ends: [MergeRight: Date] = [:], _ change: (inout SpaceDefaults) -> Void
+    ) -> SpaceDefaultsStore.SaveError? {
         guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .couldNotWrite("The space’s folder can’t be named.") }
-        let loaded = store.load(), shown = counted(loaded.defaults, inSpace: spaceID)
+        let loaded = store.load(), shown = counted(loaded.defaults, inSpace: spaceID), shownEnds = givenRights?.given(inSpace: spaceID) ?? [:]
         var defaults = shown
         change(&defaults)
-        let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != shown[keyPath: $0.key] }
-        let gives = changed.contains { defaults[keyPath: $0.key] == true }
+        let isOn = { (right: MergeRight) in defaults[keyPath: right.key] == true }
+        let changed = MergeRight.allCases.filter { right in
+            defaults[keyPath: right.key] != shown[keyPath: right.key] || isOn(right) && ends[right].map { $0 != shownEnds[right] } == true
+        }
+        let gives = changed.contains(where: isOn)
         // Any other change may be an agent's, with nobody there to answer the Keychain. Unread, the record loses later what
         // the file loses now.
-        let read = Result { try rightsRecord(mayAsk: gives) }, record = try? read.get()
-        let before = counted(loaded.defaults, inSpace: spaceID).mergeRights
-        let given = before.subtracting(changed).union(changed.filter { defaults[keyPath: $0.key] == true }), taken = before.subtracting(given)
+        let read = Result { try rightsRecord(mayAsk: gives) }, record = try? read.get(), now = sideEffects.wallNow()
+        let counts = counted(loaded.defaults, inSpace: spaceID).mergeRights
+        let known = givenRights?.given(inSpace: spaceID) ?? [:], before = known.filter { counts.contains($0.key) || $0.value <= now }
+        let given = before.filter { !changed.contains($0.key) || $0.value <= now }
+            .merging(changed.filter(isOn).map { ($0, ends[$0] ?? .distantFuture) }) { $1 }
+        /// What stands if it can't be written: nothing given, and what was taken back stays out.
+        var left = known.merging(given, uniquingKeysWith: min).filter { right, _ in
+            known[right] != nil && (before[right] == nil || given[right] != nil)
+        }
         // A right this change leaves alone stays as the file has it.
         for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
         var problem: SpaceDefaultsStore.SaveError?
         if loaded.isWritable, record != nil || gives {
             do {
                 try keepRights(read.get().setting(given, inSpace: spaceID))
-            } catch where !given.isSubset(of: before) {
-                let refused = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
-                showToast(refused.message, tone: .error)
-                problem = refused
-                if let record { try? keepRights(record.removing(taken, fromSpace: spaceID)) }
-                for right in given.subtracting(before) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
             } catch {
-                showToast("The right to merge is off, but the Keychain still has it: \(error.localizedDescription)", tone: .error)
+                let refused = given.filter { $0.value > before[$0.key] ?? .distantPast }.keys
+                for right in refused { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
+                // The Keychain has the later end, which would hold again at the next launch.
+                for (right, end) in left where end > now && end != known[right] {
+                    left[right] = nil
+                    defaults[keyPath: right.key] = nil
+                }
+                if refused.isEmpty {
+                    showToast("The right to merge is off, but the Keychain still has it: \(error.localizedDescription)", tone: .error)
+                } else {
+                    let said = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
+                    showToast(said.message, tone: .error)
+                    problem = said
+                }
+                if let record { try? keepRights(record.setting(left, inSpace: spaceID)) }
             }
         }
         if defaults != loaded.defaults || loaded.status == .unreadable,
            case .failure(let error) = store.save(defaults, replacing: loaded) {
             showToast(error.message, tone: .error)
             problem = error
-            // One taken back stays out.
-            if loaded.isWritable, let record { try? keepRights(record.removing(taken, fromSpace: spaceID)) }
+            if loaded.isWritable, let record { try? keepRights(record.setting(left, inSpace: spaceID)) }
         }
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         // The Defaults tab shows the file as it is now, under the variables

@@ -1225,7 +1225,7 @@ refusals, sheet, trains.
   the permission, in a build that can't merge, or where the repository can't
   take a train, the ask is `proposed`: it waits in the Board's list for a
   Start of the user's or the Lead's, whose sheet then preselects Train. Taken
-  back, the permission holds the asks that wait, one being read included, until
+  back or [ended](agreements.md#the-rule), the permission holds the asks that wait, one being read included, until
   it is given again; what a queue already has rides on, as for the Lead's.
 - **A card, where the Lead may not start the queue** (2026-12-31): the ask
   would wait until someone opens the Board. Nirux asks the user about it on the

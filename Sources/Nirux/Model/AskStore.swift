@@ -42,6 +42,10 @@ struct Ask: Codable, Equatable, Sendable {
     /// all of them.
     fileprivate(set) var yes: [String]?
     fileprivate(set) var no: [String]?
+    /// The right that would have merged these without asking (`MergeRight`), once a queue started with them.
+    fileprivate(set) var spared: String?
+    /// The user took some of it back, or agreed since to what they had refused: no yes in a row either way.
+    fileprivate(set) var hadNo: Bool?
     /// An agreed one was used, or asked again.
     fileprivate(set) var isOver: Bool?
     /// Its agent heard of its end.
@@ -303,7 +307,35 @@ struct AskBook: Equatable, Sendable {
 
     /// The user agreed to these since, on no card: their no holds no more.
     mutating func forgetNo(to lines: [String], in subject: Ask.Subject) {
-        for index in asks.indices where asks[index].subject == subject { asks[index].no?.removeAll(where: lines.contains) }
+        for index in asks.indices where asks[index].subject == subject && asks[index].no?.contains(where: lines.contains) == true {
+            asks[index].no?.removeAll(where: lines.contains)
+            asks[index].hadNo = true
+        }
+    }
+
+    /// No queue goes on with these yeses.
+    mutating func takeBack(_ ids: Set<String>) {
+        for index in asks.indices where ids.contains(asks[index].id) { asks[index].hadNo = true }
+    }
+
+    /// Whether the user ever said no to a line `isMeant` picks, or took their yes back: agreed to since or not.
+    func hadNo(in subject: Ask.Subject, on isMeant: (String) -> Bool) -> Bool {
+        asks.contains { $0.subject == subject && ($0.hadNo == true ? $0.lines : $0.no ?? []).contains(where: isMeant) }
+    }
+
+    mutating func noteSpared(_ id: String, by right: MergeRight) {
+        guard let index = asks.firstIndex(where: { $0.id == id }) else { return }
+        asks[index].spared = right.rawValue
+    }
+
+    /// The user's last yeses to merges that `right` would have spared them, latest first, with no no in between, since the
+    /// last rule that gave it (Specs/Agreements/Rule.tla, "Row").
+    func yesesInARow(sparedBy right: MergeRight, at now: Date) -> [Ask] {
+        let rules = asks.filter { $0.subject.kind == MergeRule.kind && $0.end == .agreed && $0.yes?.contains(right.rawValue) == true }
+        let since = max(rules.compactMap(\.endedAt).max() ?? 0, now.timeIntervalSince1970 - MergeRule.lifetime)
+        let words = asks.filter { $0.subject.kind == MergeVersion.kind && [.agreed, .refused].contains($0.end) && $0.endedAt ?? 0 > since }
+        return words.sorted { $0.endedAt ?? 0 > $1.endedAt ?? 0 }
+            .prefix { $0.end == .agreed && $0.no?.isEmpty != false && $0.hadNo != true }.filter { $0.spared == right.rawValue }
     }
 
     /// Without the ended ones no refusal or news needs any more: a no is kept its whole life, however many came since.

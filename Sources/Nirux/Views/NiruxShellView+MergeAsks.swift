@@ -41,6 +41,8 @@ struct MergeAskOffer {
     let left: MergeQueue.Train?
     /// Whose task proposed a line, when it isn't who asks.
     let proposers: [Int: String]
+    /// The right that would merge these as they are with no yes; nil: something in them is the user's to judge.
+    let spared: MergeRight?
 
     var numbers: Set<Int> { Set(confirmation.entries.map(\.number)) }
     var card: AskCard { NiruxShellView.mergeCard(confirmation, leaving: left, from: proposers) }
@@ -61,7 +63,6 @@ enum MergeAskReading {
 }
 
 extension NiruxShellView {
-    nonisolated static let mergeAskKind = "merge"
     /// Between two reads of GitHub for a card that waits.
     private static let mergeAskReadInterval: TimeInterval = 60
 
@@ -97,7 +98,7 @@ extension NiruxShellView {
                 return answer("The user wasn’t asked. \(why)", true)
             }
             if let agreed = agreed(Set(numbers), of: offer, in: key) {
-                if let refusal = startAgreed(agreed.confirmation, askedByLead: true, at: place) {
+                if let refusal = startAgreed(agreed, askedByLead: true, at: place) {
                     return answer("The user agreed to these versions already, but nothing merged. \(refusal)", true)
                 }
                 return answer("The user agreed to these versions already: \(Self.queueName(agreed.confirmation)) has "
@@ -208,8 +209,10 @@ extension NiruxShellView {
                 let refusal = problem.map { .init(reason: $0) }
                     ?? mergeAskRefusal(of: &confirmation, reading, numbers, of: asked, cadence: cadence, at: place)
                 guard let refusal else {
-                    let proposers = mergeProposers(in: controller, besides: asker)
-                    return completion(.ready(MergeAskOffer(confirmation: confirmation, left: controller.resumableTrain, proposers: proposers)))
+                    return completion(.ready(MergeAskOffer(
+                        confirmation: confirmation, left: controller.resumableTrain, proposers: mergeProposers(in: controller, besides: asker),
+                        spared: rightSparing(confirmation, reading, in: controller)
+                    )))
                 }
                 // One of the others is in the way, or all may be.
                 let count = reading.candidates.count
@@ -217,6 +220,24 @@ extension NiruxShellView {
                 if reading.candidates.count == count { return completion(.cannot(refusal.reason)) }
             }
         }
+    }
+
+    /// The same checks as a start without a click, on what the card shows.
+    private func rightSparing(
+        _ confirmation: MergeQueue.Confirmation, _ reading: MergeQueue.ConfirmationReading, in controller: MergeQueueController
+    ) -> MergeRight? {
+        let key = controller.key, right = sparingRight(inSpace: key.projectID), numbers = confirmation.entries.map(\.number)
+        let given = mergeRights(inSpace: key.projectID), subject = Self.mergeSubject(key.repository)
+        // The right merges nothing they said no to: the yes read here may have lifted that no.
+        let isMeant = { (line: String) in MergeVersion(line: line).map { numbers.contains($0.number) } == true }
+        let hadNo = profiles.contains { (try? askBook(ofSpace: $0.id))?.hadNo(in: subject, on: isMeant) != false }
+        let isRoutine = controller.client.allowsLeadStart && controller.resumableTrain == nil && !given.contains(right) && !hadNo
+            && reading.unattendedRefusal(
+                confirmation: confirmation, numbers: numbers, cadence: confirmation.cadence,
+                allowWithoutLocalReview: right == .leadStartsQueue && given.contains(.leadSkipsLocalReview)
+            ) == nil
+        let isReviewed = right != .tasksQueue || reading.candidates.allSatisfy { reviewGap(of: $0, in: controller) == nil }
+        return isRoutine && isReviewed ? right : nil
     }
 
     /// Why these don't go as they were read, and which one; else
@@ -368,7 +389,7 @@ extension NiruxShellView {
                 let now = offer.keeping(Set(yes.map(\.number)))
                 guard card.covers(now.card) else { return askAgain(ask, offer, about: yes, saying: agreed, orElse: end, in: key) }
                 let left = place.controller.resumableTrain?.leftBehind ?? ""
-                if let refusal = startAgreed(now.confirmation, askedByLead: isLeads(ask.asker) || isLeads(reader), at: place) { return cannot(refusal) }
+                if let refusal = startAgreed(now, askedByLead: isLeads(ask.asker) || isLeads(reader), at: place) { return cannot(refusal) }
                 end("The user agreed: \(Self.queueName(now.confirmation)) has \(MergeVersion.names(yes)). "
                     + Self.leftOutText(ask.no) + Self.endComes + left)
             }
@@ -407,14 +428,15 @@ extension NiruxShellView {
 
     /// As the user's Start in the sheet, but for what tasks proposed: the rest
     /// of it waits on. Returns why not, if it can't.
-    private func startAgreed(_ confirmation: MergeQueue.Confirmation, askedByLead: Bool, at place: MergeAskPlace) -> String? {
-        let controller = place.controller, numbers = confirmation.entries.map(\.number)
+    private func startAgreed(_ offer: MergeAskOffer, askedByLead: Bool, at place: MergeAskPlace) -> String? {
+        let confirmation = offer.confirmation, controller = place.controller, numbers = confirmation.entries.map(\.number)
         if !askedByLead, !confirmation.joinsRunningTrain, controller.nextList.isLeads {
             controller.proposeSelection(numbers, repository: controller.queueRepository)
         }
         let waiting = Set(controller.taskAsks.map(\.number)).subtracting(numbers)
         if let refusal = startConfirmed(confirmation, askedByLead: askedByLead, leaving: waiting, in: controller) { return refusal.message }
         takeOffCard(Set(numbers), in: place.key)
+        noteSpared(offer, in: place.key)
         return nil
     }
 
@@ -433,8 +455,10 @@ extension NiruxShellView {
     /// wait for what comes of one hear `news`, but `reader`, who heard it
     /// from the user.
     func dropMergeYeses(_ numbers: Set<Int>?, in key: MergeQueueKey, saying news: String?, heardBy reader: Ask.Asker? = nil) {
-        let followed = mergeAsks.yeses[key].filter { numbers?.contains($0.key) != false && $0.value.stage == .answering }.values
+        let dropped = mergeAsks.yeses[key].filter { numbers?.contains($0.key) != false && $0.value.stage != .used }.values
+        let followed = dropped.filter { $0.stage == .answering }
         mergeAsks.yeses.takeBack(numbers, in: key)
+        _ = try? changeAsks(inSpace: key.projectID) { $0.takeBack(Set(dropped.map(\.answer))) }
         let book = asks.books[key.projectID]
         for ask in book?.asks ?? [] where book?.clicked.contains(ask.id) == true && mergeAskQueue(ask)?.key == key {
             guard !mergeAsks.yeses[key].contains(where: { $0.value.answer == ask.id && $0.value.stage == .answering }) else { continue }
@@ -538,7 +562,7 @@ extension NiruxShellView {
     }
 
     nonisolated static func mergeSubject(_ repository: GitHubRepository) -> Ask.Subject {
-        Ask.Subject(kind: mergeAskKind, scope: repository.ownerAndName)
+        Ask.Subject(kind: MergeVersion.kind, scope: repository.ownerAndName)
     }
 
     // MARK: While it waits
@@ -690,7 +714,7 @@ extension NiruxShellView {
                 // The others, next.
                 mergeAsks.proposalsRead[key] = nil
                 let byLead = covered.numbers.contains { isLeads(mergeAsks.yeses[key][$0]?.asker) }
-                if let refusal = startAgreed(covered.confirmation, askedByLead: byLead, at: place) {
+                if let refusal = startAgreed(covered, askedByLead: byLead, at: place) {
                     NiruxDebugLog.log("Merge ask: an agreed proposal waits: \(refusal)")
                     mergeAsks.proposalsRead[key] = (waiting, now)
                 }
@@ -746,7 +770,7 @@ extension NiruxShellView {
 
     /// Its queue; nil for a repository or a space no card of Nirux's named.
     func mergeAskQueue(_ ask: Ask) -> (key: MergeQueueKey, controller: MergeQueueController)? {
-        guard ask.subject.kind == Self.mergeAskKind, let repository = GitHubRepository(ownerAndName: ask.subject.scope),
+        guard ask.subject.kind == MergeVersion.kind, let repository = GitHubRepository(ownerAndName: ask.subject.scope),
               let spaceID = asks.space(of: ask.id) else { return nil }
         return (MergeQueueKey(projectID: spaceID, repository: repository), mergeQueue(projectID: spaceID, repository: repository))
     }

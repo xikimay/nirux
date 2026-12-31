@@ -46,7 +46,7 @@ extension NiruxShellView {
     /// `again`: the user wants to be asked what they refused.
     @discardableResult
     func openAsk(
-        _ card: AskCard, by asker: Ask.Asker, inSpace spaceID: String, again: Bool = false, following: String? = nil
+        _ card: AskCard, by asker: Ask.Asker, inSpace spaceID: String, again: Bool = false, following: String? = nil, alerts: Bool = true
     ) -> AskOutcome {
         guard window != nil, asks.subjects[card.subject.kind] != nil else { return .noCard("Nirux has no window to show it in") }
         do {
@@ -54,7 +54,7 @@ extension NiruxShellView {
                 $0.ask(card, by: asker, id: UUID().uuidString, again: again, following: following, at: Date().timeIntervalSince1970)
             }
             if case .asked = outcome {
-                if following == nil { alert(of: card, by: asker, inSpace: spaceID) }
+                if following == nil, alerts { alert(of: card, by: asker, inSpace: spaceID) }
                 updateSidebar()
             }
             return outcome

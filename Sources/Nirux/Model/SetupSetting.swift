@@ -9,6 +9,8 @@ struct SetupSetting {
         var space: SpaceDefaults
         var app: PersistedSettings
         var hasLead = false
+        /// Until when, of the rights to merge that are on: none for one given for good.
+        var rightEnds: [MergeRight: Date] = [:]
     }
 
     /// As JSON gives it.
@@ -99,15 +101,20 @@ struct SetupSetting {
     }
 
     /// Off, and still in the space's file (`GivenRights.counted`): off again takes it out.
-    private func isLeftInTheFile(_ values: Values) -> Bool {
-        MergeRight(rawValue: name).map { values.space[keyPath: $0.key] == false } ?? false
+    private func isLeftInTheFile(_ values: Values) -> Bool { right.map { values.space[keyPath: $0.key] == false } ?? false }
+
+    func isSame(_ one: Values, _ other: Values) -> Bool { value(one) == value(other) && end(one) == end(other) }
+
+    func copy(from: Values, to: inout Values) {
+        fields.forEach { $0(from, &to) }
+        if let right { to.rightEnds[right] = from.rightEnds[right] }
     }
 
-    func isSame(_ one: Values, _ other: Values) -> Bool { value(one) == value(other) }
+    var right: MergeRight? { MergeRight(rawValue: name) }
 
-    func copy(from: Values, to: inout Values) { fields.forEach { $0(from, &to) } }
+    private func end(_ values: Values) -> Date? { right.flatMap { values.rightEnds[$0] } }
 
-    func line(_ values: Values) -> String { line(value(values)) }
+    func line(_ values: Values) -> String { line(value(values)) + (end(values).map { " until \(MergeRule.day($0))" } ?? "") }
 
     func line(_ value: Value) -> String { "\(title): \(label(value).shortModeName)" }
 
@@ -338,6 +345,7 @@ extension SetupSetting {
             value: { .flag(decidedBy($0) != nil || $0[keyPath: path] ?? byDefault) }, allows: { value, _ in mover.allows(value) },
             set: { value, values in
                 values[keyPath: path] = value == .flag(byDefault) ? nil : value == .flag(true)
+                if let right = MergeRight(rawValue: name) { values.rightEnds[right] = nil }
                 if value == .flag(false) { clearing(&values.space) }
             },
             fields: [field(path)] + fields, decidedBy: decidedBy, needsToo: needs

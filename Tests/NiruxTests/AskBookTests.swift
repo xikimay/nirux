@@ -182,6 +182,61 @@ final class AskBookTests: XCTestCase {
         XCTAssertNil(book["302.0"], "its agent heard of it")
     }
 
+    // MARK: Yeses in a row (Specs/Agreements/Rule.tla, "Row")
+
+    private static let merges = Ask.Subject(kind: MergeVersion.kind, scope: "acme/widgets")
+
+    /// A yes to one merge that `right` would have spared the user, or not.
+    private func agree(to line: String, sparedBy right: MergeRight? = .leadStartsQueue, at time: TimeInterval, in book: inout AskBook) {
+        _ = book.note(isYes: true, to: [line], of: Self.merges, by: Self.asker, id: line, at: time)
+        book.settle(line, yes: [], no: [], at: time)
+        if let right { book.noteSpared(line, by: right) }
+    }
+
+    private func row(_ book: AskBook, at time: TimeInterval = 100) -> [String] {
+        book.yesesInARow(sparedBy: .leadStartsQueue, at: Date(timeIntervalSince1970: time)).map(\.id)
+    }
+
+    func testOnlyWhatTheRightWouldHaveSparedCounts() {
+        var book = AskBook([])
+        agree(to: "1@a", at: 1, in: &book)
+        agree(to: "2@a", sparedBy: nil, at: 2, in: &book)
+        agree(to: "3@a", sparedBy: .tasksQueue, at: 3, in: &book)
+        agree(to: "4@a", at: 4, in: &book)
+        XCTAssertEqual(row(book), ["4@a", "1@a"])
+        XCTAssertEqual(row(book, at: 2 + MergeRule.lifetime), ["4@a"], "within thirty days")
+    }
+
+    /// A no ends the row, and still does once a later yes to the same made it forgotten.
+    func testANoInBetweenEndsTheRow() {
+        var book = AskBook([])
+        agree(to: "1@a", at: 1, in: &book)
+        _ = book.note(isYes: false, to: ["2@a"], of: Self.merges, by: Self.asker, id: "no", at: 2)
+        agree(to: "3@a", at: 3, in: &book)
+        XCTAssertEqual(row(book), ["3@a"])
+        book.forgetNo(to: ["2@a"], in: Self.merges)
+        XCTAssertEqual(row(book), ["3@a"])
+    }
+
+    func testAYesTakenBackEndsTheRow() {
+        var book = AskBook([])
+        for (index, line) in ["1@a", "2@a", "3@a"].enumerated() { agree(to: line, at: TimeInterval(index), in: &book) }
+        book.takeBack(["2@a"])
+        XCTAssertEqual(row(book), ["3@a"])
+    }
+
+    /// They brought it once: turned off since, it takes new ones to be offered again.
+    func testARuleAgreedToUsesTheYesesBeforeIt() {
+        var book = AskBook([])
+        agree(to: "1@a", at: 1, in: &book)
+        _ = book.note(
+            isYes: true, to: [MergeRight.leadStartsQueue.rawValue], of: MergeRule.subject(ofSpace: "space"), by: Self.asker, id: "rule", at: 2
+        )
+        XCTAssertEqual(row(book), [])
+        agree(to: "3@a", at: 3, in: &book)
+        XCTAssertEqual(row(book), ["3@a"])
+    }
+
     func testAFileItCouldNotReadAgainIsNeverWritten() throws {
         let store = try XCTUnwrap(AskStore(spaceID: "space", stateDirectory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
         var book = AskBook([])

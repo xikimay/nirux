@@ -74,7 +74,7 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(row.line, "Set up: 3 settings and 1 more")
             shell.undoSetupChange(row.id, workspaceID: task.0.id)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
-            XCTAssertEqual(try shell.rightsStore.load()?.has(.leadStartsQueue, inSpace: lead.space), false, "the record gave it back too")
+            XCTAssertEqual(try shell.rightsStore.load()?.counting(inSpace: lead.space), [], "the record gave it back too")
             XCTAssertNotEqual(Persistence.load()?.settings?.generateTaskNames, true)
             XCTAssertFalse(shell.spaceDefaults(lead.space).followsUpPullRequests)
         }
@@ -565,7 +565,7 @@ extension ChangeSetupFlowTests {
 
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rights)
             shell.showSpaceSettings(profileID: lead.space, tab: .lead)
-            XCTAssertEqual(try shell.rightsStore.load()?.has(.leadStartsQueue, inSpace: lead.space), false, "written once it can be")
+            XCTAssertEqual(try shell.rightsStore.load()?.counting(inSpace: lead.space), [], "written once it can be")
         }
     }
 
@@ -624,7 +624,38 @@ extension ChangeSetupFlowTests {
             shell.showSpaceSettings(profileID: lead.space, tab: .defaults)
             let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)), pane = try XCTUnwrap(shell.spaceSettings?.defaults)
             _ = try pane.actions.save(SpaceDefaults(tasksQueuePullRequests: true), store.load()).get()
-            XCTAssertEqual(try shell.rightsStore.load()?.given(inSpace: lead.space), [.tasksQueue])
+            XCTAssertEqual(try shell.rightsStore.load()?.counting(inSpace: lead.space), [.tasksQueue])
+        }
+    }
+
+    /// With its end, whatever puts it back or writes the file whole (Specs/Agreements/Rule.tla).
+    func testARightKeepsItsEnd() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell, end = Date().addingTimeInterval(3600)
+            @MainActor func isLeft(_ message: String, line: UInt = #line) {
+                XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue], message, line: line)
+                XCTAssertEqual(try? shell.rightsStore.load()?.given(inSpace: lead.space), [.leadStartsQueue: end], message, line: line)
+            }
+            shell.changeSpaceDefaults(spaceID: lead.space, until: [.leadStartsQueue: end]) { $0.leadStartsMergeQueue = true }
+            _ = try change(["settings": ["leadDailyPass": false]], from: task, harness)
+            isLeft("another setting changed")
+            let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
+            shell.showSpaceSettings(profileID: lead.space, tab: .defaults)
+            _ = try XCTUnwrap(shell.spaceSettings?.defaults).actions.save(store.load().defaults, store.load()).get()
+            isLeft("the Defaults tab saved")
+
+            let off = try change(["settings": ["leadStartsMergeQueue": false]], from: task, harness)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [], off.text)
+            shell.undoSetupChange(try XCTUnwrap(row(of: task.0, shell)).id, workspaceID: task.0.id)
+            isLeft("undone")
+
+            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
+            let control = try XCTUnwrap(shell.spaceSettings?.lead.startsMergeQueueSwitch)
+            for state in [NSControl.StateValue.off, .on] {
+                control.state = state
+                XCTAssertTrue(control.sendAction(control.action, to: control.target))
+            }
+            XCTAssertEqual(try shell.rightsStore.load()?.given(inSpace: lead.space), [.leadStartsQueue: .distantFuture], "the switch gives it for good")
         }
     }
 
@@ -690,7 +721,7 @@ extension ChangeSetupFlowTests {
             let known = reads.withLock { $0 }
             XCTAssertFalse(try change(["settings": ["leadStartsMergeQueue": false]], from: task, harness).isError)
             XCTAssertEqual(reads.withLock { $0 }, known, "nor does an agent that takes a right back")
-            XCTAssertEqual(try shell.rightsRecord().given(inSpace: lead.space).contains(.leadStartsQueue), false)
+            XCTAssertEqual(try shell.rightsRecord().counting(inSpace: lead.space).contains(.leadStartsQueue), false)
         }
     }
 

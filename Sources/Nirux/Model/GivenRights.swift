@@ -21,62 +21,89 @@ extension SpaceDefaults {
     var mergeRights: Set<MergeRight> { Set(MergeRight.allCases.filter { self[keyPath: $0.key] == true }) }
 }
 
-/// The rights the user gave with a click in Nirux, by space (docs/design/agreements.md, "The mark on a right").
+/// The rights the user gave with a click in Nirux, by space (docs/design/agreements.md, "The mark on a right"), each for
+/// good or until a moment (Specs/Agreements/Rule.tla).
 struct GivenRights: Codable, Equatable, Sendable {
     /// By raw value: a newer build's stay.
     private var spaces: [String: Set<String>] = [:]
+    /// Those with an end, never in `spaces`: a Nirux that knows no end gives none of them.
+    private var ends: [String: [String: Date]] = [:]
     /// Their files couldn't be read when the others were trusted: each is, the first time it can.
     private(set) var unread: Set<String> = []
 
     init() {}
 
-    /// What each space's file says when there is no record yet: trusted that once.
-    init(trusting files: [String: SpaceDefaults?]) {
-        unread = Set(files.keys)
-        self = keeping(files)
+    /// A record from before the ends has none.
+    init(from decoder: Decoder) throws {
+        let record = try decoder.container(keyedBy: CodingKeys.self)
+        spaces = try record.decode([String: Set<String>].self, forKey: .spaces)
+        ends = try record.decodeIfPresent([String: [String: Date]].self, forKey: .ends) ?? [:]
+        unread = try record.decode(Set<String>.self, forKey: .unread)
     }
 
-    func has(_ right: MergeRight, inSpace id: String) -> Bool { spaces[id]?.contains(right.rawValue) == true }
+    /// What each space's file says when there is no record yet: trusted that once.
+    init(trusting files: [String: SpaceDefaults?], at now: Date) {
+        unread = Set(files.keys)
+        self = keeping(files, at: now)
+    }
 
-    func given(inSpace id: String) -> Set<MergeRight> { Set(MergeRight.allCases.filter { has($0, inSpace: id) }) }
+    /// Until when each was given, one that ended since too; for good, `.distantFuture`.
+    func given(inSpace id: String) -> [MergeRight: Date] {
+        let known = MergeRight.allCases.compactMap { right in end(of: right.rawValue, inSpace: id).map { (right, $0) } }
+        return Dictionary(uniqueKeysWithValues: known)
+    }
+
+    private func end(of right: String, inSpace id: String) -> Date? {
+        ends[id]?[right] ?? (spaces[id]?.contains(right) == true ? .distantFuture : nil)
+    }
 
     /// One that doesn't count reads false: off, and still in the file. Nil is off everywhere.
-    func counted(_ defaults: SpaceDefaults, inSpace id: String) -> SpaceDefaults {
-        defaults.mergeRights.filter { !has($0, inSpace: id) }.reduce(into: defaults) { $0[keyPath: $1.key] = false }
+    func counted(_ defaults: SpaceDefaults, inSpace id: String, at now: Date) -> SpaceDefaults {
+        let given = given(inSpace: id)
+        return defaults.mergeRights.filter { given[$0, default: .distantPast] <= now }.reduce(into: defaults) { $0[keyPath: $1.key] = false }
     }
 
-    /// The space's are `given`, and no other this build knows.
-    func setting(_ given: Set<MergeRight>, inSpace id: String) -> GivenRights {
-        let left = (spaces[id] ?? []).subtracting(MergeRight.allCases.map(\.rawValue)).union(given.map(\.rawValue))
+    /// When the first of those that count stops to.
+    func firstEnd(after now: Date) -> Date? { ends.values.flatMap(\.values).filter { $0 > now }.min() }
+
+    /// The space's are `given`, each until then, and no other this build knows.
+    func setting(_ given: [MergeRight: Date], inSpace id: String) -> GivenRights {
+        let known = Set(MergeRight.allCases.map(\.rawValue))
+        let always = (spaces[id] ?? []).subtracting(known).union(given.filter { $0.value == .distantFuture }.map(\.key.rawValue))
+        let ending = (ends[id] ?? [:]).filter { !known.contains($0.key) }
+            .merging(given.filter { $0.value != .distantFuture }.map { ($0.key.rawValue, $0.value) }) { $1 }
         var next = self
-        next.spaces[id] = left.isEmpty ? nil : left
+        next.spaces[id] = always.isEmpty ? nil : always
+        next.ends[id] = ending.isEmpty ? nil : ending
         next.unread.remove(id)
         return next
     }
 
-    /// Without `taken` of the space's.
-    func removing(_ taken: Set<MergeRight>, fromSpace id: String) -> GivenRights {
-        taken.isEmpty ? self : setting(given(inSpace: id).subtracting(taken), inSpace: id)
-    }
-
+    /// It gives nothing `other` doesn't, nor for longer.
     func isWithin(_ other: GivenRights) -> Bool {
-        spaces.allSatisfy { other.spaces[$0.key, default: []].isSuperset(of: $0.value) }
+        spaces.allSatisfy { id, rights in rights.allSatisfy { other.end(of: $0, inSpace: id) == .distantFuture } }
+            && ends.allSatisfy { id, ends in ends.allSatisfy { $0.value <= other.end(of: $0.key, inSpace: id) ?? .distantPast } }
     }
 
     func forgetting(space id: String) -> GivenRights {
         var next = self
         next.spaces[id] = nil
+        next.ends[id] = nil
         next.unread.remove(id)
         return next
     }
 
     /// Without those a space's file no longer has, or a space no longer there: back in it, they would be the file's word again.
-    func keeping(_ files: [String: SpaceDefaults?]) -> GivenRights {
-        let left = unread.union(spaces.keys).subtracting(files.keys).reduce(self) { $0.forgetting(space: $1) }
-        return files.reduce(left) { rights, file in
-            guard let held = file.value?.mergeRights else { return rights }
-            return rights.setting(unread.contains(file.key) ? held : held.intersection(given(inSpace: file.key)), inSpace: file.key)
-        }
+    func keeping(_ files: [String: SpaceDefaults?], at now: Date) -> GivenRights {
+        let left = unread.union(spaces.keys).union(ends.keys).subtracting(files.keys).reduce(self) { $0.forgetting(space: $1) }
+        return files.reduce(left) { rights, file in file.value.map { rights.following($0, ofSpace: file.key, at: now) } ?? rights }
+    }
+
+    /// As the space's file has them now. One that ended stays, to say so, whatever the file has.
+    func following(_ defaults: SpaceDefaults, ofSpace id: String, at now: Date) -> GivenRights {
+        let held = defaults.mergeRights
+        guard !unread.contains(id) else { return setting(.init(uniqueKeysWithValues: held.map { ($0, .distantFuture) }), inSpace: id) }
+        return setting(given(inSpace: id).filter { held.contains($0.key) || $0.value <= now }, inSpace: id)
     }
 
     struct NoAnswerYet: LocalizedError {
@@ -119,23 +146,23 @@ struct GivenRights: Codable, Equatable, Sendable {
         func save(_ rights: GivenRights) throws { try write(JSONEncoder().encode(rights)) }
 
         /// The record, given what the spaces' files hold: the first one trusts them.
-        func take(_ record: GivenRights?, given files: [String: SpaceDefaults?]) throws -> GivenRights {
+        func take(_ record: GivenRights?, given files: [String: SpaceDefaults?], at now: Date) throws -> GivenRights {
             guard let record else {
-                let rights = GivenRights(trusting: files)
+                let rights = GivenRights(trusting: files, at: now)
                 try save(rights)
                 return rights
             }
-            let rights = record.keeping(files)
+            let rights = record.keeping(files, at: now)
             // Not written, it is dropped again at the next launch.
             if rights != record, (try? save(rights)) == nil { NiruxDebugLog.log("GivenRights: could not write what the files lost") }
             return rights
         }
 
-        func take() throws -> GivenRights { try take(Result { try load() }) }
+        func take(at now: Date) throws -> GivenRights { try take(Result { try load() }, at: now) }
 
         /// Given what every space's file holds now.
-        func take(_ read: Result<GivenRights?, any Error>) throws -> GivenRights {
-            do { return try take(read.get(), given: SpaceDefaultsStore.all()) } catch {
+        func take(_ read: Result<GivenRights?, any Error>, at now: Date) throws -> GivenRights {
+            do { return try take(read.get(), given: SpaceDefaultsStore.all(), at: now) } catch {
                 NiruxDebugLog.log("GivenRights: no record: \(error)")
                 throw error
             }

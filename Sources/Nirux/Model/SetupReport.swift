@@ -47,6 +47,7 @@ struct SetupReport: Sendable {
     /// Why `defaults` isn't all the user chose (`SpaceDefaultsStore.Loaded.problem`).
     let defaultsProblem: String?
     var uncountedRights: String?
+    var rightEnds: [MergeRight: Date] = [:]
     /// What the open setup card asks the user (`SetupAsk.titles`).
     var asked: [String] = []
     /// Why Nirux won't write board.json (`BoardConfigStore.ReadOnlyReason`).
@@ -167,12 +168,13 @@ struct SetupReport: Sendable {
     private var rights: Feature {
         func may(_ allowed: Bool, _ what: String) -> String { (allowed ? "may " : "may not ") + what }
         let merges = defaults.mergeRights
+        func until(_ right: MergeRight) -> String { rightEnds[right].map { " until \(MergeRule.time($0))" } ?? "" }
         let trainProblems = queues.filter { $0.problem == nil }.map(\.trainProblem)
         let lead = defaults.hasTeam && !isGeneral ? [
             "the Lead " + may(defaults.leadStartsTasksWithoutAsking, "start tasks without asking"),
-            "the Lead " + may(merges.contains(.leadStartsQueue), "start the merge queue")
-                + (merges.isSuperset(of: [.leadStartsQueue, .leadSkipsLocalReview]) ? ", without a local code review" : ""),
-            "tasks " + may(merges.contains(.tasksQueue), "queue their own pull request")
+            "the Lead " + may(merges.contains(.leadStartsQueue), "start the merge queue") + until(.leadStartsQueue)
+                + (merges.isSuperset(of: [.leadStartsQueue, .leadSkipsLocalReview]) ? ", without a local code review" + until(.leadSkipsLocalReview) : ""),
+            "tasks " + may(merges.contains(.tasksQueue), "queue their own pull request") + until(.tasksQueue)
                 + (merges.contains(.tasksQueue) && !trainProblems.isEmpty && !trainProblems.contains(nil)
                     ? " (to no effect: \(trainProblems.compactMap(\.self)[0]))" : ""),
         ] : []

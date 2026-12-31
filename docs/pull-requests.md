@@ -117,6 +117,8 @@ This doesn't start the queue.
 
 **What You Agreed To…** in the command palette (`Cmd+P`) lists what was done in the current space, the latest first: `Merged #12 Dim the lamp`, `Started “Dim the lamp”`, `Cleaned up “Dim the lamp”`. Under each is what you had said before it: `You agreed 14:02` (and `then wrote to the Lead at 14:05` if you did), `Changed since your yes at 14:02`, `You wrote to the Lead at 14:02`, `You said no at 14:02`, `You started it yourself`, `Allowed by your setting` for a merge you let the Lead or tasks make, or that Nirux found nothing: `No agreement found` for a merge by the queue, `Nirux wasn’t asked` for one made elsewhere (yours on GitHub included), `No word from you in the day before` for a start, `No word from you since the task began` for a cleanup. `Return` opens the agent you answered while it is open, else the task, else the pull request.
 
+Above them is what merges without asking you now: `Allowed now: the Lead starts the merge queue`, until when, and how many merges it let through. `Return` there opens its switch.
+
 Nirux finds a yes when you type it, or click it, as the answer to a question of Claude's that names the pull requests to merge or the tasks to start or clean up (`Shall I start “Dim the lamp”?`). It also finds one when you click Merge on [the Lead's card](spaces-and-tasks.md#the-lead), Start in the merge queue's sheet, or Resume, and when you start or clean up a task yourself. It notes your other messages without their words.
 
 The list only observes: it stops nothing. What Nirux merges without you is up to [your settings](spaces-and-tasks.md#the-lead), and [your no](#saying-no) comes before them. The list starts with the version of Nirux that added it, covers the merges of your GitHub account and the tasks Nirux started or cleaned up, and stays on your Mac. A worktree you add or remove yourself with `git` isn't in it. The rules are in the design record [Agreements](design/agreements.md).
@@ -126,6 +128,14 @@ The list only observes: it stops nothing. What Nirux merges without you is up to
 When you agree to a merge, on the card or by typing `yes` to an agent that asks `Shall I merge #12?`, the agent's row says what Nirux understood: `You agreed to merge #12`, with **Undo**. Undo stays until Nirux asks GitHub for the merge, however long that takes. It takes back that yes only: the pull request leaves the merge queue, the others go on, and the agent hears it. A train that already had it is made again without it. Undo doesn't stop an agent that merges with `gh` by itself.
 
 A yes you type also answers the card about the same pull requests, so you don't say it twice. If the card shows something the question didn't say, such as a new commit or a warning, it stays, and nothing merges. A typed `no` works as **Not Now**. Words Nirux doesn't recognise as a plain yes or no change nothing. After Nirux restarts, no receipt shows: Nirux asks you again about what hadn't merged.
+
+### Not being asked for a while
+
+Once you said yes to merges three times in a row, the agent's row offers **Always…**. It opens a card that says what would merge without asking you, and until when. **Allow** lets it for 30 days, with **Undo** on the row for an hour. **Not Now** puts the offer away for 90 days.
+
+Only routine merges count, those with nothing to warn you of. A `no`, an Undo or a Stop starts the count again. In a space with a Lead, it is the Lead that then starts the queue; without one, tasks queue their own pull request.
+
+[What you said no to](#saying-no) is still asked. **Space Settings › Lead** says until when it is on, and turns it off at any time; turned off then on again there, it has no end. When the 30 days are over, Nirux asks you again, a train under way stops before its merge, and your next yes offers **Always…** again.
 
 ### Saying no
 

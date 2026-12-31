@@ -25,6 +25,7 @@ enum SidebarRowAction: Hashable {
     case undoKept(brick: String)
     case undoMerge(answer: String)
     case undoSetup(change: String)
+    case always(MergeRight)
     case cleanUp
     case seeCheck(url: String)
     case seeChanges
@@ -141,8 +142,22 @@ extension WorkspaceInfo {
         }
         if let setupChange {
             offers.append(SidebarRowOffer(
-                choices: [Choice(action: .undoSetup(change: setupChange.id), title: "Undo", toolTip: "Put it back as it was before the agent changed it")],
+                choices: [Choice(action: .undoSetup(change: setupChange.id), title: "Undo", toolTip: "Put it back as it was before")],
                 isNeeded: !offers.contains(where: \.isNeeded), reason: setupChange.line, explanation: setupChange.explanation
+            ))
+        }
+        // Once the yes that brings it can't be undone any more.
+        if let ruleOffer, mergeReceipts.isEmpty {
+            offers.append(SidebarRowOffer(
+                choices: [Choice(action: .always(ruleOffer.right), title: "Always…", toolTip: "See what it would allow, and until when")],
+                isNeeded: !offers.contains(where: \.isNeeded), reason: ruleOffer.line
+            ))
+        }
+        // Said for a day, with nothing to press: under what has a button.
+        if isLead, leadReview.title == nil, let dailyPassNote {
+            offers.append(SidebarRowOffer(
+                isNeeded: !offers.contains(where: \.isNeeded), reason: dailyPassNote,
+                explanation: "What the Lead's daily pass read of the space's day. Its reply in its terminal says what it proposes, and why."
             ))
         }
 
@@ -193,11 +208,6 @@ extension WorkspaceInfo {
             let explanation = leadReview.toolTip(dailyPassNote: dailyPassNote)
             let choice = SidebarRowOffer.Choice(action: .reviewProposals, title: "Review", toolTip: explanation)
             offers.append(SidebarRowOffer(choices: [choice], reason: title, explanation: explanation))
-        } else if let dailyPassNote {
-            offers.append(SidebarRowOffer(
-                reason: dailyPassNote,
-                explanation: "What the Lead's daily pass read of the space's day. Its reply in its terminal says what it proposes, and why."
-            ))
         }
         if !mergeReceipts.isEmpty { offers.indices.forEach { offers[$0].isNeeded = false } }
         return offers

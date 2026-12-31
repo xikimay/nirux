@@ -85,6 +85,7 @@ extension NiruxShellView {
             )
             info.ask = askQuestions[workspace.id]
             info.mergeReceipts = mergeReceipts[workspace.id] ?? []
+            info.ruleOffer = ruleOffer(on: workspace)
             info.handoff = rowHandoffOffer(of: workspace, isActive: isActive, snapshot: snapshot)
             info.finish = finish(of: workspace, missions: missions[workspace.id] ?? [], leads: leads, now: now)
             if info.finish != nil {
