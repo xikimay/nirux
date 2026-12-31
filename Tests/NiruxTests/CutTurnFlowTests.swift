@@ -93,7 +93,11 @@ final class CutTurnFlowTests: XCTestCase {
     /// The nth check since `start`, each past the last one's spacing.
     private func check(_ nth: Double, since start: TimeInterval, _ harness: UIFlowHarness) {
         harness.shell.resumeCutTurns(snapshot: ProcessSnapshot(), now: start + nth * Self.step)
-        harness.waitUntil("the check over") { !harness.shell.cutTurnPace.isAsking }
+        harness.waitUntil("the check over, its continue sent") {
+            !harness.shell.cutTurnPace.isAsking && harness.shell.workspaces.flatMap(\.columns).allSatisfy { column in
+                column.pty?.agentTurnFailure.map { $0.resumeSentAt == nil || $0.resumeKeystrokeAt != nil } ?? true
+            }
+        }
     }
 
     func testCutTurnsGoOnOnceEachAndOneAtATimeOnceTheMacIsAwake() throws {
