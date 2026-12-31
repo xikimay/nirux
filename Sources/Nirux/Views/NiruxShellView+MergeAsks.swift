@@ -685,8 +685,8 @@ extension NiruxShellView {
             guard covered.numbers.isEmpty else {
                 // The others, next.
                 mergeAsks.proposalsRead[key] = nil
-                let isLeads = covered.numbers.contains { isLeads(mergeAsks.yeses[key][$0]?.asker) }
-                if let refusal = startAgreed(covered.confirmation, askedByLead: isLeads, at: place) {
+                let byLead = covered.numbers.contains { isLeads(mergeAsks.yeses[key][$0]?.asker) }
+                if let refusal = startAgreed(covered.confirmation, askedByLead: byLead, at: place) {
                     NiruxDebugLog.log("Merge ask: an agreed proposal waits: \(refusal)")
                     mergeAsks.proposalsRead[key] = (waiting, now)
                 }
