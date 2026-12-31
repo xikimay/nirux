@@ -1072,6 +1072,15 @@ A queue that runs a train takes them, for a train after it:
   never rode, and whether the list is the user's now (section 3.8):
   `queue_merge` would be refused.
 
+- **Taken back** (`MergeQueue.Event.takeBack`, 2026-12-31): the Undo of a
+  [receipt](agreements.md#the-receipt), in any cadence. The pull request leaves
+  (`StopReason.takenBack`) and the queue goes on, until GitHub is asked for the
+  merge that would land it (`canLeave`). A train that holds it can't land any
+  more: it closes, its branch goes, and the others ride again together, since
+  nothing says they are red. An answer that says what a call made on GitHub is
+  waited for first, so that nothing is left there. A Stop would have held the
+  others for a yes that isn't theirs.
+
 Not done: a second train's checks running while the first one's post-merge
 run goes on. It would shorten the cycle and put fewer pull requests in each
 run, the opposite of what a train is for. A pull request GitHub calls
@@ -1209,6 +1218,12 @@ refusals, sheet, trains.
   Start of the user's or the Lead's, whose sheet then preselects Train. Taken
   back, the permission holds the asks that wait, one being read included, until
   it is given again; what a queue already has rides on, as for the Lead's.
+- **A card, where the Lead may not start the queue** (2026-12-31): the ask
+  would wait until someone opens the Board. Nirux asks the user about it on the
+  repository's [card](agreements.md#the-card), once it can go, and their yes
+  starts a train with it. After a no it leaves the asks and the list, and its
+  agent hears it (`TaskAsk.Outcome.declined`). Where the Lead may start it, the
+  Lead hears of the proposal, and no card shows.
 - **The code review is the head's** (`MergeQueue.reviewGap`), decided on
   2026-12-30: nobody looks at what a task merges by itself, so a code review
   must have run to its end on the commit that merges, on whatever branch. A push

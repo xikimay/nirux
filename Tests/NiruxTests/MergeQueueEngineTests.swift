@@ -64,6 +64,49 @@ final class MergeQueueEngineTests: XCTestCase {
         XCTAssertTrue(queue.noted("Merging aaaaaaa into main at 0000000: test ✓ (run 900); mergeable, not behind"))
     }
 
+    /// Whatever the queue was doing for it, its branch being updated included, until its merge is asked for.
+    func testAPullRequestTakenBackBeforeItsMergeLeavesAndTheNextOneMerges() {
+        var world = readyWorld()
+        world.pullRequests[53] = MQ.pullRequest(53, head: b)
+        world.checks[b] = MQ.checks(MQ.checkRun(id: 2))
+        world.compares[.compare(base: "main", head: a)] = .some(MergeQueue.Comparison(status: "diverged", aheadBy: 1, behindBy: 1, baseCommit: c))
+        let entries = [MQ.entry(52, head: a), MQ.entry(53, head: b)]
+        var updating = started(world, entries: entries)
+        XCTAssertEqual(updating.run(world), .updateBranch(number: 52, expectedHead: a))
+        updating.send(.takeBack([52]))
+        XCTAssertEqual(updating.pendingMutation, .updateBranch(number: 52, expectedHead: a), "a call sent is answered first")
+        updating.mutated(.refused(status: 403, message: "Resource not accessible"))
+        XCTAssertEqual(updating.run(world), .merge(number: 53, head: b, method: .merge), "what it answered is nobody's business now")
+
+        var stopping = started(world, entries: entries)
+        stopping.run(world)
+        stopping.send(.takeBack([52]))
+        stopping.send(.stop)
+        stopping.mutated(.sent)
+        XCTAssertEqual(stopping.engine.entries.map(\.step), [.stopped(.takenBack), .waiting], "still taken back once the queue stops")
+
+        world.compares = [:]
+        var merging = started(world, entries: entries)
+        XCTAssertEqual(merging.run(world), .merge(number: 52, head: a, method: .merge))
+        XCTAssertFalse(merging.engine.canLeave(52))
+        XCTAssertTrue(merging.engine.canLeave(53))
+        merging.send(.takeBack([52, 53]))
+        world.merge(52, as: c)
+        world.pushRuns[c] = [MQ.run(10, head: c)]
+        merging.mutated(.sent)
+        merging.answer(world)
+        XCTAssertFalse(merging.engine.canLeave(52), "merged, its nightly still to come")
+        XCTAssertNil(merging.run(world))
+        XCTAssertEqual(merging.phase, .finished)
+        XCTAssertEqual(merging.engine.entries.map(\.step), [.done, .stopped(.takenBack)])
+
+        var both = started(world, entries: entries)
+        both.send(.takeBack([52, 53]))
+        XCTAssertNil(both.run(world))
+        XCTAssertEqual(both.phase, .finished)
+        XCTAssertEqual(both.mutations, [])
+    }
+
     private func fastQueue(_ cadence: MergeQueue.Cadence) -> MQ.Harness {
         var queue = MQ.Harness(entries: [MQ.entry(52, head: a), MQ.entry(53, head: b)], cadence: cadence)
         queue.start()

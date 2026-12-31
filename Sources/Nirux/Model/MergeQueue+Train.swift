@@ -314,7 +314,7 @@ extension MergeQueue.Engine {
     /// landed (pushed after the last check) only if none left. Those the
     /// trains landed are named.
     private mutating func stopOnLeftOut() {
-        let stopped = entries.indices.filter { if case .stopped = entries[$0].step { true } else { false } }
+        let stopped = entries.indices.filter { if case .stopped = entries[$0].step { !entries[$0].isTakenBack } else { false } }
         let landed = (pastTrains + [train].compactMap { $0 }).filter { $0.mergeCommit != nil }
         let landedNumbers = Set(landed.flatMap(\.parts).map(\.number))
         let left = stopped.filter { !landedNumbers.contains(entries[$0].number) }
@@ -988,26 +988,41 @@ extension MergeQueue.Engine {
     private mutating func redTrain(_ red: MergeQueue.StopReason) {
         guard let train, (groups.first?.count ?? 0) > 1 || !pastTrains.isEmpty || !nextBatch.isEmpty else { return stop(red) }
         if let tree = train.tree, redTrees[tree] == nil { redTrees[tree] = red }
-        guard let number = train.number else { return mutate(.deleteBranch(name: train.branch), for: .train(.leave(red: red))) }
-        note("Closing \(train.name): \(red.message)")
-        self.train?.step = .closing(red)
-        mutate(.closePullRequest(number: number), for: .train(.redClose(red)))
+        rideAgain(train, after: red)
+    }
+
+    /// The train's pull request closes and its branch goes, then its batch rides again.
+    private mutating func rideAgain(_ train: MergeQueue.Train, after reason: MergeQueue.StopReason) {
+        guard let number = train.number else { return mutate(.deleteBranch(name: train.branch), for: .train(.leave(red: reason))) }
+        note("Closing \(train.name): \(reason.message)")
+        self.train?.step = .closing(reason)
+        mutate(.closePullRequest(number: number), for: .train(.redClose(reason)))
+    }
+
+    /// The batch rides without those the user took back: a train that holds one can't land any more.
+    mutating func rideWithoutTakenBack(now: TimeInterval) {
+        if let train { return rideAgain(train, after: .takenBack) }
+        groups[0].removeAll { entries[$0].isTakenBack }
+        for index in riders { entries[index].step = .waiting }
+        riders.isEmpty ? batchLeft(now: now) : trainStart(now: now)
     }
 
     /// Once a red train is closed and its branch gone: several pull requests
     /// ride again in two halves, one alone leaves the train. Those that left
     /// it for a conflict with its riders, or for one of them they hold, ride
-    /// again too: that rider may not land.
+    /// again too: that rider may not land. After a yes taken back, the rest
+    /// rides again together: nothing says it is red.
     private mutating func ride(after red: MergeQueue.StopReason, now: TimeInterval) {
         let batch = riders
-        if batch.count == 1 { drop(batch[0], red) }
+        let failedAlone = (train?.parts.count ?? batch.count) == 1
+        if failedAlone, let index = batch.first { drop(index, red) }
         let again = (groups.first ?? []).filter { index in
             guard case .stopped(let reason) = entries[index].step else { return true }
             return reason.kind == .conflict || reason.kind == .dependency
         }
         for index in again { entries[index].step = .waiting }
         let half = (again.count + 1) / 2
-        let halves = batch.count > 1 ? [Array(again.prefix(half)), Array(again.dropFirst(half))] : [again]
+        let halves = batch.count > 1 && red != .takenBack ? [Array(again.prefix(half)), Array(again.dropFirst(half))] : [again]
         groups.replaceSubrange(0...0, with: halves.filter { !$0.isEmpty })
         if halves.count == 2 {
             note("Splitting the batch: \(Self.numbers(halves[0].map { entries[$0].number })) first, then "
@@ -1019,7 +1034,7 @@ extension MergeQueue.Engine {
     /// A batch all of whose pull requests left: the next batch rides, or the
     /// queue stops on those that left.
     private mutating func batchLeft(now: TimeInterval) {
-        guard groups.count > 1 || !nextBatch.isEmpty else { return stopOnLeftOut() }
+        guard groups.count > 1 || !nextBatch.isEmpty else { return end() }
         guard let train else {
             groups.removeFirst()
             return nextTrain(now: now)
@@ -1034,12 +1049,7 @@ extension MergeQueue.Engine {
             groups = [nextBatch]
             nextBatch = []
         }
-        guard !groups.isEmpty else {
-            guard entries.allSatisfy({ $0.step == .done }) else { return stopOnLeftOut() }
-            current = nil
-            phase = .finished
-            return note("Finished: \(entries.count) merged")
-        }
+        guard !groups.isEmpty else { return end() }
         // A train that is over guards no merge any more.
         if var train {
             train.commits = []
@@ -1048,6 +1058,13 @@ extension MergeQueue.Engine {
         train = nil
         clocks.resetForEntry()
         trainStart(now: now)
+    }
+
+    private mutating func end() {
+        guard entries.allSatisfy({ $0.step == .done || $0.isTakenBack }) else { return stopOnLeftOut() }
+        current = nil
+        phase = .finished
+        note("Finished: \(entries.filter { $0.step == .done }.count) merged")
     }
 
     // MARK: Pull requests confirmed while a train runs
@@ -1065,6 +1082,13 @@ extension MergeQueue.Engine {
     /// It rides the train that runs, or it landed: not to confirm again.
     func holds(_ number: Int) -> Bool {
         again(number) == nil && entries.contains { $0.number == number }
+    }
+
+    /// Taken back, and the train that holds it isn't closing yet.
+    private func isLeavingTrain(_ number: Int) -> Bool {
+        guard let train, isTakenBack(number), train.parts.contains(where: { $0.number == number }) else { return false }
+        if case .closing = train.step { return false }
+        return true
     }
 
     /// Those that waited for a train after the one the queue ended at, and
@@ -1085,6 +1109,9 @@ extension MergeQueue.Engine {
         }
         let held = confirmed.map(\.number).filter(holds)
         guard held.isEmpty else { return "\(Self.numbers(held)) \(held.count == 1 ? "is" : "are") already in this queue." }
+        if let leaving = confirmed.map(\.number).first(where: isLeavingTrain) {
+            return "#\(leaving) is still leaving its train: add it again in a moment."
+        }
         // A conflict or a red run of its own comes back with the same head; a busy agent doesn't.
         let unfixed = confirmed.filter { entry in
             guard let index = again(entry.number), case .stopped(let reason) = entries[index].step else { return false }
@@ -1333,7 +1360,11 @@ extension MergeQueue.Engine {
             clocks.step = now
             read([.pullRequests(head: train.branch)], for: .train(.opened(result)))
         case .redClose(let red):
-            guard result == .sent else { return stop(red.appending(" Nirux couldn’t close \(train.name): \(Self.describe(result)).")) }
+            guard result == .sent else {
+                let why = red == .takenBack ? MergeQueue.StopReason(kind: .train, message: "The user took back their yes to a pull request "
+                    + "\(train.name) holds.") : red
+                return stop(why.appending(" Nirux couldn’t close \(train.name): \(Self.describe(result))."))
+            }
             self.train?.step = .closed
             mutate(.deleteBranch(name: train.branch), for: .train(.leave(red: red)))
         case .leave(let red):

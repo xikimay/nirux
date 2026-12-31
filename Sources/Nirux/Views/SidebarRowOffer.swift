@@ -23,6 +23,7 @@ enum SidebarRowAction: Hashable {
     case recoverLead(LeadLaunchIssue)
     case reviewProposals
     case undoKept(brick: String)
+    case undoMerge(answer: String)
     case cleanUp
     case seeCheck(url: String)
     case seeChanges
@@ -127,6 +128,12 @@ extension WorkspaceInfo {
             offers.append(SidebarRowOffer(
                 choices: [Choice(action: .undoKept(brick: kept.id), title: "Undo", toolTip: "Take “\(kept.title)” out of Knowledge: no agent gets it")],
                 isNeeded: !offers.contains(where: \.isNeeded), reason: kept.line, explanation: kept.sentence
+            ))
+        }
+        for receipt in mergeReceipts {
+            offers.append(SidebarRowOffer(
+                choices: [Choice(action: .undoMerge(answer: receipt.id), title: "Undo", toolTip: receipt.undoToolTip)],
+                isNeeded: !offers.contains(where: \.isNeeded), reason: receipt.line, explanation: receipt.explanation
             ))
         }
 

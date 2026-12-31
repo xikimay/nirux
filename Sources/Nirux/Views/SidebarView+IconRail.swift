@@ -133,11 +133,13 @@ extension SidebarView {
         // a row that says less than the amber icon: then the icon's state
         // says more.
         let saysLess = summary.status.tone == .branch || icon != rowIcon
+        let state = saysLess ? nil : summary.status.words
+        let agreed = info.mergeReceipts.first.map { "\(state ?? icon.accessibilityText) · \($0.line)" }
         let character = info.figure.map {
             IconRail.Item.Character(figure: $0, state: WorkspaceInfo.railCharacterState(info.characterState(summary: summary), icon: icon))
         }
         return IconRail.Item(
-            id: info.id, title: info.title, icon: icon, detail: saysLess ? nil : summary.status.words,
+            id: info.id, title: info.title, icon: icon, detail: agreed ?? state,
             label: info.isLead ? nil : initials[info.id], character: character, isResident: info.isResident
         )
     }

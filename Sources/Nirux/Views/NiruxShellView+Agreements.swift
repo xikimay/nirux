@@ -16,6 +16,7 @@ extension NiruxShellView {
         let question = message.question.map { asked(in: $0, of: workspace) }
         let note = Agreement.Note(at: message.at, message: message.text, place: place, question: question ?? .unknown)
         AgreementLog.shared.write([.note(note)], spaceID: workspace.profileID)
+        followMergeWords(note, in: workspace)
     }
 
     /// The user's words on their way to an agent without its keyboard.
@@ -41,6 +42,12 @@ extension NiruxShellView {
             let task = workspaces.first { !$0.isClosing && $0.taskPullRequest == pullRequest }
             return Agreement.Version(pullRequest, head: task?.headOnScreen(at: since))
         }
+    }
+
+    /// Nirux knows of no other head since.
+    func isOnScreen(_ version: Agreement.Version, at time: TimeInterval) -> Bool {
+        let task = workspaces.first { !$0.isClosing && $0.taskPullRequest == version.pullRequest }
+        return version.head != nil && task?.headOnScreen(at: time) == version.head
     }
 
     /// The user's click on the queue, Start (yes) or Stop (no), or on its

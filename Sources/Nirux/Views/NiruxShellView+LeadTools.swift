@@ -1143,6 +1143,7 @@ extension NiruxShellView {
         let automatic = controller.client.allowsLeadStart && enabled
         let place = MergeAskPlace(controller: controller, board: board, section: chosen.section, settings: settings)
         let asksAgain = LeadTools.optionalFlag(arguments, "ask_again") == true
+        if let underWay = mergesUnderWay(numbers, in: controller) { return answer(underWay, false) }
         // A train that waits to be resumed goes on as it was confirmed when the Lead asks for its pull requests again.
         // With other Board Settings it isn't resumed: these go through a Start, as any others.
         if cadence == .train, let train = controller.resumableTrain(with: settings), Set(train.parts.map(\.number)).isSubset(of: numbers) {

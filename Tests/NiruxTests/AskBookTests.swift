@@ -73,6 +73,36 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(other.untold(at: 20).map(\.id), ["one"], "not asked again: its agent hears of it")
     }
 
+    /// Answered or gone, they leave the card; the user's ticks on the others stay.
+    func testLinesLeaveTheOpenCardWhichGoesOn() throws {
+        var book = AskBook([])
+        XCTAssertEqual(ask(&book, Self.card("dim@1", "paint@1", "fix@1"), id: "one"), .asked(inPlaceOf: []))
+        book.tick("paint@1", of: "one")
+        var rest = try XCTUnwrap(book.cards["one"])
+        rest.lines.removeAll { $0.id == "dim@1" }
+        book.take(["dim@1"], off: "one", leaving: rest)
+        XCTAssertEqual(book["one"]?.lines, ["paint@1", "fix@1"])
+        XCTAssertEqual(book.cards["one"]?.leftOut.map(\.id), ["paint@1"])
+        book.take(["paint@1"], off: "one", leaving: nil)
+        XCTAssertEqual(book.leftOver.map(\.id), ["one"], "read again before it shows")
+        book.take(["fix@1"], off: "one", leaving: nil)
+        XCTAssertEqual(book.asks, [])
+    }
+
+    /// Typed, or an Undo: as strong as a click, and as short-lived for a yes.
+    func testAWordSaidWithoutTheCardCounts() {
+        var book = AskBook([])
+        let subject = Self.card().subject
+        _ = book.note(isYes: false, to: ["dim@1"], of: subject, by: Self.asker, id: "one", at: 10)
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "two", at: 20), .refused(lines: ["dim@1"], at: 10))
+        XCTAssertEqual(book.untold(at: 20).map(\.id), ["one"])
+        let yes = book.note(isYes: true, to: ["dim@1"], of: subject, by: Self.asker, id: "three", at: 30)
+        XCTAssertTrue(yes.isUnused)
+        XCTAssertEqual(book.clicked, ["three"])
+        XCTAssertNil(book.refusal(of: "dim@1", in: subject, at: 40))
+        XCTAssertEqual(AskBook(book.asks).clicked, [], "no yes of the next run")
+    }
+
     func testOldEndsAreForgottenOpenOnesNever() {
         var book = AskBook([])
         XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "one"), .asked(inPlaceOf: []))

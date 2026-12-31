@@ -243,6 +243,8 @@ extension MergeQueue {
                 resumeTrain(now: now)
             case .add(let confirmed, let author):
                 add(confirmed, by: author)
+            case .takeBack(let numbers):
+                takeBack(numbers)
             case .read(let id, let result):
                 guard let request, id == request.id, case .read(let reads, _) = request.action, let purpose else { break }
                 self.request = nil
@@ -252,6 +254,7 @@ extension MergeQueue {
                     clocks.readFailures = 0
                     clocks.secondaryLimits = 0
                     if case .paused = phase { phase = .running }
+                    if countsOnTakenBack, !awaitsWhatItMade { break }
                     observed(answers, purpose: purpose, now: now)
                 case .failure(let failure):
                     readFailed(failure, reads: reads, purpose: purpose, now: now)
@@ -291,10 +294,11 @@ extension MergeQueue {
                     default:
                         stop(StopReason(kind: .user, message: message))
                     }
-                } else {
+                } else if cadence == .train || !countsOnTakenBack {
                     mutated(result, purpose: purpose, now: now)
                 }
             }
+            goOnWithoutTakenBack(now: now)
             let output = outbox
             outbox = Output()
             return output
@@ -435,7 +439,7 @@ extension MergeQueue {
             request = nil
             purpose = nil
             outbox.request = nil
-            if let current, entries[current].step != .done { entries[current].step = .stopped(reason) }
+            if let current, entries[current].step != .done, !entries[current].isTakenBack { entries[current].step = .stopped(reason) }
             if cadence == .train { settleTrainEntries(after: reason) }
             phase = .stopped(reason)
         }
@@ -480,6 +484,55 @@ extension MergeQueue {
             note("Started: \(entries.map { "#\($0.number)" }.joined(separator: ", ")) into \(settings.baseBranch) of "
                 + "\(settings.repository) (\(cadence.title))")
             read([.auth, .rateLimit, .baseMergeQueue] + (settings.postMergeWorkflow != nil ? [.baseRuns] : []), for: .start)
+        }
+
+        // MARK: The user takes back a yes
+
+        /// The queue holds it, and no merge that would land it was asked for.
+        func canLeave(_ number: Int) -> Bool {
+            guard let index = entries.firstIndex(where: { $0.number == number }) else { return false }
+            let step = entries[index].step
+            if case .stopped(let reason) = phase { return leavesTrainToResume(reason) && (step == .stopped(reason) || step == .waiting) }
+            guard phase.isActive, !step.isOver else { return false }
+            if case .waitingForPostMerge = step { return false }
+            let rides = cadence == .train ? train?.parts.contains { $0.number == number } == true : index == current
+            guard rides else { return true }
+            if case .merge? = unconfirmedMutation { return false }
+            return train?.mergeCommit == nil
+        }
+
+        private mutating func takeBack(_ numbers: Set<Int>) {
+            let leaving = entries.indices.filter { numbers.contains(entries[$0].number) && canLeave(entries[$0].number) }
+            guard !leaving.isEmpty else { return }
+            for index in leaving { entries[index].step = .stopped(.takenBack) }
+            nextBatch.removeAll(where: leaving.contains)
+            groups = Array(groups.prefix(1)) + groups.dropFirst().map { $0.filter { !leaving.contains($0) } }.filter { !$0.isEmpty }
+            note("The user took back their yes to \(Self.numbers(leaving.map { entries[$0].number }))")
+        }
+
+        /// What the queue does now is still for a pull request the user took back.
+        private var countsOnTakenBack: Bool {
+            guard cadence == .train else { return currentEntry?.isTakenBack == true }
+            guard let train else { return groups.first?.contains { entries[$0].isTakenBack } == true }
+            return train.mergeCommit == nil && train.parts.contains { isTakenBack($0.number) }
+        }
+
+        func isTakenBack(_ number: Int) -> Bool { entries.contains { $0.number == number && $0.isTakenBack } }
+
+        /// The answer awaited says what a call made on GitHub, or whether the queue can run at all: it comes first.
+        private var awaitsWhatItMade: Bool {
+            switch purpose {
+            case .start?, .train(.opened)?, .train(.unclearPush)?, .train(.redClose)?, .train(.leave)?: true
+            default: request?.isMutation == true && outbox.request == nil
+            }
+        }
+
+        /// A read still on its way, or a request this event only just made, is dropped.
+        private mutating func goOnWithoutTakenBack(now: TimeInterval) {
+            guard phase == .running, countsOnTakenBack, !awaitsWhatItMade else { return }
+            request = nil
+            outbox.request = nil
+            cadence == .train ? rideWithoutTakenBack(now: now) : advance(now: now)
         }
 
         /// The next waiting pull request, or the end.

@@ -110,3 +110,9 @@ From the Board you can queue pull requests to merge one at a time: a click on a 
 Nirux finds a yes when you type it, or click it, as the answer to a question of Claude's that names the pull requests to merge or the tasks to start or clean up (`Shall I start “Dim the lamp”?`). It also finds one when you click Merge on [the Lead's card](spaces-and-tasks.md#the-lead), Start in the merge queue's sheet, or Resume, and when you start or clean up a task yourself. It notes your other messages without their words.
 
 The list only observes: it stops nothing. It starts with the version of Nirux that added it, covers the merges of your GitHub account and the tasks Nirux started or cleaned up, and stays on your Mac. A worktree you add or remove yourself with `git` isn't in it. The rules are in the design record [Agreements](design/agreements.md).
+
+### Taking a yes back
+
+When you agree to a merge, on the card or by typing `yes` to an agent that asks `Shall I merge #12?`, the agent's row says what Nirux understood: `You agreed to merge #12`, with **Undo**. Undo stays until Nirux asks GitHub for the merge, however long that takes. It takes back that yes only: the pull request leaves the merge queue, the others go on, and the agent hears it. A train that already had it is made again without it. Undo doesn't stop an agent that merges with `gh` by itself.
+
+A yes you type also answers the card about the same pull requests, so you don't say it twice. If the card shows something the question didn't say, such as a new commit or a warning, it stays, and nothing merges. A typed `no` works as **Not Now**. Words Nirux doesn't recognise as a plain yes or no change nothing. After Nirux restarts, no receipt shows: Nirux asks you again about what hadn't merged.

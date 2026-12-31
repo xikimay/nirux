@@ -43,6 +43,17 @@ extension MergeQueueController {
         ended.forEach { onTaskOutcome?($0, outcome) }
     }
 
+    /// What waits for a Start that isn't its task's to make.
+    var proposals: [MergeQueue.TaskAsk] { taskAsks.filter { $0.stage == .proposed } }
+
+    /// The user's no to these on their card: what tasks proposed of them
+    /// leaves the list too, unless that is the user's.
+    func decline(_ numbers: Set<Int>) {
+        let declined = Set(proposals.map(\.number)).intersection(numbers)
+        endTaskAsks(declined, .declined)
+        if nextList.isLeads { pruneSelection(closed: declined) }
+    }
+
     /// It can't ride: it leaves the list too, unless that is the user's.
     func refuseTaskAsk(_ number: Int, isOpen: Bool, why: String? = nil) {
         endTaskAsks([number], isOpen ? .refused(why) : .closed)

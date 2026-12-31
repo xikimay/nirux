@@ -123,8 +123,13 @@ extension MergeQueue {
         /// call to GitHub unanswered.
         var resumableTrain: Train? {
             guard status == .stopped, effectiveCadence == .train, !dryRun, inFlight == nil, memory != nil, let kind = stopReason?.kind,
-                  Self.resumableStops.contains(kind), let train, train.canResume else { return nil }
+                  Self.resumableStops.contains(kind), let train, train.canResume, !riding.isEmpty else { return nil }
             return train
+        }
+
+        /// The pull requests of its train, but those the user took back.
+        var riding: Set<Int> {
+            Set(train?.parts.map(\.number) ?? []).subtracting(entries.filter(\.isTakenBack).map(\.number))
         }
 
         /// It left a train on GitHub that no Resume takes up: a person looks at it first.

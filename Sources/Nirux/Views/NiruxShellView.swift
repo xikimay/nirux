@@ -702,6 +702,7 @@ final class NiruxShellView: NSView {
         sidebar.onUndoKept = { [weak self] workspaceID, brick in
             self?.undoKeptFact(brick, workspaceID: workspaceID)
         }
+        sidebar.onUndoMerge = { [weak self] answer in self?.takeBackMerges(answer) }
         sidebar.onContextOffer = { [weak self] wsIndex, colIndex, choice in
             self?.takeContextOffer(choice, workspaceIndex: wsIndex, columnIndex: colIndex)
         }
@@ -800,6 +801,7 @@ final class NiruxShellView: NSView {
         refreshProductEvidence()
         refreshAsked(now: now)
         sweepMergeWaits(now: now)
+        followMergeYeses()
         runTaskQueues(now: now)
         followAsks()
         tellAskers(snapshot: snapshot)

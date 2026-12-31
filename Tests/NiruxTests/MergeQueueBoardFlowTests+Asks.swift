@@ -8,7 +8,7 @@ import XCTest
 extension MergeQueueBoardFlowTests {
     /// #12 and #14 ready to merge, in a build that merges.
     @MainActor
-    private func withReady(
+    func withReady(
         _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, FakeQueueClient) throws -> Void
     ) throws {
         let client = FakeQueueClient()
@@ -19,7 +19,7 @@ extension MergeQueueBoardFlowTests {
     }
 
     @MainActor
-    private func ask(_ numbers: String, _ more: String = "", in shell: NiruxShellView) throws -> String {
+    func ask(_ numbers: String, _ more: String = "", in shell: NiruxShellView) throws -> String {
         let asked = try callQueueTool(#"{"prs":[\#(numbers)]\#(more)}"#, shell: shell)
         XCTAssertFalse(asked.isError, asked.text)
         XCTAssertNil(shell.mergeQueueConfirmation)
@@ -27,7 +27,7 @@ extension MergeQueueBoardFlowTests {
     }
 
     @MainActor
-    private func card(in shell: NiruxShellView, file: StaticString = #filePath, line: UInt = #line) throws -> AskCard {
+    func card(in shell: NiruxShellView, file: StaticString = #filePath, line: UInt = #line) throws -> AskCard {
         XCTAssertEqual(shell.askRequests.count, 1, file: file, line: line)
         let kind = try XCTUnwrap(shell.askRequests.first?.kind, file: file, line: line)
         guard case .ask(_, let card) = kind else { throw CocoaError(.featureUnsupported) }
@@ -35,26 +35,26 @@ extension MergeQueueBoardFlowTests {
     }
 
     @MainActor
-    private func answer(_ answer: AskAnswer, in shell: NiruxShellView) throws {
+    func answer(_ answer: AskAnswer, in shell: NiruxShellView) throws {
         shell.answerRequest(try XCTUnwrap(shell.askRequests.first), .ask(answer), button: NSView())
     }
 
     /// The last line the Lead gets, once `isOver`.
     @MainActor
-    private func news(in shell: NiruxShellView, file: StaticString = #filePath, line: UInt = #line) throws -> String {
+    func news(in shell: NiruxShellView, file: StaticString = #filePath, line: UInt = #line) throws -> String {
         waitUntil("the queue read", file: file, line: line) { shell.pendingQueuePreflights.isEmpty }
         shell.followAsks()
         return try XCTUnwrap(notices(to: "widgets", in: shell).last, file: file, line: line)
     }
 
     @MainActor
-    private func clicks(in board: ProjectBoardController) -> [Agreement.Note] {
+    func clicks(in board: ProjectBoardController) -> [Agreement.Note] {
         AgreementLog.shared.lines.load(spaceID: board.projectID).compactMap { if case .note(let note) = $0 { note } else { nil } }
     }
 
     /// This run's memory gone, the space's files as they are.
     @MainActor
-    private func forgetRun(_ shell: NiruxShellView) {
+    func forgetRun(_ shell: NiruxShellView) {
         shell.asks.books = [:]
         shell.asks.news = [:]
         shell.asks.toldWaiting = []
@@ -118,7 +118,7 @@ extension MergeQueueBoardFlowTests {
             XCTAssertEqual(try card(in: shell).lines.map(\.id), ["14@\(pushed)"])
             XCTAssertNil(queue.engine)
             XCTAssertTrue(client.mutations.isEmpty)
-            XCTAssertTrue(try news(in: shell).contains("changed since the card: nothing merged, and they are asked again"))
+            XCTAssertTrue(try news(in: shell).contains("changed since: nothing merged, and they are asked again"))
 
             let last = MQ.sha("d")
             client.update { Self.addReady([12: Self.a, 14: last], to: &$0) }
@@ -221,7 +221,7 @@ extension MergeQueueBoardFlowTests {
     /// GitHub refuses the merge: the yes stands for that version, and the
     /// Lead's next call needs no card, until `no`.
     @MainActor
-    private func refuseTwice(then no: (NiruxShellView, ProjectBoardController) -> Void) throws {
+    func refuseTwice(then no: (NiruxShellView, ProjectBoardController) -> Void) throws {
         let world = MergeQueueFlowTests.GitHubWorld(pullRequests: [14: Self.b], mergeRefusal: "gh: Resource not accessible (HTTP 403)\n")
         try withBoard(world: world, isDryRun: false) { shell, board in
             let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)

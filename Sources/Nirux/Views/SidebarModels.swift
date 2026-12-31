@@ -556,6 +556,8 @@ struct WorkspaceInfo: Hashable {
     var dailyPassNote: String?
     /// What its agent just kept at the user's request.
     var kept: SidebarKeptFact?
+    /// The user's yeses to merges it got, the last one first.
+    var mergeReceipts: [SidebarMergeReceipt] = []
     /// Its pull request's automatic follow-up, when the row says it.
     var followUp: SidebarFollowUp?
     /// What one of its agents waits for, its turn over.

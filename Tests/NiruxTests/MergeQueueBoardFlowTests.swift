@@ -487,8 +487,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     /// The space's tasks on feat/login (#12) and feat/api (#14), both pushed, reviewed and green, beside a Lead whose own switch is on.
     @MainActor
-    private func withTasks(
-        allowed: Bool = true, _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, FakeQueueClient) throws -> Void
+    func withTasks(
+        allowed: Bool = true, leadStarts: Bool = true, _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, FakeQueueClient) throws -> Void
     ) throws {
         let client = FakeQueueClient()
         try withBoard(queueClient: client) { shell, board in
@@ -507,7 +507,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             client.update { $0 = ready }
             try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" }).isLead = true
             shell.changeSpaceDefaults(spaceID: board.projectID) {
-                $0.leadStartsMergeQueue = true
+                $0.leadStartsMergeQueue = leadStarts ? true : nil
                 $0.tasksQueuePullRequests = allowed ? true : nil
             }
             try body(shell, board, shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets), client)
@@ -521,7 +521,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     /// One more commit on the task's branch, pushed: its head.
     @MainActor
-    private func push(_ title: String, number: Int, in shell: NiruxShellView, to client: FakeQueueClient) throws -> String {
+    func push(_ title: String, number: Int, in shell: NiruxShellView, to client: FakeQueueClient) throws -> String {
         let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
         try BoardConfigSuggestionsTests.git(["commit", "-q", "--allow-empty", "-m", "more"], at: task.cwd)
         let head = try BoardConfigSuggestionsTests.git(["rev-parse", "HEAD"], at: task.cwd).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -530,7 +530,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     }
 
     @MainActor
-    private func queueOwn(_ title: String, by agentUUID: String? = nil, shell: NiruxShellView) throws -> (text: String, isError: Bool) {
+    func queueOwn(_ title: String, by agentUUID: String? = nil, shell: NiruxShellView) throws -> (text: String, isError: Bool) {
         let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
         // As `git push -u` leaves it.
         try BoardConfigSuggestionsTests.git(["config", "branch.feat/\(title).remote", "origin"], at: task.cwd)
@@ -545,7 +545,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     /// The pass of a status refresh, `minutes` from now.
     @MainActor
-    private func passTaskQueues(_ shell: NiruxShellView, in minutes: Double) {
+    func passTaskQueues(_ shell: NiruxShellView, in minutes: Double) {
         shell.runTaskQueues(now: Date().timeIntervalSince1970 + minutes * 60)
         waitUntil("the pass") { shell.pendingQueuePreflights.isEmpty }
     }

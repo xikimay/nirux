@@ -62,6 +62,8 @@ final class SidebarView: NSView {
     var onBudgetChoice: ((String, BudgetChoice) -> Void)?
     /// Undo clicked on a fact just kept: workspace and brick.
     var onUndoKept: ((String, String) -> Void)?
+    /// Undo clicked on a yes to a merge, by its answer.
+    var onUndoMerge: ((String) -> Void)?
     /// Type it now clicked on a row of waiting Mission messages:
     /// (workspaceIndex, columnIndex, since).
     var onMissionTypeNow: ((Int, Int, TimeInterval) -> Void)?

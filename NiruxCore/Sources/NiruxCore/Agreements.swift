@@ -186,7 +186,7 @@ public enum Agreement {
         func asks(of pullRequest: PullRequest) -> Bool { asked.contains { $0.pullRequest == pullRequest } }
 
         /// It went to the Lead, or to the agent of the pull request's task.
-        func isNear(_ pullRequest: PullRequest) -> Bool { place?.isLead == true || place?.pullRequest == pullRequest }
+        public func isNear(_ pullRequest: PullRequest) -> Bool { place?.isLead == true || place?.pullRequest == pullRequest }
 
         /// What it says of one pull request: an answer about others, or a no
         /// said to another task's agent, says nothing of it.
@@ -196,7 +196,7 @@ public enum Agreement {
         }
 
         /// A no to nothing Nirux can name: "stop".
-        var isBareNo: Bool { word == .no && asked.isEmpty && acts == nil }
+        public var isBareNo: Bool { word == .no && asked.isEmpty && acts == nil }
 
         /// "Don't merge" is about a merge, whatever was asked.
         var isAboutAMerge: Bool { Self.refusesMerge(words) }

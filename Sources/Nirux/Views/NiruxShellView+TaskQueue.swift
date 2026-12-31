@@ -117,6 +117,10 @@ extension NiruxShellView {
     ) {
         let controller = mergeQueue(projectID: board.projectID, repository: settings.gitHubRepository)
         let pullRequest = "#\(ask.number)"
+        if let underWay = mergesUnderWay([ask.number], in: controller) {
+            keep(ask, controller.engine?.keeps(ask.number, at: ask.head) == true && controller.isRunning ? .queued : .proposed, in: controller)
+            return answer("\(underWay) A line comes when \(pullRequest) is merged, leaves its train or the queue stops: don’t wait for it.", false)
+        }
         // Whatever changed meanwhile, the pass that queues it reads it all again.
         let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: [ask.number],
                                         cadence: .train) { [self] reading, _ in
@@ -129,6 +133,12 @@ extension NiruxShellView {
                 return answer("\(pullRequest) is already in the running merge queue. " + taskQueueEnding(ask, in: controller), false)
             }
             let proposal = whyOnlyProposed(controller, settings: settings)
+            if proposal != nil, asksAboutProposals(inSpace: controller.projectID), let head = ask.head,
+               let refusedAt = refusedAt(MergeVersion(number: ask.number, head: head), in: controller.key) {
+                return answer("The user said no to merging \(pullRequest) at \(MergeQueue.Engine.short(head)) (\(Self.day(refusedAt))): nothing was "
+                    + "proposed. Call again once you pushed a change; for this version, only if they bring it up: ask them “Merge \(pullRequest)?”, "
+                    + "and call again after their yes.", true)
+            }
             let refusal = refusal(of: reading, in: controller, byItself: proposal == nil)
             guard !reading.candidates.isEmpty else {
                 return answer("\(refusal?.reason ?? "GitHub didn’t answer.") Nothing was queued: try again in a few minutes.", true)
@@ -218,6 +228,9 @@ extension NiruxShellView {
         let repository = controller.queueRepository.ownerAndName
         let isListed = controller.selection.contains(ask.number)
         let isUsers = !controller.nextList.isLeads
+        let isAgreed = mergeAsks.yeses[controller.key][ask.number].map { $0.stage == .standing && $0.heads.contains(ask.head ?? "") } == true
+        // Where the Lead may start the queue, it is told instead.
+        let asksUser = asksAboutProposals(inSpace: controller.projectID) && !isUsers
         let place = isListed ? "is in the list of \(repository)’s merge queue on the Board"
             : "waits for \(repository)’s merge queue, " + (isUsers ? "whose list is the user’s now: Nirux doesn’t change it"
                 : "and joins its list once the queue or the sheet open now is done")
@@ -230,9 +243,14 @@ extension NiruxShellView {
                 + (isListed ? "is in the Board’s list" : isUsers ? "isn’t in the Board’s list, which is the user’s now"
                     : "joins the Board’s list once the queue or the sheet open now is done")
                 + (warning.isEmpty ? "" : ", not ready as it is, and its agent knows why")
-                + ": queue it with queue_merge, cadence train, together with what else is ready, or leave it to the user.")
+                + (asksUser ? ". Nirux asks the user about it on a card: what else is ready joins it with queue_merge, cadence train, and there is "
+                    + "nothing to do for this one." : ": queue it with queue_merge, cadence train, together with what else is ready, or leave it to "
+                    + "the user."))
         }
-        answer("Proposed: #\(ask.number) \(place), and nothing merges until the user or the Lead starts the queue (\(why)).\(warning) Say so "
+        let next = isAgreed && asksUser ? "The user agreed to merge it already: Nirux starts the queue with it as soon as it can go."
+            : asksUser ? "nothing merges until the user agrees: Nirux asks them on a card, as soon as it can go. Don’t ask them again."
+            : "nothing merges until the user or the Lead starts the queue (\(why))."
+        answer("Proposed: #\(ask.number) \(place)\(isAgreed && asksUser ? ". " : ", and ")\(next)\(warning) Say so "
             + (task?.squad == nil ? "in your result. " : "to everyone in your squad. ") + taskQueueEnding(ask, in: controller), false)
     }
 
@@ -331,6 +349,7 @@ extension NiruxShellView {
         }
         dropAsksOfClosedTasks(controller)
         listTaskAsks(controller)
+        askAboutProposals(controller, now: now)
         let key = controller.key
         let due = controller.taskAsks.filter { $0.stage == .due }
         guard let departure = MergeQueue.TaskAsk.departure(of: due) else { return taskQueueHolds[key] = nil }
@@ -363,6 +382,7 @@ extension NiruxShellView {
         let closed = controller.taskAsks.filter { $0.stage != .queued && !isTaskQueueing($0.workspaceID) }
         guard !closed.isEmpty else { return }
         controller.dropTaskAsks(where: closed.contains)
+        dropProposals(Set(closed.filter { $0.stage == .proposed }.map(\.number)), in: controller.key)
         let due = closed.filter { $0.stage == .due }.map { "#\($0.number)" }.joined(separator: ", ")
         guard !due.isEmpty, let lead = leadMissionParent(inSpace: controller.projectID) else { return }
         tellProposer(lead, "The task that queued \(due) of \(controller.queueRepository.ownerAndName) was closed before its train: nothing leaves "
