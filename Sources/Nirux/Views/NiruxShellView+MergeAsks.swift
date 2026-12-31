@@ -9,6 +9,8 @@ struct MergeAsks {
     var shown: [MergeQueueKey: MergeAskOffer] = [:]
     /// What the Lead asked for on it: its other lines are tasks'.
     var named: [MergeQueueKey: Set<Int>] = [:]
+    /// Tasks' proposals the Lead heard are the user's to answer.
+    var usersToAnswer: [MergeQueueKey: Set<Int>] = [:]
     /// What tasks proposed when it was last read for the card, and when.
     var proposalsRead: [MergeQueueKey: (asks: [MergeQueue.TaskAsk], at: TimeInterval)] = [:]
     /// When the open pull requests were last read for a yes that stands.
@@ -666,13 +668,11 @@ extension NiruxShellView {
         let open = openMergeAsk(in: key), onCard = Self.versions(open?.lines).map(\.number)
         let proposed = proposals(in: controller, settings: place.settings).filter { !onCard.contains($0.number) }
         let waiting = proposed.filter { asksUser(about: $0.number, in: key) }
-        guard asksAboutProposals(inSpace: key.projectID) || !waiting.isEmpty, let book = asks.books[key.projectID] else {
-            return leaveProposalsToLead(proposed, in: key)
-        }
+        leaveProposalsToLead(proposed.filter { !waiting.contains($0) }, in: key)
+        guard let oldest = waiting.first, let book = asks.books[key.projectID] else { return mergeAsks.proposalsRead[key] = nil }
         // First a click being followed, and what was asked before the last quit, once.
         let first = book.leftOver.filter { mergeAsks.triedAt[$0.id] == nil } + book.asks.filter { book.clicked.contains($0.id) }
         guard !first.contains(where: { mergeAskQueue($0)?.key == key }) else { return }
-        guard let oldest = waiting.first else { return mergeAsks.proposalsRead[key] = nil }
         if let last = mergeAsks.proposalsRead[key], last.asks == waiting, now - last.at < TaskQueueHold.retry { return }
         let yeses = mergeAsks.yeses[key].filter { $0.value.stage == .standing }, numbers = waiting.map(\.number)
         let answers = Set(numbers.compactMap { yeses[$0]?.answer })
@@ -704,7 +704,9 @@ extension NiruxShellView {
             leaveProposalsToLead(waiting, in: key)
             mergeAsks.proposalsRead[key] = (waiting, .greatestFiniteMagnitude)
         }
-        if isRead { mergeAsks.proposalsRead[key] = (waiting, now) }
+        guard isRead else { return }
+        mergeAsks.proposalsRead[key] = (waiting, now)
+        mergeAsks.usersToAnswer[key, default: []].formUnion(numbers)
     }
 
     /// Where the space keeps the Start for the user, and a card can show.
@@ -712,10 +714,10 @@ extension NiruxShellView {
         !mergeRights(inSpace: spaceID).contains(.leadStartsQueue) && (try? askBook(ofSpace: spaceID)) != nil
     }
 
-    /// The Lead heard that the user is asked about them, who isn't any more.
-    private func leaveProposalsToLead(_ waiting: [MergeQueue.TaskAsk], in key: MergeQueueKey) {
-        guard mergeAsks.proposalsRead.removeValue(forKey: key) != nil, !waiting.isEmpty, let lead = leadMissionParent(inSpace: key.projectID)
-        else { return }
+    /// The Lead hears of those it was told the user is asked about, who isn't any more.
+    private func leaveProposalsToLead(_ proposals: [MergeQueue.TaskAsk], in key: MergeQueueKey) {
+        let waiting = proposals.filter { mergeAsks.usersToAnswer[key]?.remove($0.number) != nil }
+        guard !waiting.isEmpty, let lead = leadMissionParent(inSpace: key.projectID) else { return }
         tellProposer(lead, "No card asks the user about \(waiting.map { "#\($0.number)" }.joined(separator: ", ")) of "
             + "\(key.repository.ownerAndName), proposed by \(waiting.count == 1 ? "its task" : "their tasks"): queue \(waiting.count == 1 ? "it" : "them") "
             + "with queue_merge, cadence train, together with what else is ready, or leave \(waiting.count == 1 ? "it" : "them") to the user.")

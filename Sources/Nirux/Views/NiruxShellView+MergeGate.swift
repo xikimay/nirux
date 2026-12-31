@@ -100,7 +100,7 @@ extension NiruxShellView {
 
     /// The user's Resume is their yes to each pull request it goes on with, as a Start is.
     func agreeToResumed(_ controller: MergeQueueController) {
-        let key = controller.key, entries = controller.engine?.entries.filter { !$0.step.isOver } ?? []
+        let key = controller.key, entries = controller.engine?.toMerge ?? []
         let isAgreed = { [self] (entry: MergeQueue.Entry) in
             mergeAsks.yeses.agreedAt(.init(number: entry.number, heads: entry.heads, isAskedByTask: false, pass: .yes), in: key) != nil
         }

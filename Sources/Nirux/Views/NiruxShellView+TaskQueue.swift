@@ -233,7 +233,7 @@ extension NiruxShellView {
         let isAgreed = mergeAsks.yeses[controller.key][ask.number].map { $0.stage == .standing && $0.heads.contains(ask.head ?? "") } == true
         // Where the Lead may start the queue, it is told instead.
         let asksUser = asksUser(about: ask.number, in: controller.key) && !isUsers
-        if isNew, asksUser { mergeAsks.proposalsRead[controller.key] = ([], 0) }
+        if isNew, asksUser { mergeAsks.usersToAnswer[controller.key, default: []].insert(ask.number) }
         let place = isListed ? "is in the list of \(repository)’s merge queue on the Board"
             : "waits for \(repository)’s merge queue, " + (isUsers ? "whose list is the user’s now: Nirux doesn’t change it"
                 : "and joins its list once the queue or the sheet open now is done")

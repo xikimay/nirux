@@ -538,7 +538,7 @@ final class MergeQueueController {
         if byLead { journal("Resumed by Lead") }
         let resumed = driver.engine.entries.filter { !$0.step.isOver }
         queueTaskAsks(resumed.map(\.number), by: nil)
-        passes = resumed.reduce(into: [:]) { $0[$1.number] = pass }
+        passes = driver.engine.toMerge.reduce(into: [:]) { $0[$1.number] = pass }
         onQueued?(resumed.map { MergeVersion(number: $0.number, head: $0.confirmedHead) })
         driver.send(.resume)
         return nil

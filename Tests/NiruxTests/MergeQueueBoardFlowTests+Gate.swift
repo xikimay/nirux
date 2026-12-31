@@ -325,6 +325,38 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// Left aside for a conflict with one of its train, a pull request rides once that one leaves: a Resume covers it too.
+    @MainActor
+    func testAResumeCoversWhatWaitsForItsTrain() throws {
+        for isLeads in [false, true] {
+            try withTrains { trains in
+                trains.allow(isLeads)
+                trains.client.update { $0.clashes = [Self.b: Self.a] }
+                try trains.toItsChecks {
+                    if isLeads { _ = try callQueueTool(Self.both, shell: trains.shell) } else { try startInSheet([12, 14], trains) }
+                }
+                XCTAssertEqual(trains.queue.engine?.train?.parts.map(\.number), [12])
+                trains.interrupt()
+                trains.checksPass()
+                trains.client.update { github in
+                    guard let train = github.world.pullRequests[900] else { return XCTFail("no train") }
+                    github.world.checks[train.headOid] = MQ.checks(MQ.checkRun(id: 9, runID: 900, conclusion: "FAILURE"))
+                }
+                if isLeads {
+                    _ = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: trains.shell)
+                } else {
+                    trains.shell.startOrResumeMergeQueue(board: trains.board, section: nil)
+                }
+                XCTAssertTrue(trains.queue.isRunning)
+                trains.toTheEnd()
+                XCTAssertEqual(trains.merged, [14])
+                XCTAssertEqual(trains.bySetting, [14: isLeads])
+            }
+            tearDown()
+            try setUpWithError()
+        }
+    }
+
     /// "Don't merge" to the Lead is a no to each pull request it could have merged, right or not; "stop" isn't.
     @MainActor
     func testDontMergeHoldsUnderTheRight() throws {
@@ -336,6 +368,7 @@ extension MergeQueueBoardFlowTests {
             trains.allow()
             try say("stop", to: "widgets", asked: "Anything else?", in: shell)
             XCTAssertFalse(shell.isMergeRefused(14, in: trains.queue.key))
+            shell.mergeAsks.yeses.note([.init(number: 10, head: MQ.sha("e"))], on: nil, by: nil, answer: "merged", at: 1, as: .used, in: trains.queue.key)
             try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
             XCTAssertEqual(shell.toast?.message, "Nirux won’t merge #12, #14 unless you agree again")
             let refused = try callQueueTool(Self.both, shell: shell)
@@ -407,6 +440,36 @@ extension MergeQueueBoardFlowTests {
             XCTAssertEqual(try card(in: shell).lines.map(\.thing), ["#12"])
             passTaskQueues(shell, in: 11)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [14], "the other leaves by itself")
+        }
+    }
+
+    /// The Lead was told the user is asked: it hears of each one that is its to queue again, whatever else waits for them.
+    @MainActor
+    func testTheLeadHearsOfEachProposalTheUserIsNotAskedAbout() throws {
+        try withTasks(allowed: false, leadStarts: false) { shell, board, queue, client in
+            let told = { self.notices(to: "widgets", in: shell).filter { $0.contains("No card asks the user about") } }
+            try Self.refuse(12, head: try XCTUnwrap(client.pullRequestHead(12)), in: shell, spaceID: board.projectID)
+            let pushed = try push("login", number: 12, in: shell, to: client)
+            _ = try queueOwn("login", shell: shell)
+            _ = try queueOwn("api", shell: shell)
+            client.update { world in
+                for number in [12, 14] { world.pullRequests[number] = world.pullRequests[number].map { MQ.pullRequest(number, head: $0.headOid, isDraft: true) } }
+            }
+            passTaskQueues(shell, in: 0)
+            XCTAssertEqual(told(), [])
+            XCTAssertEqual(shell.askRequests, [], "neither can go yet")
+
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
+            for minutes in [6.0, 12] { passTaskQueues(shell, in: minutes) }
+            XCTAssertEqual(told().count, 1)
+            XCTAssertTrue(told().last?.contains("about #14 of") == true)
+
+            try say("yes", to: "widgets", asked: "Shall I merge #12?", onceRead: ["login": (12, pushed)], in: shell)
+            for minutes in [18.0, 24] { passTaskQueues(shell, in: minutes) }
+            XCTAssertEqual(told().count, 2)
+            XCTAssertTrue(told().last?.contains("about #12 of") == true)
+            XCTAssertEqual(shell.askRequests, [])
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.proposed, .proposed])
         }
     }
 

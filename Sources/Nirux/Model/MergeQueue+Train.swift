@@ -1040,6 +1040,11 @@ extension MergeQueue.Engine {
         return reason.kind == .conflict || reason.kind == .dependency
     }
 
+    /// What it may still ask GitHub to merge.
+    var toMerge: [MergeQueue.Entry] {
+        entries.indices.filter { !entries[$0].step.isOver || waitsForItsTrain($0) }.map { entries[$0] }
+    }
+
     /// A batch all of whose pull requests left: the next batch rides, or the
     /// queue stops on those that left.
     private mutating func batchLeft(now: TimeInterval) {
