@@ -1,6 +1,46 @@
 import Foundation
+import NiruxCore
 
 extension NiruxShellView {
+    /// "Set Up Nirux", for the space on screen, with its agent for new tasks,
+    /// else one this Mac has; without any, Getting Started, which installs one.
+    func setUpNirux() {
+        let defaults = SpaceDefaultsStore.defaults(forSpace: activeProfileID)
+        let usual = agentForNewTasks(defaults)
+        // The space's choice, or its plan limit's: taken as it is, since the locator misses an agent
+        // only the shell's startup files find.
+        let isChosen = defaults.agent != nil || usual != defaults.taskAgent
+        let snapshot = ProcessSnapshot()
+        let agents = sideEffects.installedAgents(sideEffects.homeDirectory()).found
+            + workspaces.flatMap(\.columns).compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }.filter(\.isLaunchable)
+        guard let agent = isChosen || agents.contains(usual) ? usual : agents.first else { return showOnboardingChecklist() }
+        setUpNirux(with: agent, inSpace: activeProfileID)
+    }
+
+    /// `TaskSuggestion.setUpNirux` in a workspace of its own, in `folder`, else
+    /// the space's. Pressed again, goes back to it while its agent starts, runs
+    /// or waits to resume; renamed, it is a task like another.
+    func setUpNirux(with agent: CodingAgent, inSpace spaceID: String, folder: String? = nil, snapshot: ProcessSnapshot = ProcessSnapshot()) {
+        let setUp = TaskSuggestion.setUpNirux
+        // Not one a link named so: read_setup refuses it.
+        for session in workspaces where !session.isClosing && !session.startedOutsideNirux
+            && session.profileID == spaceID && session.title == setUp.title {
+            guard let index = session.columns.firstIndex(where: {
+                !$0.isClosing && (snapshot.isEmpty || ($0.runningOrDeferredAgent(snapshot: snapshot) ?? $0.startingAgent) != nil)
+            }) else { continue }
+            openWorkspace(id: session.id)
+            return focusColumnByIndex(index)
+        }
+        addWorkspace(title: setUp.title, cwd: folder, profileID: spaceID)
+        guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex],
+              let launch = Self.launch(of: agent, resume: nil, in: workspace) else { return }
+        let command = freshAgentCommand(
+            launch, in: workspace, column: column, launchDirectory: workspace.cwd, worktreeBranch: nil, handoverPrompt: setUp.description
+        )
+        sideEffects.launchAgent(column, command, agent, nil)
+        saveState()
+    }
+
     /// `read_setup` (SetupReport).
     func readSetup(_ request: LeadChannel.Request, answer: @escaping LeadAnswer) {
         guard let caller = requestingTerminal(workspaceID: request.workspaceID, agentUUID: request.agentUUID)?.workspace,

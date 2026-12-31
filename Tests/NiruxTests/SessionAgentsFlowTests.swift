@@ -242,7 +242,7 @@ final class SessionAgentsFlowTests: XCTestCase {
             try hook("PermissionRequest", asks)
             @MainActor func requests() -> Set<UUID> {
                 shell.refreshMetadata()
-                return Set(shell.requestsState.requests.map(\.columnID))
+                return Set(shell.requestsState.requests.compactMap(\.columnID))
             }
             try session.click("a2")
             XCTAssertEqual(requests(), [session.column.id, other.column.id], "its terminal is out of sight")

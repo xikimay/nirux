@@ -497,6 +497,8 @@ struct WorkspaceInfo: Hashable {
     var isLead = false
     /// The user's words from ⌘N wait for its prompt (`WorkspaceState.wordsToGive`).
     var wordsWait = false
+    /// What Nirux asks the user for its agent, on a card (`openAsk`).
+    var ask: String?
     /// A task kept as an agent (`WorkspaceState.isResident`): under the
     /// Lead; moved among the others only, never dragged or parked.
     var isResident = false

@@ -43,15 +43,16 @@ extension NiruxShellView {
         }
     }
 
-    /// The user's click on the queue, Start (yes) or Stop (no), about these
-    /// pull requests and their heads.
+    /// The user's click on the queue, Start (yes) or Stop (no), or on its
+    /// card, about these pull requests and their heads.
     static func noteQueueClick(
-        _ word: Agreement.Word, _ pullRequests: [(number: Int, head: String?)], in repository: GitHubRepository, spaceID: String
+        _ word: Agreement.Word, _ pullRequests: [(number: Int, head: String?)], in repository: GitHubRepository, spaceID: String,
+        onCard: Bool = false
     ) {
         let versions = pullRequests.map {
             Agreement.Version(Agreement.PullRequest(repository: repository.ownerAndName, number: $0.number), head: $0.head)
         }
-        AgreementLog.shared.write([.note(.init(queueAt: Date().timeIntervalSince1970, word, versions))], spaceID: spaceID)
+        AgreementLog.shared.write([.note(.init(queueAt: Date().timeIntervalSince1970, word, versions, onCard: onCard))], spaceID: spaceID)
     }
 
     /// See `MergeQueueController.onMerge`.
@@ -187,14 +188,14 @@ extension Agreement.Judged {
         let said = note.map { time($0.at) } ?? ""
         let isClick = note?.place == nil
         let words = switch (subject, verdict) {
-        case (.merge, .agreed) where isClick: "You agreed \(said) in the merge queue’s sheet"
+        case (.merge, .agreed) where isClick: "You agreed \(said) " + (note?.isOnCard == true ? "on Nirux’s card" : "in the merge queue’s sheet")
         case (.act(let act), .agreed) where isClick: act.kind == .start ? "You started it yourself" : "You cleaned it up yourself"
         case (_, .agreed): "You agreed \(said)"
         case (_, .changed): "Changed since your yes at \(said)"
         case (.merge, .unclear) where note == nil: "Nirux didn’t note every message while it was open"
         case (.act, .unclear) where note == nil: "Nirux can’t tell whether you asked for it"
         case (_, .unclear): isClick ? "You used the merge queue at \(said)" : "You wrote to \(agent(note?.place)) at \(said)"
-        case (_, .refused): isClick ? "You stopped the merge queue at \(said)" : "You said no at \(said)"
+        case (_, .refused): isClick && note?.isOnCard != true ? "You stopped the merge queue at \(said)" : "You said no at \(said)"
         case (_, .reused): "Your yes at \(said) was for something else"
         case (.merge, .none): "No agreement found"
         case (.act(let act), .none): "No word from you " + (act.kind == .start ? "in the day before" : "since the task began")
@@ -210,17 +211,17 @@ extension Agreement.Judged {
     }
 }
 
-private extension WorkspaceState {
+extension WorkspaceState {
     /// The branch's pull request, the last one seen after a commit, which
     /// clears `prInfo` until GitHub is read again.
-    var branchPull: SessionPullRequests.Key? {
+    private var branchPull: SessionPullRequests.Key? {
         if let prInfo { return SessionPullRequests.Key(prInfo.url, number: prInfo.number) }
         let seen = sessionPulls.filter { $0.space == profileID && $0.branch == gitContext?.branchName && !$0.status.isFinal }
         return seen.max { $0.date < $1.date }.flatMap { SessionPullRequests.Key($0.url) }
     }
 
     /// Its pull request's, else its folder's.
-    var gitHubRepository: GitHubRepository? { branchPull?.repository ?? gitContext?.upstreamRepository }
+    fileprivate var gitHubRepository: GitHubRepository? { branchPull?.repository ?? gitContext?.upstreamRepository }
 
     /// The pull request of a task; a Lead's is nobody's.
     var taskPullRequest: Agreement.PullRequest? {
@@ -228,7 +229,7 @@ private extension WorkspaceState {
         return branchPull.map { Agreement.PullRequest(repository: $0.repository.ownerAndName, number: $0.number) }
     }
 
-    func headOnScreen(at time: TimeInterval) -> String? {
+    fileprivate func headOnScreen(at time: TimeInterval) -> String? {
         let pushed = gitContext.flatMap { context in
             context.branchName.flatMap { GitRepositoryLayout.resolve(worktreeRoot: context.identity.repositoryRoot).remoteTrackingRef(of: $0) }
         }.map { Agreement.KnownHead($0.tip, at: $0.movedAt.timeIntervalSince1970) }

@@ -279,7 +279,8 @@ enum LeadTools {
             definition(
                 queueMerge, title: "Queue pull requests",
                 description: """
-                    Queue these pull requests of one repository in the given order. By default the user confirms in a sheet. \
+                    Queue these pull requests of one repository in the given order. By default the user is asked on a card, \
+                    and this returns at once: end your turn, their answer comes as a line. \
                     If this space allows the Lead to start the queue, it starts directly when every safety check passes. \
                     While a train runs, a train's pull requests join its queue after the same checks: they ride the train after it. \
                     One pushed to while it waits, or that left a train and is fixed, is queued again the same way. \
@@ -287,6 +288,7 @@ enum LeadTools {
                     won't see it at all; the branch sorts the rest (fix/ is Fixed, else Better).
                     """,
                 properties: [
+                    "ask_again": ["type": "boolean", "default": false, "description": "Ask about a version the user said no to, only once they bring it up."],
                     "cadence": [
                         "type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard",
                         "description": """
@@ -824,7 +826,7 @@ enum LeadTools {
         case dailyPass, mergeQueueStatus, stopMergeQueue, TaskTools.queuePullRequest, SetupTool.name:
             return nil
         case queueMerge:
-            guard optionalFlag(arguments, "replace") != nil else { return "replace must be true or false." }
+            for flag in ["replace", "ask_again"] where optionalFlag(arguments, flag) == nil { return "\(flag) must be true or false." }
             guard pullRequestNumbers(arguments) != nil else { return "prs must list pull request numbers." }
             let cadences = MergeQueue.Cadence.allCases.map(\.toolArgument)
             return queueCadence(arguments) == nil

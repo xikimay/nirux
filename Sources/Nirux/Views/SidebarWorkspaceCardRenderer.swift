@@ -656,6 +656,7 @@ final class SidebarWorkspaceCardRenderer {
         let url = switch action {
         case .missionQuestion(let columnIndex): SidebarView.missionQuestionActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex)
         case .pasteCloudAnswer(let answer): answer.url
+        case .ask: SidebarView.askActionURL(workspaceID: workspace.id)
         }
         // Over the link's words only ("Paste it"), else the whole text.
         let text = label.attributedStringValue
@@ -702,6 +703,8 @@ final class SidebarWorkspaceCardRenderer {
             return status.text
         case .pasteCloudAnswer?:
             return "Paste the answer into Claude’s prompt. Press Enter in the terminal when ready."
+        case .ask?:
+            return words + "\nClick to read it and answer."
         case nil:
             let asking = workspace.columns.first { $0.attention == .waiting } ?? workspace.columns.first { $0.attention == .error }
             return [words, status.detail ?? asking?.attentionToolTip].compactMap { $0 }.joined(separator: "\n")

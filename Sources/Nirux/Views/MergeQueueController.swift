@@ -281,18 +281,24 @@ final class MergeQueueController {
         return add(settings: confirmation.settings, entries: confirmation.entries, askedBy: author, confirmedBy: author)
     }
 
-    /// The user may have confirmed what the Lead asked for in its sheet.
-    func add(
-        settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry], askedBy asker: MergeQueue.NextList.Author = .user,
-        confirmedBy author: MergeQueue.NextList.Author = .user
-    ) -> StartRefusal? {
+    /// Why the running train's queue wouldn't take these.
+    func refusal(adding entries: [MergeQueue.ConfirmedEntry], settings: BoardConfig.QueueSettings) -> StartRefusal? {
         guard let driver, isRunning else {
             return .invalidEntry("The train ended before these were added: Cancel, then start a queue with them.")
         }
         guard settings == driver.engine.settings else {
             return .invalidSettings(["Board Settings changed since this queue started: add these once it ends."])
         }
-        if let problem = driver.engine.problem(adding: entries) { return .invalidEntry(problem) }
+        return driver.engine.problem(adding: entries).map { .invalidEntry($0) }
+    }
+
+    /// The user may have confirmed what the Lead asked for in its sheet.
+    func add(
+        settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry], askedBy asker: MergeQueue.NextList.Author = .user,
+        confirmedBy author: MergeQueue.NextList.Author = .user
+    ) -> StartRefusal? {
+        if let refusal = refusal(adding: entries, settings: settings) { return refusal }
+        guard let driver else { return nil }
         // New ones go after the queue's own, in the order confirmed; one confirmed again keeps its place.
         let fresh = entries.map(\.number).filter { number in !driver.engine.entries.contains { $0.number == number } }
         nextList.append(fresh, by: author)

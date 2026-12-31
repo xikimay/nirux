@@ -126,6 +126,10 @@ struct NiruxCloudRunnerTests {
         #expect(written == [.waitClosed("r1", by: nil)], "the permission is out of reach; w0 had closed, for good")
         #expect(found.after(.gives(seq: 10)).write.isEmpty)
         #expect(found.after(.gives(seq: 9)).write == [.waitClosed("w1", by: 9)])
+        let missed = found.after(.misses(seq: 9))
+        #expect(missed.write == [.waitClosed("w1", by: nil)] && missed.runner.given == 8)
+        let still = missed.runner.after(.waits(at: [.init(name: "w1")]))
+        #expect(still.write.isEmpty && still.runner.given == 8, "unsent while the agent is at w1")
     }
 
     @Test func wordsKeptButNeverTypedAreGivenAfterARestart() {

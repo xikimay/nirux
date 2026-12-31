@@ -36,6 +36,7 @@ extension NiruxShellView {
         var readALast = false
         let missions = Dictionary(grouping: MissionStore.shared.missions, by: \.childWorkspaceID)
         let leads = Dictionary(workspaces.filter(\.isLead).map { ($0.id, $0.profileID) }) { first, _ in first }
+        let askQuestions = askQuestions
         let built = visibleIndices.map { index in
             let workspace = workspaces[index]
             let isActive = index == activeWSIndex
@@ -81,6 +82,7 @@ extension NiruxShellView {
             var info = sidebarWorkspaceInfo(
                 at: index, columns: colInfos, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }, snapshot: snapshot
             )
+            info.ask = askQuestions[workspace.id]
             info.handoff = rowHandoffOffer(of: workspace, isActive: isActive, snapshot: snapshot)
             info.finish = finish(of: workspace, missions: missions[workspace.id] ?? [], leads: leads, now: now)
             if info.finish != nil {
@@ -145,7 +147,7 @@ extension NiruxShellView {
                 attention: profile.id == activeProfileID
                     ? infos.compactMap(\.attention).max()
                     : profileWorkspaces.compactMap {
-                        Self.attention(of: $0, blockedWaits: blockedWaits, missionQuestions: missionQuestions)
+                        Self.attention(of: $0, blockedWaits: blockedWaits, missionQuestions: missionQuestions, isAsking: askQuestions[$0.id] != nil)
                     }.max(),
                 weekTokens: usageMonitor?.report?.week.spaces[profile.id]?.weightedTokens
             )
@@ -157,8 +159,9 @@ extension NiruxShellView {
         // The sidebar includes the wait on screen. Only ⌘J and its inbox skip it.
         let requested = Self.requestedAgents(in: waitingQueue(snapshot: snapshot, now: now), onScreen: nil)
         let requests = waitingRequests(requested, approvalHolds: approvalHolds, foregroundProcesses: foregroundProcesses)
-        requestsState.requests = requests.filter { $0.columnID != columnOnScreen?.id }
-        sidebar.header.show(requests)
+        let asked = askRequests
+        requestsState.requests = requests.filter { $0.columnID != columnOnScreen?.id } + asked
+        sidebar.header.show(requests + asked)
         sidebar.update(profiles: profileInfos, workspaces: infos)
         updateCommandBar(task: infos.first { $0.index == activeWSIndex }, waitingCount: requestsState.requests.count)
         refreshRequestPanels()
@@ -465,9 +468,10 @@ extension NiruxShellView {
     private static func attention(
         of workspace: WorkspaceState,
         blockedWaits: [ObjectIdentifier: AgentWait],
-        missionQuestions: [ObjectIdentifier: SidebarMissionQuestion]
+        missionQuestions: [ObjectIdentifier: SidebarMissionQuestion],
+        isAsking: Bool
     ) -> AttentionSignal? {
-        var signals: [AttentionSignal] = []
+        var signals: [AttentionSignal] = isAsking ? [.waiting] : []
         for column in workspace.columns {
             if missionQuestions[ObjectIdentifier(column)]?.handOff != nil { signals.append(.waiting) }
             guard let pty = column.pty else { continue }
@@ -487,10 +491,11 @@ extension NiruxShellView {
         infos: [WorkspaceInfo], missionQuestions: [ObjectIdentifier: SidebarMissionQuestion],
         foregroundProcesses: [ObjectIdentifier: ForegroundProcess], snapshot: ProcessSnapshot
     ) {
+        let askQuestions = askQuestions
         // Dock badge: workspaces currently waiting for attention, an agent
         // asking to trust its folder too (no hook says it waits).
         let attentionCount = workspaces.filter { workspace in
-            workspace.hasNotification
+            workspace.hasNotification || askQuestions[workspace.id] != nil
                 || workspace.columns.contains { column in
                     Self.countsInDockBadge(
                         agentState: column.pty?.cachedAgentState, reason: column.pty?.agentAttentionReason,

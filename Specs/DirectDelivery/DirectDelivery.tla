@@ -1,18 +1,18 @@
 ------------------------- MODULE DirectDelivery -------------------------
 \* Models: Sources/Nirux/Views/NiruxShellView+Direct.swift, NiruxCore/Sources/NiruxCore/PhoneOutbox.swift, Apps/iOS/Nirux/Model/DirectMessages.swift
 EXTENDS Naturals
-CONSTANT Replay, Retarget, Regress, Stale
+CONSTANT Replay, Retarget, Regress, Stale, Blind
 VARIABLES disk, server, grant, matching, writes, wrong, working, images, leaked
-VARIABLES confirmed, journal, shown
+VARIABLES confirmed, journal, shown, taken
 transport == <<disk,server,grant,matching,writes,wrong,working>>
 proof == <<confirmed,journal,shown>>
-vars == <<transport,images,leaked,proof>>
+vars == <<transport,images,leaked,proof,taken>>
 
 Init ==
   /\ disk = "draft" /\ server = "empty" /\ grant = FALSE
   /\ matching = TRUE /\ writes = 0 /\ wrong = FALSE /\ working = FALSE
   /\ images = 0 /\ leaked = FALSE
-  /\ confirmed = 0 /\ journal = 0 /\ shown = 0
+  /\ confirmed = 0 /\ journal = 0 /\ shown = 0 /\ taken = FALSE
 
 Store ==
   /\ disk = "draft" /\ disk' = "outbox"
@@ -21,7 +21,7 @@ Upload ==
   /\ disk = "outbox" /\ server = "empty" /\ images < 2
   /\ matching \/ Stale
   /\ images' = images + 1 /\ leaked' = (leaked \/ ~matching)
-  /\ UNCHANGED <<transport,proof>>
+  /\ UNCHANGED <<transport,proof,taken>>
 Submit ==
   /\ disk = "outbox" /\ server = "empty" /\ images = 2 /\ matching
   /\ server' = "queued"
@@ -54,15 +54,21 @@ Attempt ==
   /\ grant /\ (matching \/ Retarget) /\ writes < 2
   /\ grant' = FALSE /\ writes' = writes + 1 /\ wrong' = ~matching
   /\ UNCHANGED <<disk,server,matching,working>>
+\* The agent takes the text typed, or never does: Claude drops an Enter that
+\* comes while it reads a picture. Codex at work says nothing of it: its Enter
+\* counts as this step.
+Accept ==
+  /\ writes > 0 /\ ~taken /\ taken' = TRUE
+  /\ UNCHANGED <<transport,images,leaked,proof>>
 Recover ==
   /\ server = "claimed" /\ grant' = FALSE
   /\ server' = IF Replay THEN "queued" ELSE "uncertain"
   /\ UNCHANGED <<disk,matching,writes,wrong,working>>
 Report ==
-  /\ server = "claimed" /\ writes > 0 /\ server' = "delivered"
+  /\ server = "claimed" /\ writes > 0 /\ (taken \/ Blind) /\ server' = "delivered"
   /\ UNCHANGED <<disk,grant,matching,writes,wrong,working>>
 Observe ==
-  /\ server = "delivered" /\ matching /\ working' = TRUE
+  /\ server = "delivered" /\ taken /\ matching /\ working' = TRUE
   /\ UNCHANGED <<disk,server,grant,matching,writes,wrong>>
 \* A response and the journal describe prefixes of the same handoff.
 Progress == CASE working -> 4 [] server = "delivered" -> 3
@@ -75,16 +81,17 @@ ReadJournal ==
   /\ shown' = IF Regress \/ journal' >= confirmed THEN journal' ELSE confirmed
   /\ UNCHANGED confirmed
 Next ==
-  \/ Upload
+  \/ Upload \/ Accept
   \/ /\ Store \/ Submit \/ Acknowledge \/ Decline \/ Resolve \/ Cancel \/ Take \/ ChangeWorker \/ Attempt \/ Recover \/ Report \/ Observe
-     /\ UNCHANGED <<images,leaked,proof>>
+     /\ UNCHANGED <<images,leaked,proof,taken>>
   \/ /\ Response \/ ReadJournal
-     /\ UNCHANGED <<transport,images,leaked>>
+     /\ UNCHANGED <<transport,images,leaked,taken>>
 Spec == Init /\ [][Next]_vars
 Once == writes <= 1
 RightConversation == ~wrong
 Cancelled == server = "cancelled" => writes = 0
 NoFalseSuccess == working => server = "delivered" /\ writes = 1
+DeliveredIsTaken == server = "delivered" => taken
 NoStaleUploads == ~leaked
 RefusalIsFinal == server = "refused" => disk # "outbox"
 KeepReceipt == shown >= confirmed /\ shown >= journal

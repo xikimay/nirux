@@ -251,6 +251,8 @@ final class PtySession: @unchecked Sendable {
     var lastUserInputAt: TimeInterval { state.machine.lastUserInputAt }
     /// The same, for what may sit in the prompt (scrolled arrows too).
     var lastDraftInputAt: TimeInterval { state.machine.lastDraftInputAt }
+    /// The same, for keys that may have left words there.
+    var lastTextInputAt: TimeInterval { state.machine.lastTextInputAt }
 
     /// See `AgentStatusMachine.hold`.
     var agentHold: AgentHold? {
@@ -785,13 +787,14 @@ final class PtySession: @unchecked Sendable {
         }
     }
 
+    /// `isAgain`: the same message, whose last Enter did nothing.
     @discardableResult
-    func submitPastedPrompt(keepingInFront process: ProcessInstance) -> Bool {
+    func submitPastedPrompt(keepingInFront process: ProcessInstance, isAgain: Bool = false) -> Bool {
         let enter: UInt8 = 13
-        let isTold = tellUserMessage(nil)
+        let isTold = !isAgain && tellUserMessage(nil)
         guard press(enter, keepingInFront: process) else { return false }
         state.machine.notePromptFromUser()
-        state.noteTypedInput(Data([enter]), isTold: isTold)
+        state.noteTypedInput(Data([enter]), isTold: isTold, sendsPaste: true)
         state.machine.noteUserInput(now: state.now)
         return true
     }
@@ -1031,8 +1034,12 @@ final class PtySession: @unchecked Sendable {
     /// that opened before the paste has said so by then. A test shortens it.
     var midTurnPause: TimeInterval = 0.15
     /// How long a phone's message, granted, may wait for the prompt to take it,
-    /// and its Enter for the prompt to show it.
+    /// its Enter for the prompt to show it, and Nirux for Claude to take that
+    /// Enter (the others start a turn: `MissionWaitState.startWait`).
     var promptPatience: TimeInterval = 5
+    /// How long Claude at rest may leave a text unshown, or an Enter unanswered,
+    /// before the next Enter.
+    var enterPatience: TimeInterval = 1
     /// The same for Codex, the server's check included: a dialog that opens
     /// behind its prompt shows 1 s after the last key, and Enter approves it.
     var codexPatience: TimeInterval = 0.8
@@ -1141,13 +1148,29 @@ final class PtySession: @unchecked Sendable {
         return state.machine.readEnters.contains(time)
     }
 
-    /// Whether what was pasted at `time` is still at the prompt of `process`.
-    func keepsPaste(since time: TimeInterval, of process: ProcessInstance, snapshot: ProcessSnapshot) -> Bool {
-        snapshot.contains(process) && !submitted(since: time)
+    /// The Enter, that of `time` or a later one, with which `front` took
+    /// `text`: it started a turn, or Claude's hook told of a prompt, at work
+    /// too. That one may be another's: `text` left the box, where only that
+    /// Enter could take it (`provesByBox`), or else a prompt typed there did.
+    func enterThatSent(_ text: String, provesByBox: Bool, since time: TimeInterval, by front: ForegroundProcess) -> TimeInterval? {
+        guard front.interactiveAgent == .claude else { return startedTurn(since: time, by: front.instance) ? time : nil }
+        guard let toldAt = agentLastPromptAt, toldAt > time, terminalSession.pendingOutputByteCount == 0, !promptShows(text, of: front) else { return nil }
+        if provesByBox, claudePromptBox != nil { return lastInputAt <= toldAt ? lastInputAt : time }
+        readTranscriptPrompts()
+        return state.machine.boxEmptiedAt.flatMap { $0 >= time ? $0 : nil }
     }
 
-    /// Whether a prompt may have left with an Enter after `time`.
-    func submitted(since time: TimeInterval) -> Bool { state.machine.lastSubmitAt > time }
+    /// Whether `text`, pasted at `time`, is still at the prompt of `front`: no
+    /// Enter since, or Claude's box shows it all the same.
+    func keepsPaste(_ text: String, since time: TimeInterval, of front: ForegroundProcess) -> Bool {
+        lastEnter(since: time) == nil || front.interactiveAgent == .claude && promptShows(text, of: front)
+    }
+
+    /// The last Enter after `time` a prompt may have left with.
+    func lastEnter(since time: TimeInterval) -> TimeInterval? {
+        let last = state.machine.lastSubmitAt
+        return last > time ? last : nil
+    }
 
     /// Codex read the prompt sent with the Enter of `time`.
     func noteCodexRead(enteredAt time: TimeInterval) { state.machine.noteCodexRead(enteredAt: time) }
@@ -1173,9 +1196,10 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// Whether `process`, the column's `codex` or `agy`, started a turn
-    /// after `time` (what it said through OSC 7501).
+    /// after `time` (what it said through OSC 7501), or with the Enter of
+    /// `time`, which dates `agy`'s.
     func startedTurn(since time: TimeInterval, by process: ProcessInstance) -> Bool {
-        if let turn = state.machine.agyTurn, turn.process == process, turn.startedAt > time { return true }
+        if let turn = state.machine.agyTurn, turn.process == process, turn.startedAt >= time { return true }
         guard let worked = state.machine.codexWorked, worked.at > time else { return false }
         return worked.process.map { $0 == process } ?? (process.startedAt <= worked.at)
     }
@@ -1904,8 +1928,8 @@ private final class PtyState: @unchecked Sendable {
     /// The user, not Nirux, launched what started at `time`.
     func userPressedEnterLast(before time: TimeInterval) -> Bool { enters.last { $0.at <= time }?.byNirux == false }
 
-    /// `isTold`: see `onUserMessage`.
-    func noteTypedInput(_ data: Data, byNirux: Bool = false, isTold: Bool = false) {
+    /// `isTold`: see `onUserMessage`; `sendsPaste`: see `noteKeystroke`.
+    func noteTypedInput(_ data: Data, byNirux: Bool = false, isTold: Bool = false, sendsPaste: Bool = false) {
         guard data != Self.redrawNudge else { return }
         let time = now
         let sends = AgentStatusMachine.sendsPrompt(data)
@@ -1922,7 +1946,7 @@ private final class PtyState: @unchecked Sendable {
         } else if sends {
             typedInput.noteEnterByNirux()
         }
-        machine.noteKeystroke(now: time, keys: data, byNirux: byNirux)
+        machine.noteKeystroke(now: time, keys: data, byNirux: byNirux, sendsPaste: sendsPaste)
         if data.count == 1, let byte = data.first, !byNirux, childPid > 0, byte == shellInterruptByte,
            tcgetpgrp(ptyFd) == childPid, foregroundProcess(snapshot: ProcessSnapshot()).map({ Shell.isShell($0.name) }) == true {
             shellInterruptAt = time.timeIntervalSince1970

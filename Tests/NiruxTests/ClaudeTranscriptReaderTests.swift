@@ -73,8 +73,8 @@ final class ClaudeTranscriptReaderTests: XCTestCase {
 
     /// A prompt queued during Claude's last answer: its enqueue line comes
     /// in one read, its user line ("queued") in a later one, after the turn.
-    /// The enqueue gives its submit time: by its text, else (a paste, an
-    /// image, parts) the last enqueue that has none.
+    /// The enqueue gives its submit time: by its text, beside an image too,
+    /// else the last enqueue that has none.
     func testAQueuedLineTakesItsEnqueueFromAnEarlierRead() throws {
         try write("")
         var reader = TranscriptPromptReader(path: file.path, tailBytes: 1_000)
@@ -90,16 +90,19 @@ final class ClaudeTranscriptReaderTests: XCTestCase {
         }
         try append(#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-24T10:00:01.000Z","content":"then this"}"#)
         try append(#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-24T10:00:02.000Z"}"#)
+        try append(#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-24T10:00:03.000Z","content":"[Image #1] and this"}"#)
         XCTAssertTrue(reader.readAppended())
         XCTAssertEqual(reader.takePrompts(), [])
 
         try append(queued(#""then this""#, at: "2026-11-24T10:00:09.000Z"))
         try append(queued(#"[{"type":"text","text":"look"},{"type":"image","source":{}}]"#, at: "2026-11-24T10:00:10.000Z"))
+        try append(queued(#"[{"type":"text","text":"[Image #1] and this"},{"type":"image","source":{}}]"#, at: "2026-11-24T10:00:11.000Z"))
         XCTAssertTrue(reader.readAppended())
         let submitted = reader.takePrompts().map(\.submittedAt)
         XCTAssertEqual(submitted, [
             TranscriptSearch.date("2026-11-24T10:00:01.000Z")?.timeIntervalSince1970,
-            TranscriptSearch.date("2026-11-24T10:00:02.000Z")?.timeIntervalSince1970
+            TranscriptSearch.date("2026-11-24T10:00:02.000Z")?.timeIntervalSince1970,
+            TranscriptSearch.date("2026-11-24T10:00:03.000Z")?.timeIntervalSince1970
         ])
     }
 

@@ -13,7 +13,8 @@ final class RequestsState {
     }
 
     /// The requests at the last refresh, in ⌘J's order, the column on
-    /// screen left out: the inbox's list and the command bar's count.
+    /// screen left out, then Nirux's own cards: the inbox's list and the
+    /// command bar's count.
     var requests: [WaitingRequest] = []
     var handedOff: [UUID: HandedOff] = [:]
     var inbox: RequestInboxView?
@@ -126,14 +127,18 @@ extension NiruxShellView {
                 turnQuestion: Self.sidebarTurnQuestion(of: column, status: column.pty?.cachedAgentState ?? .idle, foreground: foreground),
                 dialog: column.pty?.agentVisibleDialog(foreground: foreground)?.dialog, reason: agent.wait.reason
             )
-            // Another space's request names its space: every Lead is "Lead".
-            let space = workspace.profileID == activeProfileID ? nil : workspaceStore.profiles.first { $0.id == workspace.profileID }?.name
             return WaitingRequest(
-                taskID: workspace.id, columnID: column.id, taskTitle: space.map { "\(workspace.title) · \($0)" } ?? workspace.title,
+                taskID: workspace.id, columnID: column.id, taskTitle: requestTitle(of: workspace),
                 icon: StateIcon(.needsYou(approval != nil ? .command : StateIcon.Reason(agent.wait.reason) ?? .question)),
                 waited: SidebarView.cardAge(since: agent.wait.since), kind: kind
             )
         }
+    }
+
+    /// Another space's request names its space: every Lead is "Lead".
+    func requestTitle(of workspace: WorkspaceState) -> String {
+        let space = workspace.profileID == activeProfileID ? nil : workspaceStore.profiles.first { $0.id == workspace.profileID }?.name
+        return space.map { "\(workspace.title) · \($0)" } ?? workspace.title
     }
 
     /// What a waiting column asks, the first that holds: a Mission question

@@ -234,7 +234,7 @@ extension NiruxShellView {
         guard let task = cloudTask(holding: key), showsInCloud(task) == true,
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot) else { return false }
         // Why: a prompt may be in the conversation before its agent says that it works.
-        return !pty.submitted(since: began.timeIntervalSince1970)
+        return pty.lastEnter(since: began.timeIntervalSince1970) == nil
             && copiedTurnEnd(of: (column, pty, front), after: task.cloudJournal?.copy.turn, snapshot: snapshot) == end
     }
 

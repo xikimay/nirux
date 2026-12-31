@@ -82,6 +82,8 @@ final class SidebarView: NSView {
     /// A card's Mission question row: the workspace, the column, and the
     /// row's label to anchor the reply popover to.
     var onMissionQuestionClicked: ((Int, Int, NSView) -> Void)?
+    /// A row's "Needs you · …" about Nirux's card: the task's id.
+    var onAskClicked: ((String) -> Void)?
     /// What the Lead row's Review offers, by space id: the rows may have
     /// moved since it was drawn. A single item is taken at once.
     var leadReviewMenu: ((String) -> NSMenu?)?
@@ -1068,6 +1070,8 @@ final class SidebarView: NSView {
                 onPasteCloudAnswer?(answer)
             } else if let target = Self.missionQuestionTarget(url) {
                 onMissionQuestionClicked?(target.workspaceIndex, target.columnIndex, label)
+            } else if url.hasPrefix(Self.askActionPrefix) {
+                onAskClicked?(String(url.dropFirst(Self.askActionPrefix.count)))
             } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.diffActionPrefix) {
                 onDiffStatsClicked?(workspaceIndex)
             } else if url.hasPrefix(Self.moveToFeatureActionPrefix) {
@@ -1429,6 +1433,10 @@ final class SidebarView: NSView {
     private static let diffActionPrefix = "action:diff:"
     private static let missionQuestionActionPrefix = "action:mission-question:"
     private static let moveToFeatureActionPrefix = "action:move-to-feature:"
+    private static let askActionPrefix = "action:ask:"
+
+    /// The row's "Needs you · …" about Nirux's card.
+    static func askActionURL(workspaceID: String) -> String { askActionPrefix + workspaceID }
 
     /// The card's "In no feature · Move to…": a menu of the day plan's features.
     static func moveToFeatureActionURL(workspaceID: String) -> String {

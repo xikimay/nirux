@@ -1141,6 +1141,8 @@ extension NiruxShellView {
         let controller = mergeQueue(projectID: space.id, repository: chosen.gitHub)
         controller.refreshSavedForLead()
         let automatic = controller.client.allowsLeadStart && enabled
+        let place = MergeAskPlace(controller: controller, board: board, section: chosen.section, settings: settings)
+        let asksAgain = LeadTools.optionalFlag(arguments, "ask_again") == true
         // A train that waits to be resumed goes on as it was confirmed when the Lead asks for its pull requests again.
         // With other Board Settings it isn't resumed: these go through a Start, as any others.
         if cadence == .train, let train = controller.resumableTrain(with: settings), Set(train.parts.map(\.number)).isSubset(of: numbers) {
@@ -1178,20 +1180,24 @@ extension NiruxShellView {
                 return readLeadQueueAddition(controller, board: board, section: chosen.section, settings: settings,
                                              numbers: fresh, parent: parent, answer: answer)
             }
-            fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub, by: .lead) }
-            requestMergeQueueStart(board: board, section: chosen.section.id, by: .lead, leadAsks: fresh)
-            guard mergeQueueConfirmation != nil else {
-                return answer("Nirux couldn't open the sheet that adds to \(chosen.name)'s running train: tell the user.", true)
+            let openSheet = { [self] in
+                fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub, by: .lead) }
+                requestMergeQueueStart(board: board, section: chosen.section.id, by: .lead, leadAsks: fresh)
+                guard mergeQueueConfirmation != nil else {
+                    return answer("Nirux couldn't open the sheet that adds to \(chosen.name)'s running train: tell the user.", true)
+                }
+                answer("The sheet that adds to \(chosen.name)'s running train is open with "
+                    + (controller.additions + fresh.filter { !controller.additions.contains($0) }).map { "#\($0)" }.joined(separator: ", ")
+                    + ". They ride the train after the one running once the user confirms.", false)
             }
-            return answer("The sheet that adds to \(chosen.name)'s running train is open with "
-                + (controller.additions + fresh.filter { !controller.additions.contains($0) }).map { "#\($0)" }.joined(separator: ", ")
-                + ". They ride the train after the one running once the user confirms.", false)
+            return enabled ? openSheet()
+                : askToMerge(fresh, cadence: .train, at: place, for: parent, again: asksAgain, orSheet: openSheet, answer: answer)
         }
         guard !controller.isRunning, !controller.runsElsewhere, !controller.isRepositoryBusy(chosen.gitHub) else {
             return answer("\(chosen.name)'s merge queue is running: propose these once it ends.", true)
         }
         if let open = reads?.completeOpenNumbers { controller.pruneSelection(keepingOpen: open) }
-        // The user's own list stays theirs: the same one again only opens their sheet.
+        // The user's own list stays theirs: the same one again is only asked about.
         let current = controller.selection(for: chosen.gitHub)
         guard replace || controller.nextList.isLeads || (!automatic && current == numbers) else {
             return answer("The user is preparing \(chosen.name)'s queue (" + current.map { "#\($0)" }.joined(separator: ", ")
@@ -1204,7 +1210,12 @@ extension NiruxShellView {
             return readLeadQueueStart(controller, board: board, section: chosen.section, settings: settings,
                                       numbers: numbers, cadence: cadence, replace: replace, parent: parent, answer: answer)
         }
-        presentLeadQueueProposal(controller, board: board, section: chosen.section, numbers: numbers, cadence: cadence, answer: answer)
+        let openSheet = { [self] in
+            presentLeadQueueProposal(controller, board: board, section: chosen.section, numbers: numbers, cadence: cadence, answer: answer)
+        }
+        // A build that starts none by itself keeps the sheet where the space allows the start.
+        if enabled { return openSheet() }
+        askToMerge(numbers, cadence: cadence, at: place, for: parent, again: asksAgain, orSheet: openSheet, answer: answer)
     }
 
     /// A queue started without a sheet would take the place of a train left
@@ -1228,9 +1239,8 @@ extension NiruxShellView {
         _ controller: MergeQueueController, board: ProjectBoardController, section: BoardSections.Section,
         numbers: [Int], cadence: MergeQueue.Cadence, answer: LeadAnswer
     ) {
-        let proposalKey = board.projectID + " " + controller.queueRepository.ownerAndName
         controller.proposeSelection(numbers, repository: controller.queueRepository)
-        leadQueueProposals[proposalKey] = numbers
+        leadQueueProposals[Self.queueProposalKey(controller.key)] = numbers
         requestMergeQueueStart(board: board, section: section.id, cadence: cadence, by: .lead)
         guard mergeQueueConfirmation != nil else {
             return answer("Nirux couldn't open the merge queue's sheet (the Board may need its settings): tell the user.", true)

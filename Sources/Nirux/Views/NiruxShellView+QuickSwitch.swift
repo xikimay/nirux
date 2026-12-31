@@ -159,8 +159,8 @@ extension NiruxShellView {
     /// rows: to the agent blocked on the user that they have not seen yet,
     /// the longest wait first, then on through every other one at each
     /// press (see `WaitingAgentQueue.next`), whatever its workspace or
-    /// space, the agents stopped on an error or exited too. With none, a
-    /// hint says so, without a beep.
+    /// space, the agents stopped on an error or exited too. With none,
+    /// Nirux's own cards open, or a hint says so, without a beep.
     func jumpToNextWaitingAgent() {
         // ⌘J with the palette open: neither the inbox nor the hint goes
         // under it.
@@ -195,8 +195,10 @@ extension NiruxShellView {
               let workspace = workspaces.first(where: { $0.id == next.workspaceID }),
               let columnIndex = workspace.columns.firstIndex(where: { $0.id == next.columnID }) else {
             quickSwitch.noteWalk([])
-            showTransientHint(Self.noWaitingAgentHint)
-            return
+            guard requestsState.requests.contains(where: \.isAsk), let window, sideEffects.windowShows(window) else {
+                return showTransientHint(Self.noWaitingAgentHint)
+            }
+            return isRepeat ? () : openInbox()
         }
         focusWorkspace(id: workspace.id, column: columnIndex)
         // After: going there moved the focus.

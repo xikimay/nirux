@@ -1,2 +1,2 @@
-"NSCameraUsageDescription" = "Nirux utilise l’appareil photo pour scanner le code d’association affiché sur ton Mac.";
+"NSCameraUsageDescription" = "Nirux utilise l’appareil photo pour prendre les photos que tu envoies à tes agents et pour scanner le code d’association affiché sur ton Mac.";
 "NSFaceIDUsageDescription" = "Nirux vérifie ton identité avec Face ID avant qu’un agent envoie ou fusionne des modifications.";

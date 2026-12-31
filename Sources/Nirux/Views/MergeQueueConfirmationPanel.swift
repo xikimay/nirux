@@ -48,20 +48,20 @@ final class MergeQueueConfirmationPanel: NSObject {
 
     /// Why this build is a dry run, under the banner, when it is known.
     let dryRunReason: String?
-    /// The Lead asked for these additions (`queue_merge` with auto-start
-    /// off): confirmed, the queue is its own too.
-    let isLeadsAddition: Bool
+    /// The Lead asked for these (`queue_merge` with auto-start off):
+    /// confirmed, the queue is its own too.
+    let isAskedByLead: Bool
 
     init(
         projectID: String, repository: GitHubRepository, isDryRun: Bool, numbers: [Int], dryRunReason: String? = nil,
-        joinsRunningTrain: Bool = false, isLeadsAddition: Bool = false
+        joinsRunningTrain: Bool = false, isAskedByLead: Bool = false
     ) {
         self.projectID = projectID
         self.repository = repository
         self.isDryRun = isDryRun
         self.dryRunReason = dryRunReason
         self.joinsRunningTrain = joinsRunningTrain
-        self.isLeadsAddition = isLeadsAddition
+        self.isAskedByLead = isAskedByLead
         readingText = "Reading " + numbers.map { "#\($0)" }.joined(separator: ", ") + " on GitHub…"
     }
 
