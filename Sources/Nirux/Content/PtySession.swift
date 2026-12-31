@@ -1798,6 +1798,24 @@ final class PtySession: @unchecked Sendable {
         if state.childPid > 0 { kill(state.childPid, SIGHUP) }
     }
 
+    /// Hangs its shell up, then once more if, until cancelled, that very shell
+    /// comes to its prompt after it: a bash still starting can miss the first.
+    /// Any other takes it, and a second would cut its exit trap short.
+    @MainActor
+    func hangUpAgainIfMissed() -> Task<Void, Never> {
+        let front = foregroundInstance(snapshot: ProcessSnapshot())
+        let starting = front?.pid == shellPID && !readsKeysAsTyped ? front : nil
+        hangUp()
+        return Task { [weak self] in
+            while let starting, (try? await Task.sleep(for: .seconds(1))) != nil, let self {
+                guard readsKeysAsTyped, foregroundInstance(snapshot: ProcessSnapshot()) == starting else { continue }
+                // Reaped on the main queue only, it still has its pid here.
+                kill(starting.pid, SIGHUP)
+                return
+            }
+        }
+    }
+
     /// A start scheduled before, or asked for later, then forks nothing.
     func markClosed() { state.isClosed = true }
 
