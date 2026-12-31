@@ -33,7 +33,7 @@ Later, ask the agent in a Nirux terminal what isn't set up yet, or to set it up.
 | Changes the display and Nirux's alerts | An option that sends text to a model | |
 | Turns off what agents may do alone, lowers a task budget, picks a stricter permission mode | The other way: each right, a higher budget, a looser mode | |
 | | The Lead and team, showing tasks in Nirux Cloud | Turning the team off, or the kept conversations, setup scripts, environment variables, the Nirux Cloud server |
-| | Signing in to GitHub and pairing your iPhone: the card's button opens the right place | The sign-in itself |
+| | Signing in to GitHub, and [each step to your iPhone](nirux-cloud.md#set-it-up-with-an-agent): the card's button opens the right place | The sign-in itself, your server's address and tokens, the pairing |
 
 The card waits under **Needs you**, and **⌘J** opens it. Nirux writes its words, not the agent. What you asked for comes ticked, and what the agent suggests doesn't. You always tick these yourself: merging without asking you, a mode where every command runs without asking, and no longer refusing what can't be undone. **Allow** sets what is ticked. What you leave out, or answer with **Not Now**, isn't asked again for 90 days, unless you bring it up. A yes typed to the agent gives nothing.
 

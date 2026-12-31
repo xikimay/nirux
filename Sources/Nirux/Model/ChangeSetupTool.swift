@@ -64,7 +64,7 @@ enum ChangeSetupTool {
                 ],
                 "user_steps": [
                     "type": "array", "items": ["type": "string", "enum": SetupAsk.Step.allCases.map(\.rawValue)],
-                    "description": "Sign-ins only the user can do: the card has a button for each, and tells you once it is done.",
+                    "description": "What only the user can do. The card has a button for each, takes them from one step to the next, and you hear of each one done.",
                 ],
                 "ask_again": ["type": "boolean", "description": "True only when the user brings up again what they said no to."],
             ],
