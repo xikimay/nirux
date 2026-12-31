@@ -1709,6 +1709,16 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     /// its exit not read yet (a zombie): it isn't in front, the tell is
     /// given up, and its sender hears it may not have read it.
     func testALongTellWhoseAgentEndsBeforeItsEnterIsGivenUp() throws {
+        try checkLongTell(isEnded: true, "given up", "went into its prompt, but its agent ended before Enter: it may not have read it")
+    }
+
+    /// An Enter of the user's first may have sent it: typed, unless its agent ended.
+    func testALongTellTheUserSendsIsTyped() throws {
+        try checkLongTell(userTypes: " please\r", isEnded: false, "typed", "was typed into its prompt, where someone typed too and pressed Enter")
+        try checkLongTell(userTypes: " please\r", isEnded: true, "given up", "went into its prompt, but its agent ended before Enter: it may not have read it")
+    }
+
+    private func checkLongTell(userTypes keys: String? = nil, isEnded: Bool, _ expected: String, _ told: String) throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             let message = (1...70).map { "Line \($0): read the file and add up the totals." }.joined(separator: "\n")
@@ -1719,27 +1729,29 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             task.hook(.stop)
             // Ended at Enter's check, on the main thread: its exit, read
             // there too, comes after the check.
-            var endedAtEnter = false
+            var isAtEnter = false
             // Called once all of the paste went in: the agent read it, then ended.
             harness.shell.sideEffects.willPressEnter = { pty in
-                guard pty === task.column.pty, !endedAtEnter else { return }
-                endedAtEnter = true
+                guard pty === task.column.pty, !isAtEnter else { return }
+                isAtEnter = true
                 let deadline = Date().addingTimeInterval(10)
                 while !task.agent.typed.hasSuffix("\u{1B}[201~"), Date() < deadline { usleep(1_000) }
+                XCTAssertTrue(task.agent.typed.hasSuffix("\u{1B}[201~"), "all of it, read, no Enter")
+                if let keys { pty.sendRaw(keys) }
+                guard isEnded else { return }
                 kill(task.claude.pid, SIGKILL)
                 while !Self.isZombie(task.claude.pid), Date() < deadline { usleep(1_000) }
                 XCTAssertTrue(Self.isZombie(task.claude.pid), "ended, its exit not read")
             }
             XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
             harness.waitUntil("its typing over", timeout: 60) { harness.shell.missionWaits.typing.isEmpty }
-            XCTAssertTrue(endedAtEnter, "its Enter was next")
-            XCTAssertTrue(task.agent.typed.hasSuffix("\u{1B}[201~"), "all of it, read, no Enter")
+            XCTAssertTrue(isAtEnter, "its Enter was next")
+            if keys == nil { XCTAssertTrue(task.agent.typed.hasSuffix("\u{1B}[201~"), "no Enter") }
             let state = MissionStore.shared.missions.flatMap(\.events).filter { $0.kind == .instruction && $0.childAgentUUID == agentUUID }
                 .map { $0.childConsumedAt != nil ? "typed" : $0.expiredAt != nil ? "given up" : "waiting" }
-            XCTAssertEqual(state, ["given up"])
-            XCTAssertTrue(harness.shell.pendingLeadNotices.contains {
-                $0.text.contains("“Reader” went into its prompt, but its agent ended before Enter: it may not have read it")
-            }, harness.shell.pendingLeadNotices.map(\.text).joined())
+            XCTAssertEqual(state, [expected])
+            XCTAssertTrue(harness.shell.pendingLeadNotices.contains { $0.text.contains("“Reader” \(told)") },
+                          harness.shell.pendingLeadNotices.map(\.text).joined())
         }
     }
 

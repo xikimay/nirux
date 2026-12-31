@@ -592,7 +592,7 @@ extension NiruxShellView {
         case .left:
             break
         case .sent, .inPrompt, .beforeOffer, .userPressedEnter, .cut, .endedBeforeEnter:
-            let recorded = typed != .sent && delivery.event.kind == .instruction
+            let recorded = !typed.isEntered && delivery.event.kind == .instruction
                 ? store.noteInstructions(heldNotice: [], expired: [id], at: Date().timeIntervalSince1970)
                 : store.markTyped(delivery, at: takenAt ?? (delivery.event.kind == .question ? timestamp : Date().timeIntervalSince1970))
             // Unrecorded, it stays out of reach: typed again, it would go in twice.
@@ -666,6 +666,9 @@ extension NiruxShellView {
         case cut
         /// All of it went in, and its agent ended before Enter.
         case endedBeforeEnter
+
+        /// An Enter followed all of it: Nirux's, or the user's.
+        var isEntered: Bool { self == .sent || self == .userPressedEnter }
     }
 
     /// Pastes `text` at the prompt of `front`, then sends it (`submitPaste`).
@@ -703,7 +706,7 @@ extension NiruxShellView {
                 switch end {
                 case .taken: if !isSent { done(.sent) }
                 case .unconfirmed: unanswered()
-                case .left: if !isSent { done(self.unsent(in: pty, of: front, since: typedAt)) }
+                case .left: if !isSent { done(self.unsent(text, in: pty, of: front, since: typedAt)) }
                 }
             }
         }
@@ -714,12 +717,12 @@ extension NiruxShellView {
     }
 
     /// Why a message all pasted at the prompt of `front` got no Enter.
-    private func unsent(in pty: PtySession, of front: ForegroundProcess, since typedAt: TimeInterval) -> TypedMessage {
+    private func unsent(_ text: String, in pty: PtySession, of front: ForegroundProcess, since typedAt: TimeInterval) -> TypedMessage {
         guard isOpen(pty) else { return .left }
-        if pty.lastEnter(since: typedAt) != nil { return .userPressedEnter }
         let snapshot = readsProcesses()
+        if !snapshot.isEmpty, !snapshot.contains(front.instance) { return .endedBeforeEnter }
+        if !pty.keepsPaste(text, since: typedAt, of: front) { return .userPressedEnter }
         if snapshot.isEmpty { return .inPrompt(why: "Nirux couldn't read the running processes") }
-        if !snapshot.contains(front.instance) { return .endedBeforeEnter }
         if pty.showsClaudeOffer(of: pty.foregroundProcess(snapshot: snapshot)) { return .beforeOffer }
         if PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) {
             return .inPrompt(why: "Claude Code shows a screen of its own")

@@ -69,12 +69,9 @@ final class PRFollowUpCenter {
     func noteTyped(_ typed: NiruxShellView.TypedMessage, round: PRFollowUp.Round, url: String, now: TimeInterval) {
         file.update { store in
             store.update(url, now: now) { entry in
-                guard typed != .sent else {
-                    // One message for one failure.
-                    if round.kind == .ci { entry.asks.removeAll { $0.agentUUID == round.agent } }
-                    return
-                }
-                guard let last = entry.rounds.indices.last, entry.rounds[last].typedAt == round.typedAt else { return }
+                // One message for one failure.
+                if typed.isEntered, round.kind == .ci { entry.asks.removeAll { $0.agentUUID == round.agent } }
+                guard typed != .sent, let last = entry.rounds.indices.last, entry.rounds[last].typedAt == round.typedAt else { return }
                 guard typed != .left else { return entry.cancelRound() }
                 entry.rounds[last].endedAt = entry.rounds[last].endedAt ?? now
                 entry.rounds[last].settledAt = entry.rounds[last].settledAt ?? now

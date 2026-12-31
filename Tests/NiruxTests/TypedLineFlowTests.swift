@@ -114,7 +114,7 @@ final class TypedLineFlowTests: XCTestCase {
         ]
         for (what, send) in senders {
             try withClaude { agent in
-                (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience) = (60, 60)
+                (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience) = (0.02, 60)
                 agent.shell.sideEffects.willPressEnter = { $0.promptPatience = 0.3 }
                 let text = what == "“continue”" ? "continue" : "Look at this"
                 try agent.printer.answer(paste: WorkingClaude.screen(text))
@@ -122,7 +122,7 @@ final class TypedLineFlowTests: XCTestCase {
                 agent.harness.waitUntil("said: \(what)") {
                     agent.shell.toast?.message == "Nothing says that “Reader” took \(what): it may still be in its prompt, unsent."
                 }
-                XCTAssertTrue(agent.received(text, enters: 1), what)
+                XCTAssertTrue(agent.printer.received.hasPrefix("\u{1B}[200~\(text)\u{1B}[201~\n"), what)
             }
         }
     }
@@ -141,17 +141,23 @@ final class TypedLineFlowTests: XCTestCase {
     }
 
     /// Words and an Enter of the user's, before Nirux's: it may have gone with
-    /// them, and the turn is theirs.
+    /// them, and the turn is theirs. Still in its box, it didn't go.
     func testALineTheUserSendsIsTheirs() throws {
-        try withClaude { agent in
-            (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience) = (60, 60)
-            agent.shell.typeLine("Look at this", into: agent.pty, of: agent.front, typedByNirux: true, what: "a line", for: "Reader") {
-                XCTFail("sent by Nirux")
+        for (isDropped, notice) in [
+            (false, "Enter was pressed at the prompt of “Reader” before Nirux sent a line: look there whether it went."),
+            (true, "All of a line for “Reader” is in its prompt, unsent: something else came up there, or Nirux couldn't read it. Press Enter there to send it."),
+        ] {
+            try withClaude { agent in
+                (agent.shell.missionWaits.enterPatience, agent.pty.promptPatience) = (60, 60)
+                agent.shell.typeLine("Look at this", into: agent.pty, of: agent.front, typedByNirux: true, what: "a line", for: "Reader") {
+                    XCTFail("sent by Nirux")
+                }
+                agent.harness.waitUntil("pasted") { agent.received("Look at this", enters: 0) && !agent.pty.isPasting }
+                agent.pty.sendRaw(" please\r")
+                if isDropped { agent.pty.terminalSession.receive(WorkingClaude.screen("Look at this")) }
+                agent.harness.waitUntil("said") { agent.shell.toast != nil }
+                XCTAssertEqual(agent.shell.toast?.message, notice)
             }
-            agent.harness.waitUntil("pasted") { agent.received("Look at this", enters: 0) && !agent.pty.isPasting }
-            agent.pty.sendRaw(" please\r")
-            agent.harness.waitUntil("said") { agent.shell.toast != nil }
-            XCTAssertEqual(agent.shell.toast?.message, "Enter was pressed at the prompt of “Reader” before Nirux sent a line: look there whether it went.")
         }
     }
 
