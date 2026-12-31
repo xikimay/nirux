@@ -41,20 +41,24 @@ final class ForkedProgramTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: started, encoding: .utf8).count, batches * batch)
     }
 
-    /// Its folder, its arguments and its environment: Nirux's, with the terminal's own.
+    /// Its folder, its arguments and its environment: Nirux's, byte for byte, with the terminal's own.
     func testAShellGetsWhatItsTerminalGaveIt() throws {
         let folder = try temporaryFolder("nirux-fork")
         useStateFolder(folder.path)
+        let notUTF8: [CChar] = [0x61, -1, 0x62]
+        setenv("NIRUX_TESTS_NOT_UTF8", notUTF8 + [0], 1)
+        addTeardownBlock { unsetenv("NIRUX_TESTS_NOT_UTF8") }
         let shell = PtySession()
         shell.start(
             shell: "/bin/sh",
-            args: ["-c", #"printf '%s\n' "$(pwd -P)" "$1" "$TERM" "$LANG" "$NIRUX_STATE_DIR" "$GIVEN" > out"#, "sh", "an argument"],
+            args: ["-c", #"printf '%s\n' "$(pwd -P)" "$1" "$TERM" "$LANG" "$GIVEN" "$NIRUX_TESTS_NOT_UTF8" > out"#, "sh", "an argument"],
             cwd: folder.path, environment: ["GIVEN": "a=b c", "LANG": "fr_FR.UTF-8"]
         )
         waitUntil("the shell to end") { shell.hasExited }
+        let expected = [try XCTUnwrap(folder.path.realPath), "an argument", "xterm-256color", "fr_FR.UTF-8", "a=b c", ""].joined(separator: "\n")
         XCTAssertEqual(
-            try String(contentsOf: folder.appendingPathComponent("out"), encoding: .utf8).split(separator: "\n").map(String.init),
-            [try XCTUnwrap(folder.path.realPath), "an argument", "xterm-256color", "fr_FR.UTF-8", folder.path, "a=b c"]
+            try Data(contentsOf: folder.appendingPathComponent("out")),
+            Data(expected.utf8) + notUTF8.map { UInt8(bitPattern: $0) } + Data("\n".utf8)
         )
     }
 }

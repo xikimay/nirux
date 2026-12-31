@@ -1,4 +1,5 @@
 import Darwin
+import Darwin.crt_externs
 
 /// A program a forked child becomes, with all the memory that takes allocated
 /// before the fork. In the child only the forking thread is left: a lock of the
@@ -10,11 +11,14 @@ struct ForkedProgram {
     private let arguments: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
     private let environment: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
 
-    init(path: String, arguments: [String], environment: [String: String], in folder: String) {
+    /// Its environment is Nirux's but for `variables`; nil takes one out.
+    init(path: String, arguments: [String], changing variables: [String: String?], in folder: String) {
         self.path = strdup(path)
         self.folder = strdup(folder)
-        self.arguments = Self.list(arguments)
-        self.environment = Self.list(environment.map { "\($0)=\($1)" })
+        self.arguments = Self.list(arguments.map { strdup($0) })
+        environment = Self.list(Self.inherited(except: variables) + variables.compactMap { name, value in
+            value.map { strdup("\(name)=\($0)") }
+        })
     }
 
     func free() {
@@ -48,11 +52,23 @@ struct ForkedProgram {
         _exit(1)
     }
 
+    /// Copied as bytes: a value need not be UTF-8.
+    private static func inherited(except variables: [String: String?]) -> [UnsafeMutablePointer<CChar>?] {
+        guard var next = _NSGetEnviron().pointee else { return [] }
+        var kept: [UnsafeMutablePointer<CChar>?] = []
+        while let entry = next.pointee {
+            let name = String(cString: entry).utf8.prefix { $0 != UInt8(ascii: "=") }
+            if variables.index(forKey: String(Substring(name))) == nil { kept.append(strdup(entry)) }
+            next += 1
+        }
+        return kept
+    }
+
     /// A C array of `strings`, ended by a null.
-    private static func list(_ strings: [String]) -> UnsafeMutablePointer<UnsafeMutablePointer<CChar>?> {
+    private static func list(_ strings: [UnsafeMutablePointer<CChar>?]) -> UnsafeMutablePointer<UnsafeMutablePointer<CChar>?> {
         let list = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.allocate(capacity: strings.count + 1)
         list.initialize(repeating: nil, count: strings.count + 1)
-        for (index, string) in strings.enumerated() { list[index] = strdup(string) }
+        for (index, string) in strings.enumerated() { list[index] = string }
         return list
     }
 }

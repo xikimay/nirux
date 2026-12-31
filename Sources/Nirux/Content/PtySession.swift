@@ -1676,17 +1676,18 @@ final class PtySession: @unchecked Sendable {
         environment: [String: String] = [:]
     ) {
         guard !state.isClosed else { return }
-        var variables = ProcessInfo.processInfo.environment
-        variables["PATH"] = Shell.effectivePath
-        variables["TERM"] = "xterm-256color"
-        variables["LANG"] = "en_US.UTF-8"
-        // libghostty-spm sets it in Nirux's process for its own exec
-        // backend; a shell finding it would source Ghostty's
-        // integration, which Nirux's terminals never had.
-        variables["GHOSTTY_RESOURCES_DIR"] = nil
+        var variables: [String: String?] = [
+            "PATH": Shell.effectivePath,
+            "TERM": "xterm-256color",
+            "LANG": "en_US.UTF-8",
+            // libghostty-spm sets it in Nirux's process for its own exec
+            // backend; a shell finding it would source Ghostty's
+            // integration, which Nirux's terminals never had.
+            "GHOSTTY_RESOURCES_DIR": nil
+        ]
         variables.merge(environment) { $1 }
         if Persistence.load()?.settings?.claudeNoFlicker != false { variables["CLAUDE_CODE_NO_FLICKER"] = "1" }
-        let program = ForkedProgram(path: shell, arguments: [shell] + args, environment: variables, in: cwd)
+        let program = ForkedProgram(path: shell, arguments: [shell] + args, changing: variables, in: cwd)
         defer { program.free() }
 
         // A sized surface may not send another resize before the user changes the window.
