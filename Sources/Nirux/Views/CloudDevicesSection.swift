@@ -20,6 +20,8 @@ final class CloudDevicesSection: NSObject {
     private(set) lazy var views = build()
     /// The section changed height: the window fits the pane again.
     var onResize: (() -> Void)?
+    /// Their token was saved, or a pairing sheet closed.
+    var onPhonesChanged: (() -> Void)?
     /// Asks before Remove…; tests answer for the user.
     lazy var confirmRemove: (NSAlert, @escaping (Bool) -> Void) -> Void = { [weak self] alert, answer in
         guard let window = self?.list.window else { return answer(false) }
@@ -115,6 +117,7 @@ final class CloudDevicesSection: NSObject {
         phoneIDField.stringValue = ""
         phoneSecretField.stringValue = ""
         showControls()
+        onPhonesChanged?()
         ask { [connect] in
             let phones = try await connect(server, token).phones()
             return phones.obstacle(server) ?? "Saved: phones get through to \(NiruxCloud.name(server))."
@@ -142,6 +145,7 @@ final class CloudDevicesSection: NSObject {
         let sheet = DevicePairingSheet(client: client, phones: connect(server, phonesToken))
         sheet.onClose = { [weak self] in self?.sheet = nil }
         sheet.onRefresh = { [weak self] in
+            self?.onPhonesChanged?()
             guard let self, self.list.window != nil, self.readServer() == server else { return }
             self.refresh()
         }

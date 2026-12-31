@@ -34,12 +34,9 @@ extension NiruxShellView {
         switch ChangeSetupTool.parse(request.argumentObject) {
         case .failure(let problem): answer(problem.message, true)
         case .success(.settings(let asked)) where asked.steps.contains(.iPhone):
-            Task { [weak self] in
-                self?.readSetupPhone()
-                let end = ContinuousClock.now + (self?.setupPhonePatience ?? .zero)
-                while self?.setupPhone.isReading == true, .now < end { try? await Task.sleep(for: .milliseconds(50)) }
-                guard let self, let (caller, space) = setupCaller(request, answer: answer) else { return }
-                changeSettings(asked, for: request, by: caller, in: space, answer: answer)
+            withSetupPhone(again: false) { shell in
+                guard let (caller, space) = shell.setupCaller(request, answer: answer) else { return }
+                shell.changeSettings(asked, for: request, by: caller, in: space, answer: answer)
             }
         case .success(.settings(let asked)): changeSettings(asked, for: request, by: caller, in: space, answer: answer)
         case .success(.mergeQueue(let ask)): fillMergeQueue(ask, for: request, in: space, answer: answer)
@@ -66,7 +63,7 @@ extension NiruxShellView {
         case .failure(let problem): return answer(problem.message, true)
         case .success(let asked): change = asked
         }
-        let isUnread = asked.steps.contains(.iPhone) && setupPhone.isPaired == nil
+        let isUnread = asked.steps.contains(.iPhone) && setupPhone.found.isPaired == nil
         // Its card asks for it already: it stays there.
         let isAsked = (try? askBook(ofSpace: space.id))?.shown.contains { $0.ask.lines.contains(SetupAsk.Step.iPhone.line) } == true
         let steps = asked.steps.filter { !isUnread || isAsked || $0 != .iPhone }
@@ -81,7 +78,7 @@ extension NiruxShellView {
     }
 
     private var unreadPhone: String {
-        setupPhone.isReading ? "The Keychain or their server hasn’t answered yet." : setupPhone.problem ?? "Its server changed just now."
+        setupPhone.isReading ? "The Keychain or their server hasn’t answered yet." : setupPhone.found.problem ?? "Its server changed just now."
     }
 
     private func setNow(
