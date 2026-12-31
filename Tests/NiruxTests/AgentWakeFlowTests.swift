@@ -2438,7 +2438,21 @@ final class AgentWakeFlowTests: XCTestCase {
         addTeardownBlock { agy.remove() }
         // Not a launch Nirux follows: one that ends this soon "didn't start".
         column.runAsShellCommand("(" + agy.command(named: "agy", arguments: ["--conversation", conversation]) + ")", waitingFor: .allDescendants)
-        harness.waitUntil("its Antigravity") { pty.runningAgent(snapshot: harness.shownReading()) == .agy }
+        let asked = Date()
+        var isPrinted = false
+        harness.waitUntil("its Antigravity") {
+            if !isPrinted, Date().timeIntervalSince(asked) > 25 {
+                isPrinted = true
+                let ps = Process()
+                ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+                ps.arguments = ["-axo", "pid,ppid,pgid,tpgid,stat,etime,command"]
+                print("STALL shell \(String(describing: pty.shellPID)) exited \(pty.hasExited) front \(String(describing: pty.foregroundProcess(snapshot: ProcessSnapshot())))")
+                print("STALL screen \(pty.terminalSession.pendingOutputByteCount)")
+                try? ps.run()
+                ps.waitUntilExit()
+            }
+            return pty.runningAgent(snapshot: harness.shownReading()) == .agy
+        }
         let front = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
         say(.working, in: pty)
         try harness.endAgyTurn(of: column, in: conversation)

@@ -32,6 +32,7 @@ if [[ "${1:-}" == --class ]]; then
         export LLVM_PROFILE_FILE="$NIRUX_TESTS_PROFILES/$class.%p.profraw"
     fi
     start=$SECONDS
+    began=$(date +%s)
     status=0
     run_xctest() {
         perl -e '$ENV{DYLD_FRAMEWORK_PATH} = $ENV{NIRUX_TESTS_FRAMEWORK_PATH};
@@ -64,6 +65,9 @@ if [[ "${1:-}" == --class ]]; then
         wait "$follower" || true
     else
         run_xctest > "$log" 2>&1 || status=$?
+    fi
+    if [[ $status -gt 128 && $status -ne 142 ]]; then
+        /usr/bin/python3 -I scripts/print-crash.py "$began" >> "$log" 2>&1 || true
     fi
     # 128 + SIGALRM.
     if [[ $status -eq 142 ]]; then
