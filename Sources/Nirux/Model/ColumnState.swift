@@ -1168,6 +1168,7 @@ final class ColumnState {
         NiruxShellView.waitForExit(restartProcesses.map { (process: $0.key, name: $0.value) }) { [weak self] stillRunning in
             guard let self else { return }
             self.isRestartingShell = false
+            print("RESTART still \(stillRunning) exited \(self.pty?.hasExited as Any) shell \(self.pty?.shellPID as Any) at \(Date().timeIntervalSince1970)")
             let remaining = stillRunning.isEmpty && self.pty?.hasExited != true ? [shellName] : stillRunning
             if remaining.isEmpty { self.restartProcesses.removeAll() }
             guard starts(remaining), remaining.isEmpty else {

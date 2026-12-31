@@ -1782,6 +1782,7 @@ final class PtySession: @unchecked Sendable {
             // the dead shell's identity.
             state.childPid = 0
             state.hasExited = true
+            print("EXIT EVENT \(pid) at \(Date().timeIntervalSince1970)")
             state.recordPendingTerminalInput()
             state.exitedWithDraft = state.machine.hasDraft
             state.machine.reset()
