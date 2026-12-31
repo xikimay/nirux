@@ -106,6 +106,32 @@ extension ChangeSetupFlowTests {
         }
     }
 
+    /// Signing in and naming tasks are for all of Nirux: no space's agent asks again. A space's own setting is asked in each.
+    func testANoToWhatIsForAllOfNiruxHoldsInEverySpace() throws {
+        try withTask { harness, _, task in
+            let shell = harness.shell
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.generateTaskNames = false })
+            let tools = shell.workspaceStore.createProfile(named: "Tools", anchors: [], select: false).id
+            shell.addWorkspace(title: "Elsewhere", cwd: harness.worktree, profileID: tools)
+            let workspace = try XCTUnwrap(shell.workspaces.first { $0.title == "Elsewhere" })
+            let elsewhere = (workspace, try XCTUnwrap(workspace.columns.first?.agentUUID))
+            _ = try change(["settings": ["generateTaskNames": true, "prFollowUp": true], "user_steps": ["github"]], from: task, harness)
+            try answer(.no, shell)
+            for ask in [["settings": ["generateTaskNames": true]], ["user_steps": ["github"]]] as [[String: Any]] {
+                let refused = try change(ask, from: elsewhere, harness)
+                XCTAssertTrue(refused.isError && refused.text.contains("the user said no on"), refused.text)
+            }
+            let own = try change(["settings": ["tasksManageSpaces": true]], from: elsewhere, harness)
+            XCTAssertFalse(own.isError, own.text)
+            try answer(.no, shell)
+            XCTAssertFalse(try change(["settings": ["generateTaskNames": true], "ask_again": true], from: elsewhere, harness).isError)
+            shell.asks.books[tools]?.asks.last.map { shell.answerAsk($0.id, .yes) }
+            XCTAssertEqual(Persistence.load()?.settings?.generateTaskNames, true)
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.generateTaskNames = false })
+            XCTAssertFalse(try change(["settings": ["generateTaskNames": true]], from: elsewhere, harness).isError, "their last word was a yes")
+        }
+    }
+
     /// Set in Settings meanwhile, a line leaves the card; the last one takes the card with it.
     func testWhatTheUserSetsThemselvesLeavesTheCard() throws {
         try withTask { harness, lead, task in
@@ -202,10 +228,21 @@ extension ChangeSetupFlowTests {
             harness.waitUntil("still a no") { !shell.setupPhone.isReading }
             let app = NiruxApp()
             app.shell = shell
-            defer { app.shell = nil }
-            XCTAssertTrue(app.writeCloudServer(URL(string: server)))
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            (app.cloudTokens, app.phoneTokens) = (MemoryTokens(), MemoryTokens())
+            app.listCloudTasks = { _, _ in [] }
+            defer {
+                app.settingsPanel?.close()
+                app.shell = nil
+            }
+            app.showSettings(nil)
+            app.settingsController?.select(.app("cloud"))
+            let settings = try XCTUnwrap(app.settingsCloudPane)
+            (settings.clientIDField.stringValue, settings.clientSecretField.stringValue) = ("test", "new")
+            settings.connectButton.performClick(nil)
             shell.followAsks()
-            XCTAssertTrue(shell.setupPhone.isReading, "and after a change in Settings")
+            XCTAssertTrue(shell.setupPhone.isReading, "and once Settings saved a token for the same server")
             harness.waitUntil("a no once more") { shell.setupPhone.isLocked }
             shell.sideEffects.cloudToken = token
             devices.withLock {

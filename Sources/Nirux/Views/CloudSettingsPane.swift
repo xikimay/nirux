@@ -45,6 +45,7 @@ final class CloudSettingsPane: NSObject {
     )
     private(set) lazy var view = build()
     /// The status changed height: the window fits the pane again.
+    var onTokenSaved: (() -> Void)?
     var onResize: (() -> Void)? {
         didSet { devices?.onResize = onResize }
     }
@@ -167,6 +168,7 @@ final class CloudSettingsPane: NSObject {
         if typed != nil || previous != server {
             do {
                 try keychain.save(token, for: server)
+                onTokenSaved?()
             } catch {
                 if previous != server { _ = writeServer(previous) }
                 return keychainFailed(error, "save")

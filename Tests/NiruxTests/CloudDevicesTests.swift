@@ -486,15 +486,6 @@ final class CloudDevicesTests: XCTestCase {
         return sheet
     }
 
-    private final class MemoryTokens: CloudTokenStore {
-        private var kept: [URL: NiruxCloud.ServiceToken] = [:]
-
-        func hasToken(for server: URL) -> Bool { kept[server] != nil }
-        func token(for server: URL) throws -> NiruxCloud.ServiceToken? { kept[server] }
-        func save(_ token: NiruxCloud.ServiceToken, for server: URL) throws { kept[server] = token }
-        func delete(for server: URL) throws { kept[server] = nil }
-    }
-
     /// nirux-cloud's pairing routes, with an optional second phone of the same name.
     private final class PairingServer: @unchecked Sendable {
         enum Stage: String { case offered, claimed, approved, denied, expired, revoked }
@@ -657,4 +648,14 @@ final class CloudDevicesTests: XCTestCase {
             date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
         }
     }
+}
+
+/// The Keychain's place in a test.
+final class MemoryTokens: CloudTokenStore {
+    private var kept: [URL: NiruxCloud.ServiceToken] = [:]
+
+    func hasToken(for server: URL) -> Bool { kept[server] != nil }
+    func token(for server: URL) throws -> NiruxCloud.ServiceToken? { kept[server] }
+    func save(_ token: NiruxCloud.ServiceToken, for server: URL) throws { kept[server] = token }
+    func delete(for server: URL) throws { kept[server] = nil }
 }

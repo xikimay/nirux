@@ -34,7 +34,8 @@
 \* (it is as before it, until it can), 90 days, a file that can't
 \* be written (no card then: the sheet opens), an ask that can't be asked again
 \* yet after a relaunch (it stays open, and the agent hears why), two subjects
-\* (each has its own open ask).
+\* (each has its own open ask), a no in one space to what is for all of Nirux (no
+\* other space asks it).
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS

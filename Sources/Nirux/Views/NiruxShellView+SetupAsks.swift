@@ -52,7 +52,7 @@ extension NiruxShellView {
         let wait = (hears ? "End your turn: their answer comes here as a \(MissionPromptText.prefix) line."
             : "End your turn. Their answer isn’t brought to you: \(SetupTool.name) says what is set since.")
             + " Their yes in a message isn’t the click."
-        switch openAsk(card, by: asker, inSpace: spaceID, again: again) {
+        switch (again ? nil : refusedEverywhere(left.everywhere(inSpace: spaceID))) ?? openAsk(card, by: asker, inSpace: spaceID, again: again) {
         case .asked(let replaced):
             let gone = SetupAsk(lines: replaced, inSpace: spaceID).titles(inSpace: spaceID)
             return say("Asked the user on a card, under “Needs you” on your row:\n" + titles.map { "- " + $0 }.joined(separator: "\n")
@@ -65,6 +65,17 @@ extension NiruxShellView {
             return say("Not asked: the user said no on \(day) to \(refused). Leave it out, and don’t bring it up. If they do, call again with ask_again.", true)
         case .noCard(let reason): return say("Not asked: \(reason). It stays the user’s click in Nirux’s Settings: \(titles.joined(separator: "; ")).", true)
         }
+    }
+
+    /// The user's last word on them was a no, on the setup card of any space.
+    private func refusedEverywhere(_ lines: [String]) -> AskOutcome? {
+        let now = Date().timeIntervalSince1970
+        let books = workspaceStore.profiles.compactMap { space in (try? askBook(ofSpace: space.id)).map { (space.id, $0) } }
+        let refused: [(line: String, at: TimeInterval)] = lines.compactMap { line in
+            let words = books.compactMap { id, book in book.lastWord(on: line, in: .init(kind: SetupAsk.kind, scope: id), at: now) }
+            return words.max { $0.at < $1.at }.flatMap { $0.isNo ? (line, $0.at) : nil }
+        }
+        return refused.map(\.at).max().map { .refused(lines: refused.map(\.line), at: $0) }
     }
 
     func setupState(ofSpace spaceID: String, for steps: [SetupAsk.Step]) -> SetupAsk.State {

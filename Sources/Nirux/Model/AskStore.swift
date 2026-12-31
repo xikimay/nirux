@@ -285,10 +285,13 @@ struct AskBook: Equatable, Sendable {
 
     /// When the user said no to `line`, if that is their last word on it.
     private func refusal(of line: String, in subject: Ask.Subject, at now: TimeInterval) -> TimeInterval? {
-        let last = asks.filter { ask in
+        lastWord(on: line, in: subject, at: now).flatMap { $0.isNo ? $0.at : nil }
+    }
+
+    func lastWord(on line: String, in subject: Ask.Subject, at now: TimeInterval) -> (isNo: Bool, at: TimeInterval)? {
+        asks.filter { ask in
             ask.subject == subject && now - (ask.endedAt ?? 0) < Self.refusalLifetime && ((ask.yes ?? []) + (ask.no ?? [])).contains(line)
-        }.max { ($0.endedAt ?? 0) < ($1.endedAt ?? 0) }
-        return last?.no?.contains(line) == true ? last?.endedAt : nil
+        }.max { ($0.endedAt ?? 0) < ($1.endedAt ?? 0) }.map { ($0.no?.contains(line) == true, $0.endedAt ?? 0) }
     }
 }
 

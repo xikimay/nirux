@@ -75,6 +75,12 @@ struct SetupAsk: Equatable {
         return SetupAsk(settings: settings.filter { !lines.contains($0.line) }, steps: steps.filter { !other.steps.contains($0) })
     }
 
+    /// Those that are for all of Nirux.
+    func everywhere(inSpace spaceID: String) -> [String] {
+        let known = SetupSetting.named(inSpace: spaceID)
+        return settings.filter { known[$0.name]?.place.isSpaces == false }.map(\.line) + steps.map(\.line)
+    }
+
     func titles(inSpace spaceID: String) -> [String] {
         let known = SetupSetting.named(inSpace: spaceID)
         return settings.compactMap { asked in known[asked.name]?.line(asked.value) } + steps.map(\.title)

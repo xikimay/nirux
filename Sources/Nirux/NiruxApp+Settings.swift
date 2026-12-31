@@ -572,6 +572,7 @@ extension NiruxApp {
             )
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
+        pane.onTokenSaved = { [weak self] in self?.shell?.setupPhone = SetupPhone() }
         pane.devices?.screens = shell?.screenAccess
         pane.devices?.canShareScreen = { [weak self] in self?.shell?.liveScreenEnabled == true }
         pane.devices?.screenServer = { [weak self] in self?.shell?.prepareScreenLinks($0) }
@@ -585,7 +586,6 @@ extension NiruxApp {
             $0.liveScreenConsent = nil
             $0.leadShares = nil
         }) else { return false }
-        // Its token may be new: read again, whatever the Keychain said before.
         shell?.setupPhone = SetupPhone()
         if let center = shell?.cloudJournalCenter {
             shell?.screenAccess.select(nil)
