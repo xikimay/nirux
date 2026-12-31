@@ -413,6 +413,34 @@ final class SettingsWindowTests: XCTestCase {
         }
     }
 
+    /// Settings changed outside the window (`change_setup`, its Undo) show in it, and the app follows them.
+    @MainActor
+    func testSettingsSavedElsewhereShowInTheWindow() throws {
+        try withIsolatedState {
+            try withTurnReadingDoubles {
+                let shell = makeShell()
+                let app = try openSettings(shell: shell)
+                defer { close(app) }
+                try click(app.settingsTurnStatusCheckbox)
+                XCTAssertNotNil(AgentHookCenter.shared.turnStatusWriter)
+                let old = PersistedSettings.effective(Persistence.load()?.settings)
+                XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) {
+                    $0.showTurnStatus = false
+                    $0.showCatchUp = false
+                    $0.stuckAgentMinutes = 30
+                    $0.terminalOpacity = 0.8
+                })
+                shell.onSettingsSaved?(old, .effective(Persistence.load()?.settings))
+                XCTAssertNil(AgentHookCenter.shared.turnStatusWriter)
+                XCTAssertEqual(app.settingsTurnStatusCheckbox?.state, .off)
+                XCTAssertEqual(app.settingsCatchUpCheckbox?.state, .off)
+                XCTAssertEqual(app.settingsAnimationsCheckbox?.state, .on)
+                XCTAssertEqual(app.settingsTerminalOpacitySlider?.doubleValue, 80)
+                XCTAssertEqual(app.settingsStuckAgentPopup?.selectedItem?.representedObject as? Int, 30)
+            }
+        }
+    }
+
     @MainActor
     func testChangeOverUnreadableStateKeepsTheWorkspacesOnScreen() throws {
         try withIsolatedState {

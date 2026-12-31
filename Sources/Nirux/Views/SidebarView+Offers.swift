@@ -50,6 +50,7 @@ extension SidebarView {
         case let .recoverLead(issue): onWorkspaceAction?(.recoverLead(.launchIssue(issue)), index)
         case let .undoKept(brick): onUndoKept?(id, brick)
         case let .undoMerge(answer): onUndoMerge?(answer)
+        case let .undoSetup(change): onUndoSetup?(id, change)
         case .cleanUp: onWorkspaceAction?(.cleanUpWorktree, index)
         case .seeChanges: onWorkspaceAction?(.seeChanges, index)
         case let .seeCheck(url):

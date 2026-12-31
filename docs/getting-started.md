@@ -21,9 +21,22 @@ Nirux looks for agents in common installation paths. If yours already runs in a 
 
 The checklist also shows [agent skills](agent-skills.md), [status hooks](agent-status.md#status-hooks) and shortcuts. Close it with **×**. To bring it back, press **⌘P** and choose **Show Getting Started**.
 
+### Ask an agent to set Nirux up
+
 **Set Up Nirux** hands the rest to your agent. It is checked beside a project’s first tasks when you open Nirux for the first time, and you’ll find it later in the checklist or with **⌘P**. The agent reads what the space on screen has set up, does what it’s allowed to, and tells you which steps are left and where to click. It works in the space’s folder, without a branch, and any of the four agents can do it.
 
-Later, ask Claude Code or Codex in a Nirux terminal what isn't set up yet. The agent reads the state of its space (GitHub, the Lead, the merge queue, what agents may do alone, the iPhone, the space's rules) and gives you the step for each. It can't change these settings.
+Later, ask the agent in a Nirux terminal what isn't set up yet, or to set it up. It reads the state of its space (GitHub, the Lead, the merge queue, what agents may do alone, the iPhone, the space's rules), does what is safe and gives you the step for the rest.
+
+| It does this itself | This stays your click |
+| --- | --- |
+| Fills in a repository's [merge queue settings](pull-requests.md#fill-in-the-merge-queue) from git and GitHub | Starting the queue, and any value you chose before |
+| Changes the display and Nirux's alerts | An option that sends text to a model |
+| Turns off what agents may do alone, lowers a task budget, picks a stricter permission mode | The other way: each right, a higher budget, a looser mode |
+| | The Lead and team, setup scripts, environment variables, turning Nirux Cloud on, sign-ins |
+
+Each change shows for an hour on the agent's row, `Set up: Merge queue of widgets`, with **Undo**. Undo puts back what nobody changed since. It goes when you close that task or quit Nirux; the change stays.
+
+Antigravity and Grok have no Nirux tools: they run `Nirux --agent-tool read_setup` and `Nirux --agent-tool change_setup` instead. Nirux tells Antigravity about the first through [its hook](agent-status.md#status-hooks), and that one gives the second.
 
 ## Your first task
 

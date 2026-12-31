@@ -91,25 +91,33 @@ extension NiruxShellView {
         completion: @escaping @MainActor @Sendable (BoardSettingsRead) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let loaded = store.load()
-            let context = BoardSections.readContext(anchors: anchors)
-            let sections = BoardSections.sections(loaded.status == .unreadable ? [] : loaded.entries, context: context)
-            let section = sections.first { $0.id == repository } ?? sections[0]
-            let shown = loaded.view(for: section.slot).config
-            let suggestions = BoardConfigSuggestions.read(
-                workspaceFolders: section.checkoutFolder.map { [$0] } ?? workspaceFolders,
-                repository: shown?.repository, baseBranch: shown?.baseBranch
-            )
-            var read = BoardSettingsRead(
-                loaded: loaded, context: context, sections: sections, section: section, suggestions: suggestions
-            )
-            if loaded.status == .missing || loaded.status == .loaded {
-                read.baseRemotes = BoardSections.readBaseRemotes(sections.filter { $0.id != section.id })
-            }
+            let read = boardSettings(store: store, anchors: anchors, workspaceFolders: workspaceFolders, repository: repository)
             DispatchQueue.main.async { @MainActor in
                 completion(read)
             }
         }
+    }
+
+    /// Runs git: call it off the main thread.
+    nonisolated static func boardSettings(
+        store: BoardConfigStore, anchors: [SpaceAnchor], workspaceFolders: [String], repository: String?
+    ) -> BoardSettingsRead {
+        let loaded = store.load()
+        let context = BoardSections.readContext(anchors: anchors)
+        let sections = BoardSections.sections(loaded.status == .unreadable ? [] : loaded.entries, context: context)
+        let section = sections.first { $0.id == repository } ?? sections[0]
+        let shown = loaded.view(for: section.slot).config
+        let suggestions = BoardConfigSuggestions.read(
+            workspaceFolders: section.checkoutFolder.map { [$0] } ?? workspaceFolders,
+            repository: shown?.repository, baseBranch: shown?.baseBranch
+        )
+        var read = BoardSettingsRead(
+            loaded: loaded, context: context, sections: sections, section: section, suggestions: suggestions
+        )
+        if loaded.status == .missing || loaded.status == .loaded {
+            read.baseRemotes = BoardSections.readBaseRemotes(sections.filter { $0.id != section.id })
+        }
+        return read
     }
 
     private func presentBoardSettings(profileID: String, store: BoardConfigStore, read: BoardSettingsRead, status: String?) {
@@ -163,7 +171,7 @@ extension NiruxShellView {
     }
 
     /// Why Save can't write `config` as the shown repository's, if it can't.
-    private static func boardSaveRefusal(_ config: BoardConfig, read: BoardSettingsRead) -> String? {
+    nonisolated static func boardSaveRefusal(_ config: BoardConfig, read: BoardSettingsRead) -> String? {
         // A queue never mixes repositories, and two sections' would be one.
         if let repository = config.gitHubRepository,
            let other = read.sections.first(where: { $0.id != read.section.id && $0.config?.gitHubRepository == repository }) {

@@ -24,6 +24,7 @@ enum SidebarRowAction: Hashable {
     case reviewProposals
     case undoKept(brick: String)
     case undoMerge(answer: String)
+    case undoSetup(change: String)
     case cleanUp
     case seeCheck(url: String)
     case seeChanges
@@ -134,6 +135,12 @@ extension WorkspaceInfo {
             offers.append(SidebarRowOffer(
                 choices: [Choice(action: .undoMerge(answer: receipt.id), title: "Undo", toolTip: receipt.undoToolTip)],
                 isNeeded: !offers.contains(where: \.isNeeded), reason: receipt.line, explanation: receipt.explanation
+            ))
+        }
+        if let setupChange {
+            offers.append(SidebarRowOffer(
+                choices: [Choice(action: .undoSetup(change: setupChange.id), title: "Undo", toolTip: "Put it back as it was before the agent changed it")],
+                isNeeded: !offers.contains(where: \.isNeeded), reason: setupChange.line, explanation: setupChange.explanation
             ))
         }
 

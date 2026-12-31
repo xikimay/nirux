@@ -3,14 +3,8 @@ import AppKit
 // MARK: - Stuck agents: long waits, failed turns, mid-turn exits, silent turns
 
 extension NiruxShellView {
-    /// Minutes a dialog may wait on the user before its agent reads as
-    /// stuck, until Settings says otherwise.
-    static let defaultStuckAgentMinutes = 10
-    /// What Settings offers; 0 turns the check off.
-    static let stuckAgentMinuteChoices = [0, 5, 10, 15, 30, 60]
-
     static func currentStuckAgentMinutes() -> Int {
-        Persistence.load()?.settings?.stuckAgentMinutes ?? defaultStuckAgentMinutes
+        Persistence.load()?.settings?.stuckAgentMinutes ?? PersistedSettings.defaultStuckAgentMinutes
     }
 
     static func stuckWaitThreshold(minutes: Int) -> TimeInterval? {

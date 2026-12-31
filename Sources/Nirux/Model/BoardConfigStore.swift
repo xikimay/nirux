@@ -336,8 +336,9 @@ struct BoardConfigStore: Sendable {
     /// changed since is left alone. A file that is read-only now is left
     /// alone too, and an unreadable one is copied aside before it is
     /// replaced. Returns that copy, if any.
-    func save(entries: [Entry], replacing expected: Loaded? = nil) -> Result<URL?, SaveError> {
-        let kept = expected?.entries.map(\.config) ?? []
+    /// `restoring`: a config read before, put back as it was.
+    func save(entries: [Entry], replacing expected: Loaded? = nil, restoring earlier: BoardConfig? = nil) -> Result<URL?, SaveError> {
+        let kept = (expected?.entries.map(\.config) ?? []) + [earlier].compactMap(\.self)
         let problems = entries.filter { !kept.contains($0.config) }.flatMap(\.config.problems)
         guard problems.isEmpty else { return .failure(.invalid(problems)) }
         let result: Result<(data: Data, copy: URL?), SaveError> = SpaceFile(url: fileURL, maxBytes: Self.maxFileBytes).replace(
