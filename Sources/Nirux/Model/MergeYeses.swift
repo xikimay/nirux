@@ -51,9 +51,11 @@ struct MergeYeses {
         /// Its card, with this line alone; nil: typed, to a question that
         /// warned of nothing.
         let card: AskCard?
+        let isTyped: Bool
         /// Whose card it was, or who it was typed to; nil: no agent asked.
         let asker: Ask.Asker?
-        /// Whose card a yes typed to another agent answered.
+        /// Who else had this yes: whose card a typed one answered, or who the
+        /// user said it to before.
         let cardAsker: Ask.Asker?
         /// Shared by all that one answer agreed to.
         let answer: String
@@ -70,7 +72,8 @@ struct MergeYeses {
         yeses.mapValues { $0.filter { $0.value.stage != .used } }.filter { !$0.value.isEmpty }
     }
 
-    /// `card`: the one that showed them; nil: typed.
+    /// `card`: the one that showed them; nil: typed. Said again, a yes still
+    /// covers what its card showed.
     mutating func note(
         _ versions: [MergeVersion], on card: AskCard?, by asker: Ask.Asker?, answering cardAsker: Ask.Asker? = nil, answer: String,
         at time: TimeInterval, as stage: Yes.Stage, in key: MergeQueueKey
@@ -78,9 +81,13 @@ struct MergeYeses {
         for version in versions {
             var alone = card
             alone?.lines.removeAll { $0.id != version.line }
+            let said = yeses[key]?[version.number].flatMap { yes in
+                card == nil && stage == .standing && yes.stage == .standing && yes.heads.contains(version.head) ? yes : nil
+            }
+            let other = cardAsker ?? said.flatMap { $0.asker == asker ? $0.cardAsker : $0.asker }
             yeses[key, default: [:]][version.number] = Yes(
-                heads: [version.head], card: alone, asker: asker, cardAsker: cardAsker == asker ? nil : cardAsker, answer: answer,
-                at: time, stage: stage
+                heads: [version.head], card: alone ?? said?.card, isTyped: card == nil, asker: asker, cardAsker: other == asker ? nil : other,
+                answer: answer, at: time, stage: stage
             )
         }
     }

@@ -75,7 +75,7 @@ TypeOK ==
     /\ queue \in [PRs -> Head0] /\ made \in [PRs -> Head0] /\ next \in [PRs -> Head0] /\ calling \in BOOLEAN
     /\ agreed \in [PRs -> Head0] /\ undone \in [PRs -> BOOLEAN]
     /\ bad \subseteq {"called without a yes", "merged after an undo", "asked after a yes", "asked after a no",
-                      "typed over a warning", "started twice"}
+                      "typed over a warning", "covers less", "started twice"}
 
 Init ==
     /\ head = [p \in PRs |-> 1] /\ merged = Never
@@ -210,11 +210,14 @@ TypeYes ==
              /\ following' = [p \in PRs |-> IF p \in T THEN card[p] ELSE following[p]]
              /\ yes' = [p \in PRs |->
                     IF p \in T THEN [st |-> "answering", head |-> card[p], id |-> yeses', typed |-> TRUE]
-                    ELSE IF p \in S THEN [st |-> "standing", head |-> question[p], id |-> yeses', typed |-> TRUE]
+                    ELSE IF p \in S THEN [st |-> "standing", head |-> question[p], id |-> yeses',
+                                          \* Said again, it still covers what its card showed.
+                                          typed |-> yes[p].typed \/ ~Covers(p) \/ Flaw = "TypedForgets"]
                     ELSE yes[p]]
              /\ card' = Set0(card, T)
              /\ Say(S, question) /\ Forget(S, question)
              /\ bad' = bad \cup (IF \E p \in T : Warns(p, card[p]) THEN {"typed over a warning"} ELSE {})
+                           \cup (IF \E p \in S \ T : Covers(p) /\ yes'[p].typed /\ Warns(p, head[p]) THEN {"covers less"} ELSE {})
              /\ UNCHANGED <<world, asked, waiting, queue, made, next, calling, requests, calls, pushes>>
 
 \* What takes a yes back, but the word: nothing here may merge S any more. A
@@ -362,13 +365,18 @@ Outside(p) ==
     /\ Leave({p})
     /\ UNCHANGED <<head, question, following, no, calling, bounds, truth>>
 
+\* A push ends a yes nothing used, its receipt with it.
+Outdated ==
+    /\ \E p \in PRs : yes[p].st = "standing" /\ yes[p].head # head[p] /\ yes' = [yes EXCEPT ![p] = NoYes]
+    /\ UNCHANGED <<world, agents, card, waiting, following, no, queue, made, next, calling, bounds, truth>>
+
 Rest == UNCHANGED vars
 
 Next ==
     \/ \E p \in PRs : Request(p) \/ AskWaiting(p) \/ Push(p) \/ Outside(p)
     \/ \E S \in SUBSET PRs : AskInWords(S)
     \/ ClickYes \/ ClickNo \/ TypeYes \/ TypeNo \/ Undo \/ Stop
-    \/ Followed \/ CardFollows \/ Pushed \/ Call \/ Merged \/ Refused
+    \/ Followed \/ CardFollows \/ Pushed \/ Outdated \/ Call \/ Merged \/ Refused
     \/ Rest
 
 Spec == Init /\ [][Next]_vars
@@ -385,7 +393,7 @@ UndoIsTrue == \A p \in PRs : Offered(p) => ~InCall(p)
 \* whose agent isn't told yet is nowhere else.
 NothingLost == \A p \in PRs : asked[p] => \/ card[p] # 0 \/ waiting[p] \/ following[p] # 0
                                           \/ queue[p] # 0 \/ next[p] # 0 \/ InCall(p)
-NotAskedAfterAYes == "asked after a yes" \notin bad
+NotAskedAfterAYes == bad \cap {"asked after a yes", "covers less"} = {}
 NotAskedAfterANo == "asked after a no" \notin bad
 \* A typed yes agrees to what the question said, never to what only the card says.
 TypedKnowsAll == "typed over a warning" \notin bad

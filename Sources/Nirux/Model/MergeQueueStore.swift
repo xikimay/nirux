@@ -140,12 +140,18 @@ extension MergeQueue {
         }
 
         /// The user's no to these, once it has stopped. False: it left none of them.
+        /// Once nothing of its train is left to ride, no Resume takes it up.
         mutating func takeBack(_ numbers: Set<Int>) -> Bool {
+            let resumable = resumableTrain
             let left = entries.indices.filter { index in
                 let entry = entries[index]
                 return numbers.contains(entry.number) && entry.step != .done && entry.mergeCommit == nil && !entry.isTakenBack
             }
             for index in left { entries[index].step = .stopped(.takenBack) }
+            if let resumable, resumableTrain == nil, let reason = stopReason {
+                let said = resumable.resumeHint.map { reason.message.replacingOccurrences(of: $0, with: "") } ?? reason.message
+                stopReason = StopReason(kind: reason.kind, message: said, url: reason.url).appending(resumable.leftBehind)
+            }
             return !left.isEmpty
         }
 

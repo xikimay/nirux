@@ -25,7 +25,7 @@ struct SidebarMergeReceipt: Hashable {
 
     var undoToolTip: String {
         "Take back your yes to \(numbers.count == 1 ? "it" : "them"): Nirux’s merge queue leaves \(numbers.count == 1 ? "it" : "them") out, "
-            + "and the agent hears it. Until GitHub is asked for the merge."
+            + "and the agent hears not to queue \(numbers.count == 1 ? "it" : "them") again. Until GitHub is asked for the merge."
     }
 }
 
@@ -81,12 +81,15 @@ extension NiruxShellView {
         showToast("You took back your yes to \(versions.map { "#\($0.number)" }.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))))")
     }
 
-    /// At each heartbeat: a yes to one merged or closed is over.
+    /// At each heartbeat: a yes to one merged or closed is over, and one
+    /// nothing used once another head is read.
     func followMergeYeses() {
         let now = Date().timeIntervalSince1970
         for (key, yeses) in mergeAsks.yeses.unused {
             let gone = yeses.filter { number, yes in
-                yes.stage != .answering && pullRequestReads(of: number, in: key, since: yes.at).contains { !$0.isOpen }
+                yes.stage != .answering && pullRequestReads(of: number, in: key, since: yes.at).contains { read in
+                    !read.isOpen || (yes.stage == .standing && read.head.map(yes.heads.contains) == false)
+                }
             }
             if !gone.isEmpty { mergeAsks.yeses.takeBack(Set(gone.keys), in: key) }
             // Merged by an agent whose task is closed: only the list says it, and a Board out of sight reads none.
@@ -164,12 +167,14 @@ extension NiruxShellView {
     private func refuseToMerge(_ asked: [Agreement.Version], saidTo reader: Ask.Asker, in key: MergeQueueKey) {
         // After a relaunch, a train left to resume may hold it.
         let queue = mergeBoard(of: key) == nil ? mergeQueues[key] : mergeQueue(projectID: key.projectID, repository: key.repository)
-        let yeses = mergeAsks.yeses[key]
+        let yeses = mergeAsks.yeses[key], onCard = Self.versions(openMergeAsk(in: key)?.lines)
         let versions = asked.compactMap { asked -> MergeVersion? in
             let number = asked.pullRequest.number, canLeave = queue?.canLeave(number) == true
             guard canLeave || queue?.isRunning != true || (yeses[number]?.stage != .used && queue?.holds(number) != true) else { return nil }
             let held = canLeave ? queue?.saved?.entries.first { $0.number == number }?.heads.last : nil
-            return (asked.head ?? yeses[number]?.heads.last ?? held).map { MergeVersion(number: number, head: $0) }
+            // No open task has it: the question was about what the card shows.
+            let shown = onCard.first { $0.number == number }?.head
+            return (asked.head ?? shown ?? yeses[number]?.heads.last ?? held).map { MergeVersion(number: number, head: $0) }
         }
         guard !versions.isEmpty else { return }
         noteMergeNo(to: versions, in: key, saidTo: reader)
@@ -228,7 +233,7 @@ extension NiruxShellView {
             let yes = yeses[version.number], card = onCard.contains(version) ? open?.asker : nil
             for asker in Set([yes?.asker, yes?.cardAsker, card].compactMap { $0 }) where asker != reader {
                 // Else a task hears of its own pull request alone (`TaskAsk.Outcome`).
-                if !isTaskQueueing(asker.workspaceID) || (yes?.asker == asker && yes?.card == nil) { hearers[asker, default: []].append(version) }
+                if !isTaskQueueing(asker.workspaceID) || (yes?.asker == asker && yes?.isTyped == true) { hearers[asker, default: []].append(version) }
             }
         }
         let unheard = versions.filter { version in !hearers.values.contains { $0.contains(version) } }
@@ -237,7 +242,7 @@ extension NiruxShellView {
         dropMergeYeses(numbers, in: key, saying: nil)
         for (asker, versions) in hearers { keepMergeNo(to: versions, by: asker, isTold: false, saying: news?(versions), in: key) }
         if let asker, !unheard.isEmpty { keepMergeNo(to: unheard, by: asker, isTold: true, saying: nil, in: key) }
-        queue?.takeBack(numbers, at: heads, heardBy: Set((hearers.keys + [reader].compactMap { $0 }).compactMap(\.agentUUID)))
+        queue?.takeBack(numbers, agreed: Set(yeses.keys), at: heads, heardBy: Set((hearers.keys + [reader].compactMap { $0 }).compactMap(\.agentUUID)))
         tellAskEnds()
         updateSidebar()
     }

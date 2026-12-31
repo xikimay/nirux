@@ -207,14 +207,16 @@ final class MergeQueueController {
         removeSelected(byUser: true) { $0 == number }
     }
 
-    /// The user's no to these at `heads`: out of the queue, running or left to resume, and of the list, whose it is doesn't
-    /// change. The rest goes on, with what a task asked about since at another head. `agents` know of it already.
-    func takeBack(_ numbers: Set<Int>, at heads: Set<String>, heardBy agents: Set<String>) {
+    /// The user's no to these at `heads`: out of the queue, running or left to resume, and of the list, but the user's own
+    /// keeps what no yes nor queue had. The rest goes on, with what a task asked about since at another head. `agents` know
+    /// of it already.
+    func takeBack(_ numbers: Set<Int>, agreed: Set<Int>, at heads: Set<String>, heardBy agents: Set<String>) {
         let refused = Set(taskAsks(about: numbers, at: heads).map(\.number))
         let gone = numbers.filter { number in refused.contains(number) || !taskAsks.contains { $0.number == number } }
         dropTaskAsks { gone.contains($0.number) && agents.contains($0.agentUUID) }
         endTaskAsks(gone, .declined)
-        nextList.remove(where: gone.contains)
+        let leaving = nextList.isLeads ? gone : gone.filter { agreed.contains($0) || canLeave($0) }
+        nextList.remove(where: leaving.contains)
         isRunning ? driver?.send(.takeBack(numbers.filter(canLeave))) : takeBackLeft(numbers)
         onChange?()
     }
@@ -232,6 +234,12 @@ final class MergeQueueController {
         let note = MergeQueue.Note(number: nil, step: "queue", message: "The user took back their yes to \(names)")
         write(lines: [MergeQueue.Journal.line(note, at: clock.date())], saved: left)
         Self.writeOffMain { lock?.release() }
+    }
+
+    /// Why the queue here stopped, as its file says it since.
+    var stopReason: MergeQueue.StopReason? {
+        guard case .stopped(let reason)? = engine?.phase else { return nil }
+        return saved?.stopReason ?? reason
     }
 
     /// The queue has it, running here or left to resume, and no merge that would land it was asked for.

@@ -240,8 +240,8 @@ extension NiruxShellView {
             shown = (saved.entries, saved.postMergeWorkflow)
         } else if let engine = controller.engine {
             state.run = .ended
-            state.status = engine.statusText
-            if case .stopped(let reason) = engine.phase { state.statusIsFailure = reason.isProblem }
+            state.status = controller.stopReason.map { "Stopped: \($0.message)" } ?? engine.statusText
+            state.statusIsFailure = controller.stopReason?.isProblem == true
             shown = (controller.saved?.entries ?? engine.entries, engine.settings.postMergeWorkflow)
         } else if let saved = controller.saved {
             state.run = .ended
@@ -528,7 +528,7 @@ extension NiruxShellView {
         case .idle, .running, .paused, .stopping:
             text = "\(prefix): \(engine.statusText)"
         case .stopped(let reason):
-            text = "\(prefix) stopped: \(reason.message)"
+            text = "\(prefix) stopped: \((shown.stopReason ?? reason).message)"
             isFailure = reason.isProblem
         case .finished:
             text = "\(prefix) finished: \(engine.entries.filter { $0.step == .done }.count) merged"

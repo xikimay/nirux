@@ -1216,8 +1216,12 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(resumed.phase, .finished)
         XCTAssertEqual([12, 14].map { github.world.pullRequests[$0]?.state }, [.merged, .open])
 
+        XCTAssertTrue(try XCTUnwrap(saved.stopReason).message.hasSuffix(Self.resumeHint))
         XCTAssertTrue(saved.takeBack([12]))
         XCTAssertNil(saved.resumableTrain, "nobody left to land")
+        let left = try XCTUnwrap(saved.stopReason)
+        XCTAssertFalse(left.message.contains("Resume takes it up"), left.message)
+        XCTAssertTrue(left.message.hasSuffix(" Train #900 stays open on GitHub: close it rather than merge it."), left.message)
     }
 
     func testAStopOrARefusedCloseWhileARedTrainSplitsStopsTheQueue() throws {

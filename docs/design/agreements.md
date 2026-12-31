@@ -99,9 +99,9 @@ After a yes to a merge, the row of the agent that got it reads "You agreed to me
 - the card shows another head;
 - the card warns of anything, a dry run included: the question said nothing of it.
 
-With no card open, the yes stands: the agent usually calls at once, and nothing is asked again. While a yes is followed, its call is told the merge is under way, and starts no second queue.
+With no card open, the yes stands: the agent usually calls at once, and nothing is asked again. Said again after a click, it still covers what that card warned of. While a yes is followed, its call is told the merge is under way, and starts no second queue.
 
-A typed no to such a question is Not Now for the pull requests it names, and Undo for the yes they had, short of a merge already asked of GitHub. "Don't merge" and "stop" name none: they take back only the yeses nothing has used yet, of the pull requests that agent is about. A queue that runs keeps its own Stop. Any other words change nothing.
+A typed no to such a question is Not Now for the pull requests it names, and Undo for the yes they had, short of a merge already asked of GitHub. Like Not Now, it leaves the Board's list alone when that is the user's own, but for what a yes had put on its way. "Don't merge" and "stop" name none: they take back only the yeses nothing has used yet, of the pull requests that agent is about. A queue that runs keeps its own Stop. Any other words change nothing.
 
 ### Every yes and no
 
@@ -122,7 +122,7 @@ Each one reaches the card, the yeses that stand, the noes kept, the receipt and 
 
 Not a word of the user's, but it counts: a push ends a yes nothing used, and brings the card back with the new head; a queue that has a pull request already takes it off the card; one that stopped by itself brings back what tasks proposed, but for what a yes still stands for, which waits for the Lead's call; merged or closed elsewhere, it leaves everything; a quit ends every yes.
 
-**What is left open.** An older Nirux that resumes a stopped train doesn't know that a pull request was taken out of it.
+**What is left open.** An older Nirux that resumes a stopped train doesn't know that a pull request was taken out of it. Where the space lets the Lead start the queue, or tasks queue their own, that switch still wins over a no: the agent hears not to queue that version again, but Nirux doesn't stop a new call for it.
 
 ## Task starts and cleanups
 

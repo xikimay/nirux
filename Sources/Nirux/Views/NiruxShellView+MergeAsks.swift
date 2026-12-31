@@ -486,14 +486,22 @@ extension NiruxShellView {
         }
         let numbers = Set(no.map(\.number))
         mergeAsks.yeses.takeBack(numbers, in: key)
-        mergeQueues[key]?.decline(numbers)
+        mergeQueues[key]?.decline(numbers, at: Set(no.map(\.head)))
     }
 
-    /// These leave the open card, which goes on about the others.
+    /// These leave the open card, which goes on about the others. The Lead
+    /// hears `news`, also of a task's card.
     func takeOffCard(_ numbers: Set<Int>, in key: MergeQueueKey, saying news: String? = nil) {
         guard let open = openMergeAsk(about: numbers, in: key) else { return }
         let gone = open.lines.filter { line in MergeVersion(line: line).map { numbers.contains($0.number) } != false }
-        guard gone.count < open.lines.count else { return endMergeAsk(open, saying: news) }
+        let isWhole = gone.count == open.lines.count, hearsEnd = isWhole && isLeads(open.asker)
+        if let news, !hearsEnd {
+            let isTasks = workspaces.first { $0.id == open.asker.workspaceID }.map(Self.isTask) ?? true
+            let lead = isTasks ? leadMissionParent(inSpace: key.projectID)
+                : NewTask.MissionParent(workspaceID: open.asker.workspaceID, agentUUID: open.asker.agentUUID)
+            if let lead { tellProposer(lead, news) }
+        }
+        guard !isWhole else { return endMergeAsk(open, saying: hearsEnd ? news : nil) }
         let rest = restOfCard(open, without: gone, in: key)
         do {
             try changeAsks(inSpace: key.projectID) { $0.take(gone, off: open.id, leaving: rest?.card) }
@@ -544,7 +552,10 @@ extension NiruxShellView {
         if !held.isEmpty {
             let news = "\(MergeVersion.names(held)) of \(key.repository.ownerAndName): a queue that runs has "
                 + (held.count == 1 ? "it" : "them") + ", the user isn't asked any more."
-            return ask.isUnused ? endMergeAsk(ask, saying: news) : takeOffCard(Set(held.map(\.number)), in: key, saying: news)
+            guard ask.isUnused else { return takeOffCard(Set(held.map(\.number)), in: key, saying: news) }
+            let rest = versions.filter { !held.contains($0) }
+            return endMergeAsk(ask, saying: news + (rest.isEmpty ? "" : " Their yes to \(MergeVersion.names(rest)) didn't outlast Nirux's restart: "
+                + "queue_merge asks again."))
         }
         guard now - (triedAt ?? 0) >= (card == nil ? TaskQueueHold.retry : Self.mergeAskReadInterval) else { return }
         if card == nil { mergeAsks.triedAt[ask.id] = now }

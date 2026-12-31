@@ -1083,7 +1083,8 @@ A queue that runs a train takes them, for a train after it:
   commits of a pull request taken back stops the queue: GitHub would mark both
   merged. A train leaves it out by itself. On a train left to resume, it is
   written in the saved queue: the Resume closes that train, and the others ride
-  a new one.
+  a new one. With none left to ride, no Resume is offered, and the Board says to
+  close the train rather than merge it.
 
 Not done: a second train's checks running while the first one's post-merge
 run goes on. It would shorten the cycle and put fewer pull requests in each

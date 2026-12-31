@@ -92,6 +92,19 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// A push ends a yes nothing used, as the card for the new head comes.
+    @MainActor
+    func testTheReceiptGoesOnceItsPullRequestIsPushedTo() throws {
+        try withReady { shell, _, _, _ in
+            try say("yes", to: "widgets", asked: "Shall I merge #14?", onceRead: ["login": (14, Self.b)], in: shell)
+            shell.followMergeYeses()
+            XCTAssertEqual(receipts(in: shell), ["You agreed to merge #14"])
+            try read("login", 14, head: MQ.sha("c"), at: Date().timeIntervalSince1970 + 1, in: shell)
+            shell.followMergeYeses()
+            XCTAssertEqual(receipts(in: shell), [])
+        }
+    }
+
     /// A relaunch finds its train left to resume: the Undo is in its file, and a Resume lands the rest.
     @MainActor
     func testUndoOfAYesWhoseTrainWaitsToBeResumed() throws {
@@ -247,6 +260,44 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// The Lead's card about one no open task has: the no is to what it shows.
+    @MainActor
+    func testATypedNoAnswersTheCardOfAClosedTask() throws {
+        try withReady { shell, _, _, _ in
+            _ = try ask("12,14", in: shell)
+            try say("no", to: "widgets", asked: "Shall I merge #14?", in: shell)
+            XCTAssertEqual(try card(in: shell).lines.map(\.thing), ["#12"])
+            XCTAssertTrue(try callQueueTool(#"{"prs":[14]}"#, shell: shell).text.hasPrefix("The user said no to #14 at bbbbbbb ("))
+        }
+    }
+
+    /// Their own list keeps what they never agreed to; an Undo takes its own out.
+    @MainActor
+    func testATypedNoLeavesTheUsersList() throws {
+        try withReady { shell, _, queue, _ in
+            for number in [12, 14] { queue.addToSelection(number, repository: MQ.widgets) }
+            try say("no", to: "widgets", asked: "Shall I merge #14?", onceRead: ["login": (14, Self.b)], in: shell)
+            XCTAssertEqual(queue.selection, [12, 14])
+            try say("yes", to: "widgets", asked: "Shall I merge #14?", in: shell)
+            try undo(in: shell)
+            XCTAssertEqual(queue.selection, [12])
+        }
+    }
+
+    /// Said again in words after a click: what its card warned of is agreed to still.
+    func testAYesSaidAgainStillCoversWhatItsCardShowed() throws {
+        let version = MergeVersion(number: 14, head: Self.b), key = MergeQueueKey(projectID: "space", repository: MQ.widgets)
+        let lead = Ask.Asker(workspaceID: "lead", agentUUID: "a"), task = Ask.Asker(workspaceID: "task", agentUUID: "b")
+        let line = AskCard.Line(id: version.line, thing: "#14", title: "#14", warnings: ["No code review yet."])
+        let card = AskCard(subject: NiruxShellView.mergeSubject(MQ.widgets), verb: "", question: "", text: "", terms: ["main"], lines: [line], yes: "Merge")
+        var yeses = MergeYeses()
+        yeses.note([version], on: card, by: lead, answer: "clicked", at: 1, as: .standing, in: key)
+        yeses.note([version], on: nil, by: task, answer: "typed", at: 2, as: .standing, in: key)
+        XCTAssertTrue(yeses.covers(card, in: key))
+        XCTAssertEqual(yeses[key][14]?.asker, task)
+        XCTAssertEqual(yeses[key][14]?.cardAsker, lead, "it hears an Undo too")
+    }
+
     // MARK: - What tasks propose
 
     /// The card is the first task's; the second joins it, then the Lead: what
@@ -350,6 +401,35 @@ extension MergeQueueBoardFlowTests {
             XCTAssertEqual(queue.taskAsks.map(\.head), [pushed])
             passTaskQueues(shell, in: 6)
             XCTAssertEqual(try card(in: shell).lines.map(\.id), ["12@\(pushed)"])
+        }
+    }
+
+    /// Not Now on a card that still shows the old head says nothing of the new one.
+    @MainActor
+    func testANoToTheOldHeadLeavesWhatWasProposedSince() throws {
+        try withTasks(allowed: false, leadStarts: false) { shell, _, queue, client in
+            _ = try queueOwn("login", shell: shell)
+            passTaskQueues(shell, in: 0)
+            let pushed = try push("login", number: 12, in: shell, to: client)
+            _ = try queueOwn("login", shell: shell)
+            try answer(.no, in: shell)
+            XCTAssertEqual(queue.taskAsks.map(\.head), [pushed])
+            passTaskQueues(shell, in: 6)
+            XCTAssertEqual(try card(in: shell).lines.map(\.id), ["12@\(pushed)"])
+        }
+    }
+
+    /// One of the card's tasks is closed: the Lead hears that nobody is asked about it any more.
+    @MainActor
+    func testTheLeadHearsWhatAClosedTaskLeaves() throws {
+        try withTasks(allowed: false, leadStarts: false) { shell, _, _, _ in
+            _ = try queueOwn("login", shell: shell)
+            _ = try queueOwn("api", shell: shell)
+            passTaskQueues(shell, in: 0)
+            try XCTUnwrap(shell.workspaces.first { $0.title == "login" }).isInactive = true
+            passTaskQueues(shell, in: 1)
+            XCTAssertEqual(try card(in: shell).lines.map(\.thing), ["#14"])
+            XCTAssertEqual(notices(to: "widgets", in: shell).filter { $0.contains("The task that asked to merge #12") }.count, 1)
         }
     }
 

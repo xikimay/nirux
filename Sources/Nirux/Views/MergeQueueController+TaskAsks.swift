@@ -49,10 +49,10 @@ extension MergeQueueController {
         ended.forEach { onTaskOutcome?($0, outcome) }
     }
 
-    /// The user's no to these on their card: what tasks asked for of them
-    /// leaves the list too, unless that is the user's.
-    func decline(_ numbers: Set<Int>) {
-        let declined = Set(taskAsks.filter { $0.stage != .queued }.map(\.number)).intersection(numbers)
+    /// The user's no to these on their card, at `heads`: what tasks asked for
+    /// of them leaves the list too, unless that is the user's.
+    func decline(_ numbers: Set<Int>, at heads: Set<String>) {
+        let declined = Set(taskAsks(about: numbers, at: heads).filter { $0.stage != .queued }.map(\.number))
         endTaskAsks(declined, .declined)
         if nextList.isLeads { pruneSelection(closed: declined) }
     }
