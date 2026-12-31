@@ -238,7 +238,7 @@ The button beside the message field offers **Take Photo**, **Photo Library** and
 - **On the Mac:** a private folder among your account’s temporary files, outside the task’s folder, so the agent can’t commit it by accident. macOS clears it after about three days without use: ask the agent to copy what it must keep.
 - **What the agent gets:** the files’ paths, with your words. Claude Code attaches the images to its prompt. Codex and Antigravity open the files. Grok has no thread on the iPhone.
 
-If a photo can’t go, the app says why and keeps your words and the photo. A server from before protocol 7 takes no images: the menu asks you to update it. If you turned the camera off for Nirux, allow it in **Settings › Apps › Nirux**.
+If you tap a notification while the camera is open, its thread opens once your photo is attached or you cancel. If a photo can’t go, the app says why and keeps your words and the photo. A server from before protocol 7 takes no images: the menu asks you to update it. If you turned the camera off for Nirux, allow it in **Settings › Apps › Nirux**.
 
 ### Stop a turn from your iPhone
 

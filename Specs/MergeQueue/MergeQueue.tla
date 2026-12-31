@@ -51,7 +51,9 @@ CONSTANTS
     Leftover,         \* the pull requests start with GitHub's auto-merge armed
     StaleReads,       \* a read may return the state before the last change
     CrashBeforeSave,  \* a crash between a call sent and the saved queue written
-    QuitWhilePolling  \* a quit while the queue looks for a call's effect
+    QuitWhilePolling, \* a quit while the queue looks for a call's effect
+    Undo              \* the user takes back their yes to one pull request: "none" (they
+                      \* don't), "leaves", or "forgotten" while a call is under way
 
 MaxUpdates == 2 \* Limits.maxUpdates
 NoSha == 0
@@ -79,13 +81,16 @@ VARIABLES
     dirty,     \* a call sent, the saved queue not written yet
     confirmed, \* every head a sheet confirmed or the queue's own update made
     sentNotGreen,
-    endInFlight \* a quit or a crash ended the run with a call's effect unseen
+    endInFlight, \* a quit or a crash ended the run with a call's effect unseen
+    takenBack, \* the pull requests the user's Undo took out of this run
+    sentTakenBack
 
 vars == <<pr, prev, tip, prevTip, sha, nextSha, ops, reply, pushes, outside, reruns, crashes, app,
-          q, saved, dirty, confirmed, sentNotGreen, endInFlight>>
+          q, saved, dirty, confirmed, sentNotGreen, endInFlight, takenBack, sentTakenBack>>
 github == <<pr, prev, tip, prevTip, sha, nextSha>>
 world == <<pushes, outside, reruns, crashes, app>>
-history == <<confirmed, sentNotGreen, endInFlight>>
+undo == <<takenBack, sentTakenBack>>
+history == <<confirmed, sentNotGreen, endInFlight, undo>>
 
 Steps == {"none", "preflight", "disarmLeftover", "compare", "update", "updatePoll", "checks",
           "mergeChecks", "merge", "confirm"}
@@ -107,6 +112,7 @@ TypeOK ==
     /\ q.step \in Steps
     /\ q.ent \in [PRs -> {"out", "waiting", "done", "stopped"}]
     /\ q.updates \in [PRs -> 0..MaxUpdates]
+    /\ q.leaving \in BOOLEAN /\ takenBack \subseteq PRs
     /\ saved \in [status: {"none", "running", "stopped", "finished", "interrupted"}, names: BOOLEAN]
 
 NewSha(by, parent, base) == [by |-> by, parent |-> parent, base |-> base, ci |-> "pending"]
@@ -122,9 +128,10 @@ Init ==
     /\ pushes = 0 /\ outside = 0 /\ reruns = 0 /\ crashes = 0 /\ app = "up"
     /\ q = [run |-> 0, live |-> FALSE, phase |-> "idle", cur |-> 0, step |-> "none", exp |-> NoSha,
             base |-> 0, req |-> NoReq, ent |-> [p \in PRs |-> "out"], chain |-> [p \in PRs |-> {}],
-            calledOff |-> {}, updates |-> [p \in PRs |-> 0]]
+            calledOff |-> {}, updates |-> [p \in PRs |-> 0], leaving |-> FALSE]
     /\ saved = [status |-> "none", names |-> FALSE] /\ dirty = FALSE
     /\ confirmed = [p \in PRs |-> {}] /\ sentNotGreen = FALSE /\ endInFlight = FALSE
+    /\ takenBack = {} /\ sentTakenBack = FALSE
 
 \* The board's required check, the one the base's rules require.
 Green(s) == sha[s].ci = "green"
@@ -246,15 +253,16 @@ StopQ ==
                       !.ent[q.cur] = IF @ = "done" THEN @ ELSE "stopped"]
     /\ UNCHANGED <<ops, reply>>
 
-\* finishEntry, then advance.
-DoneQ ==
+\* finishEntry, then advance; or the current one leaves, and the others go on.
+EndQ(end) ==
     LET nexts == {x \in PRs : x > q.cur /\ q.ent[x] = "waiting"}
-    IN /\ q' = [q EXCEPT !.ent[q.cur] = "done", !.req = NoReq,
+    IN /\ q' = [q EXCEPT !.ent[q.cur] = end, !.req = NoReq, !.leaving = FALSE,
                          !.cur = IF nexts = {} THEN 0 ELSE Min(nexts),
                          !.step = IF nexts = {} THEN "none" ELSE "preflight",
                          !.phase = IF nexts = {} THEN "finished" ELSE "running",
                          !.live = nexts # {}]
        /\ UNCHANGED <<ops, reply>>
+DoneQ == EndQ("done")
 
 Go(step) == q' = [q EXCEPT !.req = NoReq, !.step = step] /\ UNCHANGED <<ops, reply>>
 
@@ -327,6 +335,7 @@ Confirm ==
 Answer ==
     /\ q.req # NoReq
     /\ IF q.phase = "stopping" THEN StopQ
+       ELSE IF q.leaving THEN EndQ("stopped")
        ELSE CASE q.step = "update" -> IF reply = "refused" THEN StopQ ELSE Go("updatePoll")
               [] q.step = "disarmLeftover" -> Go("preflight")
               [] q.step = "merge" -> Go("confirm")
@@ -337,6 +346,16 @@ UserStop ==
     /\ IF q.req # NoReq
        THEN q' = [q EXCEPT !.phase = "stopping"] /\ UNCHANGED <<ops, reply>>
        ELSE StopQ
+
+\* The user's Undo of their yes to p, until its merge is asked for: at once,
+\* unless a call of its own runs, whose answer is awaited first.
+CanTakeBack(p) == q.ent[p] = "waiting" /\ ~(q.cur = p /\ q.step \in {"merge", "confirm"})
+TakeBack(p) ==
+    /\ Undo # "none" /\ q.phase = "running" /\ CanTakeBack(p) /\ p \notin takenBack
+    /\ takenBack' = takenBack \cup {p}
+    /\ IF q.cur # p THEN q' = [q EXCEPT !.ent[p] = "stopped"] /\ UNCHANGED <<ops, reply>>
+       ELSE IF q.req = NoReq THEN EndQ("stopped")
+       ELSE q' = [q EXCEPT !.leaving = Undo = "leaves"] /\ UNCHANGED <<ops, reply>>
 
 SavedStatus(ph) ==
     CASE ph \in {"running", "stopping"} -> "running"
@@ -358,11 +377,14 @@ Persist ==
 Queue ==
     /\ app = "up"
     /\ q.live
-    /\ \/ q.req = NoReq /\ q.phase = "running" /\ (Preflight \/ Compare \/ UpdatePoll \/ Checks \/ MergeChecks \/ Confirm)
-       \/ Answer
-       \/ UserStop
+    /\ \/ /\ \/ q.req = NoReq /\ q.phase = "running" /\ (Preflight \/ Compare \/ UpdatePoll \/ Checks \/ MergeChecks \/ Confirm)
+             \/ Answer
+             \/ UserStop
+          /\ UNCHANGED takenBack
+       \/ \E p \in PRs : TakeBack(p)
     /\ Persist
     /\ sentNotGreen' = (sentNotGreen \/ (q.req = NoReq /\ q'.req.kind = "merge" /\ ~Green(q'.req.sha)))
+    /\ sentTakenBack' = (sentTakenBack \/ (q.req = NoReq /\ q'.req.kind = "merge" /\ q'.req.p \in takenBack))
     /\ confirmed' = [x \in PRs |-> confirmed[x] \cup q'.chain[x]]
     /\ UNCHANGED <<github, world, endInFlight>>
 
@@ -389,12 +411,13 @@ Start ==
                       step |-> "preflight", exp |-> NoSha, base |-> 0, req |-> NoReq,
                       ent |-> [x \in PRs |-> IF x \in open THEN "waiting" ELSE "out"],
                       chain |-> [x \in PRs |-> IF x \in open THEN {view[x].head} ELSE {}],
-                      calledOff |-> {}, updates |-> [x \in PRs |-> 0]]
+                      calledOff |-> {}, updates |-> [x \in PRs |-> 0], leaving |-> FALSE]
+             /\ takenBack' = takenBack \ open
              /\ confirmed' = [x \in PRs |-> confirmed[x] \cup q'.chain[x]]
     /\ saved' = [status |-> "running", names |-> FALSE]
     /\ dirty' = FALSE
     /\ endInFlight' = FALSE
-    /\ UNCHANGED <<github, ops, reply, world, sentNotGreen>>
+    /\ UNCHANGED <<github, ops, reply, world, sentNotGreen, sentTakenBack>>
 
 \* Stop Queue and Quit: a call sent gets 2.5 minutes, and its answer ends in
 \* a stop that names it, else the saved queue still holds it. Without one,
@@ -412,7 +435,7 @@ Quit ==
                       !.ent[q.cur] = IF @ = "done" THEN @ ELSE "stopped"]
     /\ saved' = [status |-> "stopped", names |-> q.req # NoReq]
     /\ dirty' = FALSE
-    /\ UNCHANGED <<github, ops, reply, pushes, outside, reruns, confirmed, sentNotGreen>>
+    /\ UNCHANGED <<github, ops, reply, pushes, outside, reruns, confirmed, sentNotGreen, undo>>
 
 \* The run and its lock go with the process; its calls stay.
 Crash ==
@@ -422,7 +445,7 @@ Crash ==
     /\ crashes' = crashes + 1
     /\ endInFlight' = (q.live /\ Unconfirmed(q))
     /\ q' = [q EXCEPT !.live = FALSE, !.req = NoReq, !.phase = IF q.live THEN "dead" ELSE @]
-    /\ UNCHANGED <<github, ops, reply, pushes, outside, reruns, saved, dirty, confirmed, sentNotGreen>>
+    /\ UNCHANGED <<github, ops, reply, pushes, outside, reruns, saved, dirty, confirmed, sentNotGreen, undo>>
 
 \* A queue saved as running reads as interrupted (SavedQueue.interrupted).
 Relaunch ==
@@ -481,6 +504,9 @@ DoneOnlyOnTestedBase ==
 \* at the next launch: "Its merge of #52 at abc1234 was sent but not answered".
 EndNamesInFlight == endInFlight /\ saved.status \in {"interrupted", "stopped"} => saved.names
 
+\* No merge is asked for of what the user took back, until a sheet confirms it again.
+TakenBackNeverSent == ~sentTakenBack
+
 -----------------------------------------------------------------------------
 \* Vacuity: under _Fixed, TLC finds a state where each fails, so the path it
 \* names is reachable.
@@ -496,5 +522,6 @@ ProbeLeftoverStillArmedStops == ~\E p \in PRs : p \in q.calledOff /\ q.ent[p] = 
 ProbeLeftoverLands == ~\E p \in PRs : pr[p].by = "auto"
 ProbeSecondRunMerges == ~(q.run = 2 /\ \E p \in PRs : q.ent[p] = "done")
 ProbeInterruptedNamesCall == ~(saved.status = "interrupted" /\ saved.names)
+ProbeOthersGoOn == ~\E p, o \in PRs : p \in takenBack /\ q.ent[p] = "stopped" /\ q.ent[o] = "done"
 ProbeQuitNamesCall == ~(saved.status = "stopped" /\ saved.names /\ app = "down")
 =============================================================================

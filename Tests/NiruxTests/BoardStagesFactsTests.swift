@@ -443,6 +443,9 @@ final class BoardStagesFactsTests: XCTestCase {
         XCTAssertEqual(BoardStages.queue(of: 99, head: head, in: state).list, whileRunning, "never the train’s own pull request")
         state.trainNumber = nil
         XCTAssertEqual(BoardStages.queue(of: 12, head: head, in: state).list, whileRunning, "the queue’s own stay")
+        state.entries[1].step = .stopped(.takenBack)
+        XCTAssertEqual(BoardStages.queue(of: 13, head: moved, in: state).list, .open, "one taken back may join again")
+        state.entries[1].step = .preflight
         XCTAssertEqual(BoardStagesView.runningQueue(id: "w", title: "w", state: state)?.status, "Auto · 1 to add to the next train")
         XCTAssertEqual(BoardStagesView.sectionQueue(state, proposed: 0).status, "Auto · 1 to add to the next train")
         state.isConfirming = true

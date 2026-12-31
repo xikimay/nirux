@@ -723,6 +723,7 @@ final class NiruxShellView: NSView {
         sidebar.onUndoKept = { [weak self] workspaceID, brick in
             self?.undoKeptFact(brick, workspaceID: workspaceID)
         }
+        sidebar.onUndoMerge = { [weak self] answer in self?.takeBackMerges(answer) }
         sidebar.onUndoSetup = { [weak self] workspaceID, change in
             self?.undoSetupChange(change, workspaceID: workspaceID)
         }
@@ -824,6 +825,7 @@ final class NiruxShellView: NSView {
         refreshProductEvidence()
         refreshAsked(now: now)
         sweepMergeWaits(now: now)
+        followMergeYeses()
         runTaskQueues(now: now)
         followAsks()
         tellAskers(snapshot: snapshot)

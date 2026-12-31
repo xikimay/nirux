@@ -88,6 +88,7 @@ extension NiruxShellView {
         projectStore.markDeleted(profileID)
         AgreementLog.shared.forget(spaceID: profileID, heir: WorkspaceProfile.defaultID)
         dropAsks(ofSpace: profileID)
+        mergeAsks.yeses.forget(spaceID: profileID)
         SpaceDefaultsStore.removeFiles(ofSpace: profileID)
         forgetRights(ofSpace: profileID)
         refreshAfterWorkspaceMutation(refocusing: refocusing)

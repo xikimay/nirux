@@ -199,6 +199,10 @@ extension MergeQueue {
                 .compactMap { cadence in refusal(for: cadence).map { "\(cadence.title) unavailable. " + $0 } }
         }
 
+        mutating func keep(only numbers: Set<Int>) {
+            items.removeAll { !numbers.contains($0.entry.number) }
+        }
+
         mutating func select(_ cadence: Cadence) {
             guard refusal(for: cadence) == nil else { return }
             self.cadence = cadence

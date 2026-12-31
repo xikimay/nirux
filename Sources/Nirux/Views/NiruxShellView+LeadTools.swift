@@ -1144,11 +1144,13 @@ extension NiruxShellView {
         let automatic = controller.client.allowsLeadStart && enabled
         let place = MergeAskPlace(controller: controller, board: board, section: chosen.section, settings: settings)
         let asksAgain = LeadTools.optionalFlag(arguments, "ask_again") == true
+        let heads = numbers.map { number in (number, reads?.openPullRequests?.first { $0.number == number }?.headOid) }
+        if let underWay = mergesUnderWay(heads, in: controller) { return answer(underWay, false) }
         // A train that waits to be resumed goes on as it was confirmed when the Lead asks for its pull requests again.
         // With other Board Settings it isn't resumed: these go through a Start, as any others.
-        if cadence == .train, let train = controller.resumableTrain(with: settings), Set(train.parts.map(\.number)).isSubset(of: numbers) {
+        if cadence == .train, let train = controller.resumableTrain(with: settings), let riding = controller.saved?.riding,
+           Set(riding).isSubset(of: numbers) {
             let named = { (numbers: [Int]) -> String in numbers.map { "#\($0)" }.joined(separator: ", ") }
-            let riding: [Int] = train.parts.map(\.number)
             let waits: String = "\(chosen.name)'s \(train.name) waits to be resumed with \(named(riding))"
             guard automatic else { return answer(waits + ": tell the user, who presses Resume on the Board.", false) }
             guard train.resumes < MergeQueue.Limits.leadResumes else {
@@ -1156,19 +1158,27 @@ extension NiruxShellView {
             }
             let waiting: [MergeQueue.Entry] = controller.saved?.entries.filter { $0.step == .waiting } ?? []
             let behind: [Int] = waiting.map(\.number).filter(controller.selection.contains)
+            let agreedAgain = mergeAsks.yeses[controller.key].filter { $0.value.stage == .standing }
+            let takenBack: [Int] = controller.saved?.entries.filter { $0.isTakenBack && numbers.contains($0.number) && agreedAgain[$0.number] == nil }
+                .map(\.number) ?? []
             if let refusal = controller.resume(settings: settings, byLead: true) {
                 return answer("\(chosen.name)'s \(train.name) can't be resumed: \(refusal.message)", true)
             }
             dismissedMergeQueueNotices.remove(controller.key)
             mergeQueueDidChange(projectID: space.id)
-            let others: [Int] = numbers.filter { !riding.contains($0) && !behind.contains($0) }
-            let resumed: String = "Resumed \(chosen.name)'s \(train.name) with \(named(riding)) on its commit: its checks are read again, "
-                + "nothing is composed anew."
+            let others: [Int] = numbers.filter { !(riding + behind + takenBack).contains($0) }
+            let resumed: String = riding.count == train.parts.count
+                ? "Resumed \(chosen.name)'s \(train.name) with \(named(riding)) on its commit: its checks are read again, "
+                    + "nothing is composed anew."
+                : "Resumed \(chosen.name)'s queue: \(train.name) closes, for the pull requests whose yes the user took back, and "
+                    + "\(named(riding)) ride\(riding.count == 1 ? "s" : "") a new one."
             let after: String = behind.isEmpty ? "" : " \(named(behind)) ride\(behind.count == 1 ? "s" : "") the train after."
             let again: String = others.isEmpty ? ""
                 : others.count == 1 ? " \(named(others)) isn't in this queue: queue it again now, for the train after."
                 : " \(named(others)) aren't in this queue: queue them again now, for the train after."
-            return answer(resumed + after + again, false)
+            let out: String = takenBack.isEmpty ? ""
+                : " The user took back their yes to \(named(takenBack)): leave \(takenBack.count == 1 ? "it" : "them") out unless they bring it up."
+            return answer(resumed + after + again + out, false)
         }
         if controller.takesAdditions, cadence == .train, let engine = controller.engine {
             // What rides or landed is the queue's own. One that waits for a later train, or left one, is read again:
@@ -1225,8 +1235,7 @@ extension NiruxShellView {
     private func leftTrainRefusal(
         _ controller: MergeQueueController, settings: BoardConfig.QueueSettings, numbers: [Int]
     ) -> String? {
-        guard let train = controller.resumableTrain else { return nil }
-        let riding = train.parts.map(\.number)
+        guard let train = controller.resumableTrain, let riding = controller.saved?.riding else { return nil }
         let resumes = controller.resumableTrain(with: settings) != nil
         guard resumes || !Set(riding).isSubset(of: numbers) else { return nil }
         let isUsers = resumes && train.resumes >= MergeQueue.Limits.leadResumes

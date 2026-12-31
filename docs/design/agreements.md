@@ -1,12 +1,12 @@
 # Agreements
 
-> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30, the setup card and the mark on 2026-12-31.\
+> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30; the receipt, typed answers to the card, tasks' proposals on it, the setup card and the mark on 2026-12-31.\
 > **Differs today:** nothing known.\
 > **User guide:** [Pull requests](../pull-requests.md#what-you-agreed-to).
 
-Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. Nirux asks for the merges a Lead proposes on [a card](#the-card), and for [what an agent may not set up alone](#the-setup-card). Refusing comes next.
+Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. Nirux asks for the merges a Lead or a task proposes, on [a card](#the-card), and says what it understood of the answer on [a receipt](#the-receipt). It asks for [what an agent may not set up alone](#the-setup-card) on a card too. Refusing comes next.
 
-The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself, `Asks.tla` for the card. Each `_Buggy` config there shows what breaks without one of the rules below.
+The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself, `Asks.tla` for the card, `Receipts.tla` for a yes from the word to the merge, and its Undo. Each `_Buggy` config there shows what breaks without one of the rules below.
 
 ## What is written down
 
@@ -54,13 +54,13 @@ When the user wrote again between a yes and the merge, without a yes or a no, th
 
 ## The card
 
-A Lead calls `queue_merge` in a space that keeps the Start for the user. Nirux used to open the merge queue's sheet over their work; it now puts one card in "Waiting for you", and the call returns at once, telling the Lead to end its turn. The user answers when they like: Merge, Not Now, or Review…, which opens the sheet on what they left ticked. The Lead gets the answer as a `[Nirux Mission]` line.
+A Lead calls `queue_merge`, or a task `queue_pull_request`, in a space that keeps the Start for the user. Nirux used to open the merge queue's sheet over their work; it now puts one card in "Waiting for you", and the call returns at once, telling the Lead to end its turn. The user answers when they like: Merge, Not Now, or Review…, which opens the sheet on what they left ticked. The Lead gets the answer as a `[Nirux Mission]` line.
 
-With **Allow Lead to start the merge queue** on, nothing changes: no card, no wait, and the sheet where it opened already.
+With **Allow Lead to start the merge queue** on, nothing changes: no card, no wait, the sheet where it opened already, and a task's proposal goes to the Lead. With **Allow tasks to queue their own pull request** on, theirs leave by themselves, with no card either.
 
 **What it shows.** The words are Nirux's; the Lead gives numbers. Each pull request is a line, with its title, its head, its checks and what the sheet would warn of (no code review yet, a check only a new run can turn green, a workflow file). A train that waits to be resumed, whose place the new queue would take, is named too. Several have a box each, ticked: one the user unticks is a no for that version. Under them, what a yes does: the base, the cadence, the post-merge workflow, and that a dry run merges nothing. All the pull requests can go, or the user isn't asked and the Lead hears which can't, and why.
 
-**One card for a repository's queue.** Another `queue_merge` replaces it, and the Lead hears which pull requests are no longer asked. What the user had unticked stays unticked, at a new head too.
+**One card for a repository's queue**, whoever asked, and one yes makes one train. What a task proposes joins the open card, or opens one, in a train when the repository can take one; its line names the task. It waits until it can go: with a conflict or a red check, Nirux reads it again every 5 minutes, then asks. Another `queue_merge` changes what the Lead asked for, and it hears which pull requests are no longer asked; the tasks' lines stay. What the user had unticked stays unticked, at a new head too. The Lead hears about the whole card, a task about its own pull request only (`TaskAsk.Outcome`).
 
 **Only a click in this run is a yes.** It takes one click on a button that has sat still for 0.6 s, never a key. Closing the panel answers nothing, and no card ends with time. `<state dir>/projects/<space id>/asks.json` (0600, deleted with the space) is written before the card shows, but proves nothing: after a relaunch, Nirux reads GitHub and asks again what waited, and what was agreed to and not used yet. What it can't ask again yet still waits, and the Lead hears why.
 
@@ -73,11 +73,11 @@ With **Allow Lead to start the merge queue** on, nothing changes: no card, no wa
 | one of them merged or closed | nothing merges; the yes to the others stands |
 | GitHub can't be read, another queue runs, the user prepared another list on the Board | nothing merges; the yes stands |
 
-A yes that stands serves the Lead's next `queue_merge` for the same versions, without a second card, until Nirux quits or the user says no. So does the yes to a merge GitHub refuses. It serves one merge. The user takes it back with Stop, or by taking the pull request off the Board's list.
+A yes that stands serves the next `queue_merge` or `queue_pull_request` for the same versions, without a second card, until Nirux quits or the user says no. So does the yes to a merge GitHub refuses. It serves one merge, and [every no](#every-yes-and-no) takes it back.
 
 **While it waits**, a push replaces the card by one for the new head, and pull requests merged or closed leave it. A Start from the sheet answers it: those the user had unticked are a no, and the Lead hears which of the others had no answer. Nirux reads GitHub for it only once the Board or the task's row saw a change, at most once a minute.
 
-**A no is kept 90 days** for that version: the Lead that asks again is told so. A new head may be asked. The same one may too with `ask_again`, when the user brings it up.
+**A no is kept 90 days** for that version: the Lead that asks again is told so. A new head may be asked. The same one may too with `ask_again`, when the user brings it up; a task asks them, since its tool takes no argument.
 
 **Where the sheet stays.** When no card can show: Nirux has no window, or `asks.json` can't be written, can't be read, isn't a regular file or comes from a newer Nirux.
 
@@ -118,6 +118,47 @@ The record is one Keychain item (`com.xikimay.nirux.rights`, this Mac only), rea
 | the right of a deleted space whose folder comes back | the other settings of the file: modes, budgets, what goes to Nirux Cloud |
 
 When the record can't be read, or the first one written, no right counts until Nirux can: it tries again at the next launch, when Space Settings opens, when a setting of a space changes, and when something needs a right, every ten minutes at most. One reading at a time: while macOS asks the user, Nirux asks nothing more and records no right. A right that can't be recorded isn't given, and Nirux says why. One taken back stops counting as soon as the record or the file takes it. When the record refused it, Nirux writes it again once Space Settings opens or a setting changes, before it quits. A copy of Nirux with a state folder of its own (a debug build, a test) keeps the record in a file beside its state, which protects nothing.
+
+## The receipt
+
+After a yes to a merge, the row of the agent that got it reads "You agreed to merge #12", with **Undo**. The words are Nirux's, not the agent's, and nothing else is new: it is one more thing a row offers (`SidebarRowOffer`), after what is urgent there and before what can wait (the Lead's older options, its proposals to review). It shows for a click on the card, a Start in the sheet that answers one, and a yes typed to an agent. It shows for merges only, never for words Nirux didn't recognise, a dry run, or a queue no agent asked for: the Board has that one's Stop.
+
+**Undo lasts as long as it can be kept**, not a number of seconds: until GitHub is asked for that merge, or the pull request is merged or closed. With several pull requests in one yes, the row names those left. A yes GitHub refused can be taken back again. A receipt doesn't survive a relaunch, since no yes does.
+
+**Undo takes back that yes alone.** The pull request leaves the queue, the list and the card. The others go on: a train not merged yet is made again without it, which costs its CI run, and the queue ends when nothing is left. One that holds its commits stops the queue, since GitHub would mark both merged. The log holds the user's no for the versions they had agreed to, the same no as Not Now's, and the agent that got the yes hears it. An agent can always run `gh pr merge` itself: Undo promises only that Nirux's merge queue leaves the pull request out.
+
+### A typed answer
+
+"Shall I merge #12?", "yes": the user has answered, so the card about #12 shouldn't ask again. A yes that [counts](#what-counts-as-a-yes) is followed as the click is, by the same function, with the same preflight. The other lines of the card stay asked. It is all or nothing: nothing changes, and the card stays, when
+
+- Nirux doesn't know the head of one of the pull requests named, or learned of another since the question;
+- the card shows another head;
+- the card warns of anything, a dry run included: the question said nothing of it.
+
+With no card open, the yes stands: the agent usually calls at once, and nothing is asked again. Said again after a click, it still covers what that card warned of. While a yes is followed, its call is told the merge is under way, and starts no second queue.
+
+A typed no to such a question is Not Now for the pull requests it names, and Undo for the yes they had, short of a merge already asked of GitHub. Like Not Now, it leaves the Board's list alone when that is the user's own, but for what a yes had put on its way. "Don't merge" and "stop" name none: they take back only the yeses nothing has used yet, of the pull requests that agent is about. A queue that runs keeps its own Stop. Any other words change nothing.
+
+### Every yes and no
+
+Each one reaches the card, the yeses that stand, the noes kept, the receipt and the log.
+
+| The user | Its effect |
+| --- | --- |
+| Merge on the card; a typed yes | a yes; the noes kept for these versions are forgotten, and the other lines of the card stay asked |
+| Start in the sheet, from the Board or Review… | the same yes. A card about any of them is answered: what was unticked is a no, and the rest isn't asked any more |
+| Resume on the Board | a yes to what that queue holds, which leaves the card |
+| Not Now; a box unticked, once the card or its sheet is answered; a typed no; Undo | a no kept 90 days for these versions |
+| Stop (the Board, the status bar, Stop All) | no yes left in that queue; what was still being read merges nothing. No card comes by itself, but the Lead may ask again |
+| Remove from Queue, Clear Queue | off the card and the yeses, with no no kept: that is about the list |
+| "don't merge", "stop" | the yeses nothing used yet; no no kept |
+| the task closed or discarded | what it proposed leaves the card, unless the Lead asked for it too |
+| the space deleted | its card, yeses and noes go with it |
+| either switch turned on | nothing new is asked; an open card stays, and still works |
+
+Not a word of the user's, but it counts: a push ends a yes nothing used, and brings the card back with the new head; a queue that has a pull request already takes it off the card; one that stopped by itself brings back what tasks proposed, but for what a yes still stands for, which waits for the Lead's call; merged or closed elsewhere, it leaves everything; a quit ends every yes.
+
+**What is left open.** An older Nirux that resumes a stopped train doesn't know that a pull request was taken out of it. Where the space lets the Lead start the queue, or tasks queue their own, that switch still wins over a no: the agent hears not to queue that version again, but Nirux doesn't stop a new call for it.
 
 ## Task starts and cleanups
 

@@ -82,6 +82,8 @@ extension MergeQueue {
         var hasRerun = false
         /// Its merge commit, once merged.
         var mergeCommit: String?
+        /// The user took back their yes: the queue goes on without it.
+        var isTakenBack: Bool { step == .stopped(.takenBack) }
 
         init(_ confirmed: ConfirmedEntry) {
             number = confirmed.number
@@ -169,6 +171,18 @@ extension MergeQueue {
             /// The train's required checks were still queued or running at the checks timeout: it stays as it is, to resume.
             case checksUnfinished
         }
+
+        /// One pull request's, while its queue goes on.
+        static let takenBack = StopReason(kind: .user, message: "The user took back their yes to it.")
+
+        private static let onTakenBack = ", whose yes the user took back: merging it would merge both."
+
+        /// `number` holds the commits of `taken`.
+        static func holdsTakenBack(_ number: Int, _ taken: Int, url: String?) -> StopReason {
+            StopReason(kind: .dependency, message: "#\(number) holds the commits of #\(taken)" + onTakenBack, url: url)
+        }
+
+        var isOnTakenBack: Bool { kind == .dependency && message.contains(Self.onTakenBack) }
 
         let kind: Kind
         let message: String
@@ -382,6 +396,8 @@ extension MergeQueue {
         case resume
         /// Pull requests confirmed while a train runs.
         case add([ConfirmedEntry], by: NextList.Author = .user)
+        /// The user took back their yes to these: they leave, the others go on.
+        case takeBack(Set<Int>)
         case read(requestID: Int, Result<[Read: ReadResult], ReadFailure>)
         case mutated(requestID: Int, MutationResult)
     }
