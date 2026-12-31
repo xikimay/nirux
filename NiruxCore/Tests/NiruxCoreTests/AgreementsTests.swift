@@ -518,6 +518,18 @@ struct AgreementPhrasesTests {
         #expect([word(message), word(message, answering: .somethingElse), word(message, answering: .unknown)] == [.no, .no, .no])
     }
 
+    @Test(arguments: [
+        ("don't merge", true), ("ne merge pas", true), ("stop, don't merge", true), ("stop merging", false), ("cancel the merge queue", false),
+        ("stop", false), ("merge", false),
+    ])
+    func onlyANegatedMergeRefusesThemAll(message: String, isEvery: Bool) {
+        let note = { (question: Agreement.Question) in
+            Agreement.Note(at: 1, message: message, place: .init(workspaceID: "w", agentUUID: nil, isLead: true, pullRequest: nil), question: question)
+        }
+        #expect(note(.somethingElse).refusesEveryMerge == isEvery)
+        #expect(!note(.toMerge([.init(.init(repository: "acme/lamp", number: 12), head: "h1")])).refusesEveryMerge, "it names one")
+    }
+
     @Test func otherAnswersNeedTheirQuestion() {
         #expect(["yes", "no", "stop", "do it"].map { word($0, answering: .somethingElse) } == [.other, .other, .other, .other])
         #expect(["yes", "no", "stop", "don't do that"].map { word($0, answering: .unknown) } == [.other, .other, .no, .other])

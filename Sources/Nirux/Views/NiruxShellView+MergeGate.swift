@@ -101,14 +101,21 @@ extension NiruxShellView {
     /// The user's Resume is their yes to each pull request it goes on with, as a Start is.
     func agreeToResumed(_ controller: MergeQueueController) {
         let key = controller.key, entries = controller.engine?.toMerge ?? []
-        let isAgreed = { [self] (entry: MergeQueue.Entry) in
-            mergeAsks.yeses.agreedAt(.init(number: entry.number, heads: entry.heads, isAskedByTask: false, pass: .yes), in: key) != nil
-        }
         mergeAsks.yeses.note(
-            entries.filter { !isAgreed($0) }.map { MergeVersion(number: $0.number, head: $0.confirmedHead) }, on: nil, by: nil,
+            entries.filter { !isAgreed($0, in: key) }.map { MergeVersion(number: $0.number, head: $0.confirmedHead) }, on: nil, by: nil,
             answer: UUID().uuidString, at: Date().timeIntervalSince1970, as: .lent, in: key
         )
         forgetMergeRefusals(of: Set(entries.map(\.number)), in: key.repository)
+    }
+
+    private func isAgreed(_ entry: MergeQueue.Entry, in key: MergeQueueKey) -> Bool {
+        mergeAsks.yeses.agreedAt(.init(number: entry.number, heads: entry.heads, isAskedByTask: false, pass: .yes), in: key) != nil
+    }
+
+    /// Whether the merges of a Resume by `pass` would go through now: a quit forgot the yeses its Start went by.
+    func covers(_ pass: MergePass, resuming controller: MergeQueueController) -> Bool {
+        guard case .rights(let needed) = pass, !needed.isSubset(of: mergeRights(inSpace: controller.projectID)) else { return true }
+        return controller.saved?.entries.allSatisfy { !controller.canLeave($0.number) || isAgreed($0, in: controller.key) } == true
     }
 
     /// What the Lead's Start or Resume of these goes by, whatever of it counts now.

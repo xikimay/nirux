@@ -199,7 +199,10 @@ public enum Agreement {
         public var isBareNo: Bool { word == .no && asked.isEmpty && acts == nil }
 
         /// "Don't merge" is about a merge, whatever was asked.
-        public var isAboutAMerge: Bool { Self.refusesMerge(words) }
+        var isAboutAMerge: Bool { Self.refusesMerge(words) }
+
+        /// "Don't merge": "stop the merge queue" may mean that queue alone.
+        public var refusesEveryMerge: Bool { isBareNo && isAboutAMerge && words.map(AgreementPhrases.negates) == true }
 
         private static func refusesMerge(_ message: String?) -> Bool {
             message.map { AgreementPhrases.word($0, answering: .somethingElse) } == .no

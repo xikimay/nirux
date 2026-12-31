@@ -129,6 +129,6 @@ A yes you type also answers the card about the same pull requests, so you don't 
 
 ### Saying no
 
-A pull request you said no to (**Not Now**, **Undo**, a typed `no`) isn't merged by Nirux until you agree again, even where you let the Lead or tasks merge without asking, and even after new commits. It leaves the queue, the others go on, and the next time an agent queues it you get the card. `don't merge`, typed to the Lead, is a no to every open pull request of the space's repositories; a message at the bottom of the window names them.
+A pull request you said no to (**Not Now**, **Undo**, a typed `no`) isn't merged by Nirux until you agree again, even where you let the Lead or tasks merge without asking, and even after new commits. It leaves the queue, the others go on, and the next time an agent queues it you get the card. `don't merge`, typed to the Lead, is a no to every open pull request of the space's repositories; a message at the bottom of the window names them. `stop merging` isn't one: use the queue's Stop.
 
 Merging without you also ends when you turn its setting off: the queue stops before its next merge, and its train stays open for you to resume from the Board. What you started yourself goes on.

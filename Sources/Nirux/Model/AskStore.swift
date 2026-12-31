@@ -284,7 +284,10 @@ struct AskBook: Equatable, Sendable {
         isYes: Bool, to lines: [String], of subject: Ask.Subject, option: String? = nil, by asker: Ask.Asker, id: String, at now: TimeInterval
     ) -> Ask {
         // Refused again, only the last no counts.
-        if !isYes { forgetNo(to: lines, in: subject) }
+        if !isYes {
+            forgetNo(to: lines, in: subject)
+            asks.removeAll { $0.end == .refused && $0.no?.isEmpty == true && $0.toldAt != nil }
+        }
         var ask = Ask(about: lines, of: subject, option: option, by: asker, id: id, at: now)
         ask.end(as: isYes ? .agreed : .refused, at: now, isOver: !isYes)
         (ask.yes, ask.no) = isYes ? (lines, []) : ([], lines)
@@ -376,9 +379,12 @@ struct AskStore: Sendable {
         }
     }
 
+    /// Never one `load` would refuse.
     func save(_ asks: [Ask]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try PrivateFileWrite.write(encoder.encode(File(schemaVersion: Self.schemaVersion, asks: asks)), to: fileURL)
+        let data = try encoder.encode(File(schemaVersion: Self.schemaVersion, asks: asks))
+        guard data.count <= Self.maxFileBytes else { throw Problem.notAFile }
+        try PrivateFileWrite.write(data, to: fileURL)
     }
 }

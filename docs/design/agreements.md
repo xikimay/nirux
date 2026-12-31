@@ -139,7 +139,7 @@ After a yes to a merge, the row of the agent that got it reads "You agreed to me
 
 With no card open, the yes stands: the agent usually calls at once, and nothing is asked again. Said again after a click, it still covers what that card warned of. While a yes is followed, its call is told the merge is under way, and starts no second queue.
 
-A typed no to such a question is Not Now for the pull requests it names, and Undo for the yes they had, short of a merge already asked of GitHub. Like Not Now, it leaves the Board's list alone when that is the user's own, but for what a yes had put on its way. "Stop" names none: it takes back only the yeses nothing has used yet, of the pull requests that agent is about, and a queue that runs keeps its own Stop. "Don't merge" names none either, but it is about merges: it is a no to each open pull request that agent could have merged (to the Lead, all those of the space's repositories), the queue's included. A toast names them. Any other words change nothing.
+A typed no to such a question is Not Now for the pull requests it names, and Undo for the yes they had, short of a merge already asked of GitHub. Like Not Now, it leaves the Board's list alone when that is the user's own, but for what a yes had put on its way. "Stop" names none: it takes back only the yeses nothing has used yet, of the pull requests that agent is about, and a queue that runs keeps its own Stop. "Don't merge" names none either, but it is about merges: it is a no to each open pull request that agent could have merged (to the Lead, all those of the space's repositories, whose lists Nirux reads again then), the queue's included. A toast names them. "Stop merging" and "stop the merge queue" are a "stop": they may mean this queue alone. Any other words change nothing.
 
 ### Every yes and no
 
@@ -153,7 +153,7 @@ Each one reaches the card, the yeses that stand, the noes kept, the receipt and 
 | Not Now; a box unticked, once the card or its sheet is answered; a typed no; Undo | a no kept 90 days: no card asks about these versions again by itself, and [no setting](#the-gate) merges any other |
 | Stop (the Board, the status bar, Stop All) | no yes left in that queue; what was still being read merges nothing. No card comes by itself, but the Lead may ask again |
 | Remove from Queue, Clear Queue | off the card and the yeses, with no no kept: that is about the list |
-| "don't merge" | a no, as above, to each open pull request its agent could have merged |
+| "don't merge", not "stop merging" | a no, as above, to each open pull request its agent could have merged |
 | "stop" | the yeses nothing used yet; no no kept |
 | the task closed or discarded | what it proposed leaves the card, unless the Lead asked for it too |
 | the space deleted | its card, yeses and noes go with it |
@@ -178,7 +178,7 @@ Every merge Nirux asks GitHub for goes through one function just before the call
 
 **Nothing is refused in silence.** The Board says "you said no" or "not allowed", its journal why, a toast names what left, and the Lead or the task whose merge it was hears what to do next.
 
-**A Resume goes on without what the user refused since the stop.** Theirs is a yes to the rest. A quit forgets every yes, so the Lead's Resume goes by its right.
+**A Resume goes on without what the user refused since the stop.** Theirs is a yes to the rest. A quit forgets every yes, so the Lead's Resume goes by its right; where that doesn't cover a pull request the user had started, it is refused at once, not at the merge.
 
 **What GitHub refuses gives its yes back.** An answer that doesn't say whether it merged keeps it used: the queue looks, and never asks twice.
 

@@ -381,6 +381,75 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// The list may be old: it is read again, and what it misses is said.
+    @MainActor
+    func testDontMergeReachesWhatTheBoardHadNotRead() throws {
+        let opened = Self.boardPullRequests.replacingOccurrences(of: "\"number\": 14", with: "\"number\": 16").replacingOccurrences(of: "feat/api", with: "feat/more")
+        try withTrains { trains in
+            let shell = trains.shell, key = trains.queue.key
+            let gitHub = try XCTUnwrap(shell.projectBoardClient as? ProjectBoardFlowTests.FakeGitHub)
+            shell.workspaces.first { $0.title == "widgets" }?.isLead = true
+            trains.allow()
+            try say("stop merging", to: "widgets", asked: "Anything else?", in: shell)
+            XCTAssertFalse(shell.isMergeRefused(12, in: key), "it may mean this queue alone")
+            gitHub.openPullRequests = Self.boardPullRequests.dropLast() + "," + opened.dropFirst()
+            try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
+            waitUntil("the list read again") { shell.isMergeRefused(16, in: key) }
+            XCTAssertEqual(shell.toast?.message, "Nirux won’t merge #12, #14, #16 unless you agree again")
+            gitHub.failures = ["acme/widgets": .noAnswer("gh took longer than 30 s")]
+            try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
+            waitUntil("it says the list wasn't read") { shell.toast?.message.hasPrefix("Nirux couldn’t read every open pull request of acme/widgets") == true }
+        }
+    }
+
+    /// Its card asks about a head the Board's list doesn't have yet.
+    @MainActor
+    func testDontMergeTakesTheCardAway() throws {
+        try withTrains { trains in
+            trains.client.update { Self.addReady([12: MQ.sha("c")], to: &$0.world) }
+            _ = try ask("12", in: trains.shell)
+            trains.shell.workspaces.first { $0.title == "widgets" }?.isLead = true
+            try say("don't merge", to: "widgets", asked: "Anything else?", in: trains.shell)
+            XCTAssertEqual(trains.shell.askRequests, [])
+        }
+    }
+
+    /// Their last word, though the queue has their yes already.
+    @MainActor
+    func testAYesSaidAgainOutlivesANoSaidElsewhere() throws {
+        try withTrains { trains in
+            try trains.toItsChecks { try startInSheet([12, 14], trains) }
+            let other = trains.shell.workspaceStore.createProfile(named: "Other")
+            try Self.refuse(12, head: Self.a, in: trains.shell, spaceID: other.id)
+            try say("yes", to: "widgets", asked: "Shall I merge #12?", onceRead: ["login": (12, Self.a)], in: trains.shell)
+            trains.checksPass()
+            trains.toTheEnd()
+            XCTAssertEqual(trains.merged, [12, 14])
+        }
+    }
+
+    /// A quit forgot the yes its Start went by: the Lead hears at once what its Resume lacks, not at the merge.
+    @MainActor
+    func testTheLeadCantResumeWhatNoRightCovers() throws {
+        try withTrains { trains in
+            let login = try XCTUnwrap(trains.shell.workspaces.first { $0.title == "login" })
+            trains.shell.refreshGitContextNow(for: login)
+            waitUntil("its branch") { login.gitContext?.branchName == "feat/login" }
+            trains.client.update { Self.addReady([12: Self.a], branches: [12: "feat/login"], to: &$0.world) }
+            try trains.toItsChecks { try startInSheet([12, 14], trains) }
+            trains.interrupt()
+            trains.allow()
+            let refused = try callQueueTool(Self.both, shell: trains.shell)
+            XCTAssertTrue(refused.isError)
+            XCTAssertTrue(refused.text.hasSuffix("One has no local code review, and “\(MergeRight.leadSkipsLocalReview.title)” is off in Space "
+                + "Settings › Lead: tell the user, who presses Resume on the Board."), refused.text)
+            XCTAssertFalse(trains.queue.isRunning)
+            trains.shell.changeSpaceDefaults(spaceID: trains.board.projectID) { $0.leadStartsMergeQueueWithoutLocalReview = true }
+            let resumed = try callQueueTool(Self.both, shell: trains.shell)
+            XCTAssertTrue(resumed.text.hasPrefix("Resumed "), resumed.text)
+        }
+    }
+
     // MARK: - What can't be read
 
     /// A newer Nirux wrote them, say: nothing merges by a setting, and what the user agrees to does.

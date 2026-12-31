@@ -1164,12 +1164,17 @@ extension NiruxShellView {
             guard train.resumes < MergeQueue.Limits.leadResumes else {
                 return answer(waits + ", and was \(train.resumes) times already: tell the user, who presses Resume on the Board.", true)
             }
+            let pass = leadResumePass(controller)
+            guard covers(pass, resuming: controller) else {
+                return answer(waits + ". One has no local code review, and “\(MergeRight.leadSkipsLocalReview.title)” is off in Space Settings › Lead: "
+                    + "tell the user, who presses Resume on the Board.", true)
+            }
             let waiting: [MergeQueue.Entry] = controller.saved?.entries.filter { $0.step == .waiting } ?? []
             let behind: [Int] = waiting.map(\.number).filter(controller.selection.contains)
             let agreedAgain = mergeAsks.yeses[controller.key].filter { $0.value.stage == .standing }
             let takenBack: [Int] = controller.saved?.entries.filter { $0.isTakenBack && numbers.contains($0.number) && agreedAgain[$0.number] == nil }
                 .map(\.number) ?? []
-            if let refusal = controller.resume(settings: settings, pass: leadResumePass(controller)) {
+            if let refusal = controller.resume(settings: settings, pass: pass) {
                 return answer("\(chosen.name)'s \(train.name) can't be resumed: \(refusal.message)", true)
             }
             dismissedMergeQueueNotices.remove(controller.key)

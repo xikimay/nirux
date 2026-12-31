@@ -174,8 +174,20 @@ final class AskBookTests: XCTestCase {
         for index in 0...300 { _ = book.note(isYes: false, to: ["dim@\(index)"], of: subject, by: Self.asker, id: "\(index)", at: TimeInterval(index)) }
         book.prune(at: 301)
         XCTAssertNotNil(book.refusal(of: "dim@0", in: subject, at: 301))
-        for time in [302.0, 303] { _ = book.note(isYes: false, to: ["dim@0"], of: subject, by: Self.asker, id: "\(time)", at: time) }
+        for time in [302.0, 303] {
+            _ = book.note(isYes: false, to: ["dim@0"], of: subject, by: Self.asker, id: "\(time)", at: time)
+            book.noteTold("\(time)", at: time)
+        }
         XCTAssertEqual(book.asks.filter { $0.no == ["dim@0"] }.map(\.id), ["303.0"], "said again, once")
+        XCTAssertNil(book["302.0"], "its agent heard of it")
+    }
+
+    func testAFileItCouldNotReadAgainIsNeverWritten() throws {
+        let store = try XCTUnwrap(AskStore(spaceID: "space", stateDirectory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
+        var book = AskBook([])
+        _ = book.note(isYes: false, to: (0..<60_000).map { "dim@\($0)" }, of: Self.card().subject, by: Self.asker, id: "one", at: 1)
+        XCTAssertThrowsError(try store.save(book.asks))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL.path))
     }
 
     func testOldEndsAreForgottenOpenOnesNever() {
