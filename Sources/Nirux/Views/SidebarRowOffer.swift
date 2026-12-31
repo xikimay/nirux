@@ -148,9 +148,10 @@ extension WorkspaceInfo {
         }
         // Once the yes that brings it can't be undone any more.
         if let ruleOffer, mergeReceipts.isEmpty {
+            let isNeeded = !offers.contains(where: \.isNeeded)
             offers.append(SidebarRowOffer(
                 choices: [Choice(action: .always(ruleOffer.right), title: "Always…", toolTip: "See what it would allow, and until when")],
-                isNeeded: !offers.contains(where: \.isNeeded), reason: ruleOffer.line
+                isNeeded: isNeeded, reason: isNeeded ? ruleOffer.line : nil, heading: ruleOffer.line
             ))
         }
         // Said for a day, with nothing to press: under what has a button.

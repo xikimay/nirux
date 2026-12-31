@@ -200,7 +200,7 @@ After the third yes in a row to merges, the agent's row offers **Always…**. It
 
 **The end is kept beside the right**, in a field of its own of Nirux's record (`GivenRights`), never in `defaults.json`. A Nirux from before the ends doesn't know that field and loses the right: it can't keep it for good. Undo, a save of the Defaults tab and any other setting carry the end along. Only the user's own switch gives a right for good: turned off, then on again.
 
-**At the end**, nobody has to click. Each merge reads the end itself, so a train queued before it stops at the gate and stays open to resume. What shows follows from a deadline (`atWallTime`), and at the next launch when Nirux was closed: the switch goes off, the file loses the right, and Space Settings › Lead says until when it was on. The record keeps the end, so the first yes after it offers **Always…** again.
+**At the end**, nobody has to click. Each merge reads the end itself, so a train queued before it stops at the gate and stays open to resume. What shows follows from a deadline (`atWallTime`), and at the next launch when Nirux was closed: the switch goes off, the file loses the right, and Space Settings › Lead says until when it was on. The record keeps the end, so the first yes after it offers **Always…** again, unless a no came in between.
 
 **A shorter end the Keychain refuses** takes the right out at once, and out of the file: the Keychain still has the later end, which would hold again at the next launch.
 

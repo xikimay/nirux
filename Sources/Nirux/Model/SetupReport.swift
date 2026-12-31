@@ -173,7 +173,8 @@ struct SetupReport: Sendable {
         let lead = defaults.hasTeam && !isGeneral ? [
             "the Lead " + may(defaults.leadStartsTasksWithoutAsking, "start tasks without asking"),
             "the Lead " + may(merges.contains(.leadStartsQueue), "start the merge queue") + until(.leadStartsQueue)
-                + (merges.isSuperset(of: [.leadStartsQueue, .leadSkipsLocalReview]) ? ", without a local code review" + until(.leadSkipsLocalReview) : ""),
+                + (merges.isSuperset(of: [.leadStartsQueue, .leadSkipsLocalReview])
+                    ? ", without a local code review" + until(.leadSkipsLocalReview) : ""),
             "tasks " + may(merges.contains(.tasksQueue), "queue their own pull request") + until(.tasksQueue)
                 + (merges.contains(.tasksQueue) && !trainProblems.isEmpty && !trainProblems.contains(nil)
                     ? " (to no effect: \(trainProblems.compactMap(\.self)[0]))" : ""),

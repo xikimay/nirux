@@ -167,6 +167,14 @@ final class SidebarRowOfferTests: XCTestCase {
         lead.leadLaunchIssue = .missingTools
         XCTAssertEqual(layout(lead).corner?.action, .recoverLead(.missingTools))
         lead.leadLaunchIssue = nil
+
+        var held = column()
+        held.waitingMessages = SidebarWaitingMessages(count: 1, since: 500, refusal: .noPromptYet, offersTypeNow: true, now: 800)
+        var waits = task([held], isOpen: true)
+        waits.ruleOffer = lead.ruleOffer
+        XCTAssertEqual(layout(waits).corner?.title, "Type it now")
+        XCTAssertEqual(layout(waits).sentence?.whole.contains("in a row"), false, "its words go with its button")
+
         lead.mergeReceipts = [SidebarMergeReceipt(id: "one", repository: "acme/widgets", numbers: [9], titles: [])]
         XCTAssertFalse(lead.offers(now: Date()).contains { $0.choices.contains { $0.action == .always(.leadStartsQueue) } })
     }

@@ -655,7 +655,9 @@ extension ChangeSetupFlowTests {
                 control.state = state
                 XCTAssertTrue(control.sendAction(control.action, to: control.target))
             }
-            XCTAssertEqual(try shell.rightsStore.load()?.given(inSpace: lead.space), [.leadStartsQueue: .distantFuture], "the switch gives it for good")
+            XCTAssertEqual(
+                try shell.rightsStore.load()?.given(inSpace: lead.space), [.leadStartsQueue: .distantFuture], "the switch gives it for good"
+            )
         }
     }
 

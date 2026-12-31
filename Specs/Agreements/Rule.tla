@@ -10,8 +10,8 @@
 \*
 \* The record is in the Keychain ("kept") and in Nirux's memory ("held"). One
 \* that has ended stays in it: Nirux takes it out of the file, says that it
-\* ended, and offers it again at the first yes. An older Nirux doesn't know the
-\* ends: it loses what has one.
+\* ended, and offers it again at the first yes, unless the user said no to a
+\* merge since. An older Nirux doesn't know the ends: it loses what has one.
 \*
 \* The offer is worked out from the user's words to merges, as the asks keep
 \* them: enough yeses in a row that the right would have made needless, no word
@@ -91,8 +91,10 @@ Row == {i \in 1..Len(words) : Yes(i) /\ InRow(i) /\ i > since /\ words[i].at + W
 RECURSIVE Size(_)
 Size(set) == IF set = {} THEN 0 ELSE 1 + Size(set \ {CHOOSE i \in set : TRUE})
 
-\* What the user is owed: enough of them, or one since a rule ended.
-Earned == Size(Row) >= Need \/ (Ended(due) /\ \E i \in Row : words[i].at >= due)
+NoSince(end) == \E i \in 1..Len(words) : words[i].what = "no" /\ words[i].at >= end
+
+\* What the user is owed: enough of them, or one since a rule ended and no no.
+Earned == Size(Row) >= Need \/ (Ended(due) /\ ~NoSince(due) /\ \E i \in Row : words[i].at >= due)
 HoldsOff == notNow # 0 /\ now < notNow + Hold
 
 \* What the code finds.
@@ -104,7 +106,9 @@ RowAsRead ==
       [] OTHER -> Row
 Offered ==
     /\ ~Counts
-    /\ Size(RowAsRead) >= Need \/ (Ended(held) /\ \E i \in RowAsRead : words[i].at >= held)
+    /\ \/ Size(RowAsRead) >= Need
+       \/ /\ Ended(held) /\ \E i \in RowAsRead : words[i].at >= held
+          /\ ~NoSince(held) \/ Flaw = "NoSinceTheEnd"
     /\ ~HoldsOff \/ Flaw = "NotNowForgotten"
 
 \* To a merge an agent asked for: a yes on a card with nothing to warn of, one

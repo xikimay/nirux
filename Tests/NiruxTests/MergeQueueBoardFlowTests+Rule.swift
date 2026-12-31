@@ -37,12 +37,14 @@ extension MergeQueueBoardFlowTests {
 
     /// The space's asks as three such clicks leave them.
     @MainActor
-    private func agreeThreeTimes(_ trains: Trains, by title: String = "widgets", sparedBy right: MergeRight = .leadStartsQueue) throws {
+    private func agreeThreeTimes(
+        to numbers: [Int] = [21, 22, 23], _ trains: Trains, by title: String = "widgets", sparedBy right: MergeRight = .leadStartsQueue
+    ) throws {
         let row = try XCTUnwrap(trains.shell.workspaces.first { $0.title == title })
         row.isLead = right == .leadStartsQueue
         let asker = Ask.Asker(workspaceID: row.id, agentUUID: row.columns.compactMap(\.agentUUID).first ?? "")
         try trains.shell.changeAsks(inSpace: trains.board.projectID) { book in
-            for number in 21...23 {
+            for number in numbers {
                 let id = UUID().uuidString, now = Date().timeIntervalSince1970
                 _ = book.note(isYes: true, to: ["\(number)@\(Self.a)"], of: NiruxShellView.mergeSubject(MQ.widgets), by: asker, id: id, at: now)
                 book.settle(id, yes: [], no: [], at: now)
@@ -74,7 +76,7 @@ extension MergeQueueBoardFlowTests {
                 XCTAssertNil(offered(in: shell))
                 try agree(to: number, head: head, trains)
             }
-            XCTAssertEqual(offered(in: shell)?.reason, "You said yes 3 times in a row")
+            XCTAssertEqual(offered(in: shell)?.heading, "You said yes 3 times in a row")
             XCTAssertEqual(shell.mergeRights(inSpace: trains.board.projectID), [], "the offer gives nothing")
 
             let card = try openRule(in: shell), end = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 30, to: now))
@@ -150,6 +152,10 @@ extension MergeQueueBoardFlowTests {
             XCTAssertEqual(try row(), 3)
             try say("stop merging", to: "widgets", asked: "Anything else?", in: shell)
             XCTAssertEqual(try row(), 0)
+            try agreeThreeTimes(trains)
+            XCTAssertEqual(try row(), 3)
+            try say("stop merging", to: "widgets", asked: "Anything else?", in: shell)
+            XCTAssertEqual(try row(), 0, "with no yes left to take back")
 
             try agreeThreeTimes(trains)
             XCTAssertEqual(try row(), 3)
@@ -202,12 +208,14 @@ extension MergeQueueBoardFlowTests {
     func testWithoutALeadTheOfferIsOnItsTask() throws {
         try withTrains { trains in
             let shell = trains.shell
-            try agreeThreeTimes(trains, by: "login", sparedBy: .tasksQueue)
+            try agreeThreeTimes(to: [22, 21, 22], trains, by: "login", sparedBy: .tasksQueue)
             XCTAssertNil(offered(in: shell))
             let task = try XCTUnwrap(shell.sidebar.lastInfos.first { $0.title == "login" })
             XCTAssertEqual(task.ruleOffer?.right, .tasksQueue)
             shell.openOfferedRule(on: task.id)
-            XCTAssertEqual(try card(in: shell).lines.map(\.id), [MergeRight.tasksQueue.rawValue])
+            let card = try card(in: shell)
+            XCTAssertEqual(card.lines.map(\.id), [MergeRight.tasksQueue.rawValue])
+            XCTAssertTrue(card.text.contains("about #21 and #22"), "each once: \(card.text)")
             try answer(.yes, in: shell)
             XCTAssertEqual(shell.mergeRights(inSpace: trains.board.projectID), [.tasksQueue])
         }
@@ -243,6 +251,27 @@ extension MergeQueueBoardFlowTests {
             try answer(.yes, in: shell)
             waitUntil("its queue") { queue.engine != nil }
             XCTAssertEqual(try yeses(sparedBy: .tasksQueue, in: shell, board), 0)
+        }
+    }
+
+    /// The team off while the card waits, there is nothing left to allow.
+    @MainActor
+    func testTheCardGoesWithTheTeam() throws {
+        try withTrains { trains in
+            let shell = trains.shell
+            try agreeThreeTimes(trains)
+            let setTeam = { (team: Bool?) in _ = shell.changeSpaceDefaults(spaceID: trains.board.projectID) { $0.team = team } }
+            _ = try openRule(in: shell)
+            setTeam(false)
+            shell.followAsks()
+            XCTAssertEqual(shell.askRequests, [])
+
+            setTeam(nil)
+            _ = try openRule(in: shell)
+            setTeam(false)
+            try answer(.yes, in: shell)
+            XCTAssertNil(end(of: .leadStartsQueue, trains), "nor by a click before Nirux took it away")
+            XCTAssertEqual(shell.askRequests, [])
         }
     }
 
@@ -347,7 +376,10 @@ extension MergeQueueBoardFlowTests {
             shell.sideEffects.wallNow = Date.init
             allow(until: Date().addingTimeInterval(-1), trains)
             try agree(to: 12, head: Self.a, trains)
-            XCTAssertEqual(offered(in: shell)?.reason?.hasPrefix("Merging without asking ended on "), true)
+            XCTAssertEqual(offered(in: shell)?.heading?.hasPrefix("Merging without asking ended on "), true)
+            try say("stop merging", to: "widgets", asked: "Anything else?", in: shell)
+            try agree(to: 14, head: Self.b, trains)
+            XCTAssertNil(offered(in: shell), "a no since: three yeses again")
         }
     }
 

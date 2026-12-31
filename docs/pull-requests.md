@@ -135,7 +135,7 @@ Once you said yes to merges three times in a row, the agent's row offers **Alway
 
 Only routine merges count, those with nothing to warn you of. A `no`, an Undo or a Stop starts the count again. In a space with a Lead, it is the Lead that then starts the queue; without one, tasks queue their own pull request.
 
-[What you said no to](#saying-no) is still asked. **Space Settings › Lead** says until when it is on, and turns it off at any time; turned off then on again there, it has no end. When the 30 days are over, Nirux asks you again, a train under way stops before its merge, and your next yes offers **Always…** again.
+[What you said no to](#saying-no) is still asked. **Space Settings › Lead** says until when it is on, and turns it off at any time; turned off then on again there, it has no end. When the 30 days are over, Nirux asks you again, a train under way stops before its merge, and your next yes offers **Always…** again, unless you said no to a merge in between.
 
 ### Saying no
 

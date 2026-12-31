@@ -71,7 +71,8 @@ extension NiruxShellView {
                 space: space.name, spaceID: space.id,
                 repositories: BoardSections.repositoryAnchors(space.anchors).map(\.name), checklist: checklist,
                 settings: Persistence.load()?.settings ?? PersistedSettings(), defaults: counted,
-                defaultsProblem: defaults?.problem, uncountedRights: uncountedRights, rightEnds: rightEnds, asked: asked, boardProblem: board.flatMap { $0.loaded.isWritable ? nil : $0.loaded.queueStartProblems.first },
+                defaultsProblem: defaults?.problem, uncountedRights: uncountedRights, rightEnds: rightEnds, asked: asked,
+                boardProblem: board.flatMap { $0.loaded.isWritable ? nil : $0.loaded.queueStartProblems.first },
                 hasLead: hasLead, keptAgents: keptAgents,
                 queues: board.map { loaded, sections in
                     sections.map { section in

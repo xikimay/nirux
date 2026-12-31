@@ -46,7 +46,7 @@ extension NiruxShellView {
         let row = book.yesesInARow(sparedBy: right, at: now), subject = MergeRule.subject(ofSpace: spaceID)
         guard let last = row.first, let lastAt = last.endedAt, now.timeIntervalSince1970 - lastAt < AskBook.newsLifetime,
               workspace.isLead || (right == .tasksQueue && workspace.id == last.asker.workspaceID) else { return nil }
-        let ended = endedRights(inSpace: spaceID)[right].flatMap { lastAt >= $0.timeIntervalSince1970 ? $0 : nil }
+        let ended = endedRights(inSpace: spaceID)[right].flatMap { lastAt >= $0.timeIntervalSince1970 && !book.hadNo(since: $0) ? $0 : nil }
         guard row.count >= MergeRule.yeses || ended != nil, !book.open.contains(where: { $0.subject == subject }),
               book.refusal(of: right.rawValue, in: subject, at: now.timeIntervalSince1970) == nil,
               givenRights?.unread.contains(spaceID) == false, hasTeam(inSpace: spaceID), !mergeRights(inSpace: spaceID).contains(right)
@@ -60,7 +60,9 @@ extension NiruxShellView {
               let end = Calendar.current.date(byAdding: .day, value: MergeRule.days, to: sideEffects.wallNow()),
               let row = asks.books[workspace.profileID]?.yesesInARow(sparedBy: offer.right, at: sideEffects.wallNow()), let last = row.first
         else { return }
-        let spared = row.prefix(MergeRule.yeses).flatMap { ask in Self.versions(ask.yes).map { (ask.subject.scope, $0.number) } }.sorted(by: <)
+        let spared = Dictionary(grouping: row.prefix(MergeRule.yeses), by: \.subject.scope).sorted { $0.key < $1.key }.flatMap { scope, asks in
+            Set(asks.flatMap { Self.versions($0.yes) }.map(\.number)).sorted().map { (scope, $0) }
+        }
         let isOneRepository = Set(spared.map(\.0)).count == 1
         openRule(
             MergeRule([offer.right], until: end), sparing: spared.map { (isOneRepository ? "" : $0) + "#\($1)" },
@@ -85,12 +87,14 @@ extension NiruxShellView {
     /// One from before the last quit isn't asked again: its offer is.
     private func followRule(_ ask: Ask, _ card: AskCard?) {
         guard let spaceID = asks.space(of: ask.id) else { return }
-        let isOver = MergeRule(ask, ask.lines).map { $0.end <= sideEffects.wallNow() } ?? true
+        let canGive = MergeRule(ask, ask.lines).map { canGive($0, inSpace: spaceID) } ?? false
         let left = Set(ask.lines).subtracting(mergeRights(inSpace: spaceID).map(\.rawValue))
-        guard card == nil || isOver || left.isEmpty else { return }
+        guard card == nil || !canGive || left.isEmpty else { return }
         noteAskTold(ask.id)
         settleAsk(ask)
     }
+
+    private func canGive(_ rule: MergeRule, inSpace spaceID: String) -> Bool { rule.end > sideEffects.wallNow() && hasTeam(inSpace: spaceID) }
 
     private func ruleAnswered(_ ask: Ask, _ card: AskCard) {
         noteAskTold(ask.id)
@@ -105,7 +109,8 @@ extension NiruxShellView {
             known[right.rawValue]?.set(.flag(true), &after)
             after.rightEnds[right] = rule.end
         }
-        let saved = rule.end > sideEffects.wallNow() ? save(rights.compactMap { known[$0.rawValue] }, from: after, inSpace: spaceID).saved : []
+        let canGive = canGive(rule, inSpace: spaceID)
+        let saved = canGive ? save(rights.compactMap { known[$0.rawValue] }, from: after, inSpace: spaceID).saved : []
         if !saved.isEmpty {
             if let row = askPlace(of: ask.asker, inSpace: spaceID)?.workspace {
                 note(saved, before: before, after: after, inSpace: spaceID, by: row)
@@ -116,8 +121,7 @@ extension NiruxShellView {
         let missed = rights.filter { right in !saved.contains { $0.right == right } }
         if !missed.isEmpty { try? changeAsks(inSpace: spaceID) { $0.dropYes(ask.id, to: missed.map(\.rawValue)) } }
         // The toast says why it wasn't written: the card stays, to try again.
-        if !missed.isEmpty, rule.end > sideEffects.wallNow(),
-           case .asked = openAsk(card, by: ask.asker, inSpace: spaceID, again: true, following: ask.id) { return }
+        if !missed.isEmpty, canGive, case .asked = openAsk(card, by: ask.asker, inSpace: spaceID, again: true, following: ask.id) { return }
         settleAsk(ask)
     }
 }

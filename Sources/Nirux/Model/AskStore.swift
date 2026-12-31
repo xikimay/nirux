@@ -44,12 +44,17 @@ struct Ask: Codable, Equatable, Sendable {
     fileprivate(set) var no: [String]?
     /// The right that would have merged these without asking (`MergeRight`), once a queue started with them.
     fileprivate(set) var spared: String?
-    /// The user said no or Stop right after it, or agreed since to what they had refused: no row goes past it either way.
-    fileprivate(set) var hadNo: Bool?
+    /// Refused here, and agreed to since.
+    fileprivate(set) var lifted: [String]?
+    /// When the user said, right after it, a no or a Stop that no ask holds.
+    fileprivate(set) var rowEndedAt: TimeInterval?
     /// An agreed one was used, or asked again.
     fileprivate(set) var isOver: Bool?
     /// Its agent heard of its end.
     fileprivate(set) var toldAt: TimeInterval?
+
+    fileprivate var refused: [String] { (no ?? []) + (lifted ?? []) }
+    fileprivate var isRefusal: Bool { end == .refused || !refused.isEmpty }
 
     /// A yes nothing came of yet.
     var isUnused: Bool { end == .agreed && isOver != true }
@@ -307,16 +312,18 @@ struct AskBook: Equatable, Sendable {
 
     /// The user agreed to these since, on no card: their no holds no more.
     mutating func forgetNo(to lines: [String], in subject: Ask.Subject) {
-        for index in asks.indices where asks[index].subject == subject && asks[index].no?.contains(where: lines.contains) == true {
-            asks[index].no?.removeAll(where: lines.contains)
-            asks[index].hadNo = true
+        for index in asks.indices where asks[index].subject == subject {
+            let lifted = asks[index].no?.filter(lines.contains) ?? []
+            guard !lifted.isEmpty else { continue }
+            asks[index].no?.removeAll(where: lifted.contains)
+            asks[index].lifted = (asks[index].lifted ?? []) + lifted
         }
     }
 
     /// A no no ask may hold, or a Stop: the yeses before it are in no row any more.
-    mutating func endRow() {
+    mutating func endRow(at now: TimeInterval) {
         guard let last = mergeWords.first, let index = asks.firstIndex(where: { $0.id == last.id }) else { return }
-        asks[index].hadNo = true
+        asks[index].rowEndedAt = now
     }
 
     /// What could not be done of a yes: it counts as never said.
@@ -330,9 +337,14 @@ struct AskBook: Equatable, Sendable {
         asks.filter { $0.subject.kind == MergeVersion.kind && [.agreed, .refused].contains($0.end) }.sorted { $0.endedAt ?? 0 > $1.endedAt ?? 0 }
     }
 
-    /// Whether the user ever said no to a line `isMeant` picks, or took their yes back: agreed to since or not.
+    /// Whether the user ever said no to a line `isMeant` picks, agreed to since or not.
     func hadNo(in subject: Ask.Subject, on isMeant: (String) -> Bool) -> Bool {
-        asks.contains { $0.subject == subject && ($0.hadNo == true ? $0.lines : $0.no ?? []).contains(where: isMeant) }
+        asks.contains { $0.subject == subject && $0.refused.contains(where: isMeant) }
+    }
+
+    /// Whether they said no to a merge since, whichever it was.
+    func hadNo(since: Date) -> Bool {
+        mergeWords.contains { max($0.isRefusal ? $0.endedAt ?? 0 : 0, $0.rowEndedAt ?? 0) >= since.timeIntervalSince1970 }
     }
 
     mutating func noteSpared(_ id: String, by right: MergeRight) {
@@ -345,8 +357,7 @@ struct AskBook: Equatable, Sendable {
     func yesesInARow(sparedBy right: MergeRight, at now: Date) -> [Ask] {
         let rules = asks.filter { $0.subject.kind == MergeRule.kind && $0.end == .agreed && $0.yes?.contains(right.rawValue) == true }
         let since = max(rules.compactMap(\.endedAt).max() ?? 0, now.timeIntervalSince1970 - MergeRule.lifetime)
-        return mergeWords.prefix { $0.endedAt ?? 0 > since && $0.end == .agreed && $0.no?.isEmpty != false && $0.hadNo != true }
-            .filter { $0.spared == right.rawValue }
+        return mergeWords.prefix { $0.endedAt ?? 0 > since && !$0.isRefusal && $0.rowEndedAt == nil }.filter { $0.spared == right.rawValue }
     }
 
     /// Without the ended ones no refusal or news needs any more: a no is kept its whole life, however many came since.

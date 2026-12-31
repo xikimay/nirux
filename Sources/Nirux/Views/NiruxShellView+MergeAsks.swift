@@ -458,7 +458,7 @@ extension NiruxShellView {
     func dropMergeYeses(_ numbers: Set<Int>?, in key: MergeQueueKey, saying news: String?, heardBy reader: Ask.Asker? = nil) {
         let followed = mergeAsks.yeses[key].filter { numbers?.contains($0.key) != false && $0.value.stage == .answering }.values
         mergeAsks.yeses.takeBack(numbers, in: key)
-        try? changeAsks(inSpace: key.projectID) { $0.endRow() }
+        try? changeAsks(inSpace: key.projectID) { $0.endRow(at: Date().timeIntervalSince1970) }
         let book = asks.books[key.projectID]
         for ask in book?.asks ?? [] where book?.clicked.contains(ask.id) == true && mergeAskQueue(ask)?.key == key {
             guard !mergeAsks.yeses[key].contains(where: { $0.value.answer == ask.id && $0.value.stage == .answering }) else { continue }
