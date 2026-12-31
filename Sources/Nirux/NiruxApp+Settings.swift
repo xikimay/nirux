@@ -333,7 +333,7 @@ extension NiruxApp {
         let stuck = SettingsForm.popup(target: self, action: #selector(settingsStuckAgentMinutesChanged(_:)))
         let current = NiruxShellView.currentStuckAgentMinutes()
         // A value set outside Settings stays selectable as it is.
-        for minutes in Set(NiruxShellView.stuckAgentMinuteChoices + [current]).sorted() {
+        for minutes in Set(PersistedSettings.stuckAgentMinuteChoices + [current]).sorted() {
             stuck.addItem(withTitle: Self.stuckAgentChoiceTitle(minutes: minutes))
             stuck.lastItem?.representedObject = minutes
         }
@@ -918,6 +918,28 @@ extension NiruxApp {
             status: before.showTurnStatus == enabled ? nil : enabled
         )
         return true
+    }
+
+    /// Settings saved outside this window (`change_setup`, its Undo): what
+    /// the app applies itself, and the controls that show them.
+    func settingsSaved(_ settings: PersistedSettings, replacing old: PersistedSettings) {
+        let alerts = settings.alertOnlyWhenClaudeAsks == old.alertOnlyWhenClaudeAsks ? nil : settings.alertOnlyWhenClaudeAsks
+        let status = settings.showTurnStatus == old.showTurnStatus ? nil : settings.showTurnStatus
+        if alerts != nil || status != nil { applyTurnReading(alerts: alerts, status: status) }
+
+        for (checkbox, isOn) in [
+            (settingsAnimationsCheckbox, settings.animatesInterface), (settingsNoFlickerCheckbox, settings.claudeNoFlicker != false),
+            (settingsCirclingHintCheckbox, settings.agentCirclingHint), (settingsCatchUpCheckbox, settings.showCatchUp),
+            (settingsWarnQuotaForecastCheckbox, settings.warnQuotaForecast), (settingsTaskNamesCheckbox, settings.generateTaskNames),
+            (settingsAlertOnlyWhenClaudeAsksCheckbox, settings.alertOnlyWhenClaudeAsks), (settingsTurnStatusCheckbox, settings.showTurnStatus),
+            (settingsTriageCIFailuresCheckbox, settings.triageCIFailures),
+        ] { checkbox?.state = isOn ? .on : .off }
+        settingsTurnReadingCheckbox?.state = Self.turnReadingState(settings)
+        settingsTransparencyPicker?.show(settings.interfaceTransparency ?? .defaultValue)
+        let opacity = settings.terminalOpacity ?? 1
+        settingsTerminalOpacitySlider?.doubleValue = opacity * 100
+        settingsTerminalOpacityLabel?.stringValue = Self.percent(opacity)
+        if let popup = settingsStuckAgentPopup { SettingsForm.select(NiruxShellView.currentStuckAgentMinutes(), in: popup) }
     }
 
     /// The options as saved, to the hooks and the rows: `alerts`, a turn

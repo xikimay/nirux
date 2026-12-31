@@ -103,6 +103,16 @@ One Explain runs at a time in the whole app, and **Cancel** stops it. Explain is
 
 From the Board you can queue pull requests to merge one at a time: a click on a line's Merge station adds its pull request to the queue, a second one takes it back. Nothing merges without your confirmation, unless you allow [the Lead](spaces-and-tasks.md#the-lead) or [tasks](spaces-and-tasks.md#a-task-queues-its-own-pull-request) to queue. The queue reruns a failed required check once, then stops at the first problem. The Train cadence lands the batch in one CI run: git merges the pull requests on your Mac, in a repository of Nirux's own (your checkouts and settings aren't touched), and pushes them as one new branch. A pull request git can't merge with the others leaves the train, named with the files in conflict, and comes first in the next one; one built on another open pull request rides only with it. While a train runs, a Merge station still adds a pull request to the list, and the repository's menu confirms what waits there for the next train (Add to the Next Train…): the train that runs isn't changed. One whose head moves while it waits leaves that train, and the others ride. When that run fails, the batch rides again in two halves, one train at a time, until the pull request that breaks it is alone, and the queue stops on it once the others landed. Its rules are written down in the design record [Project Board](design/project-board.md).
 
+### Fill in the merge queue
+
+The queue needs to know a repository, its base branch, the checks to wait for and what checks the base branch after a merge. Type them in **Space Settings › Board**, or ask an agent of the space to fill them in. It reads them on GitHub with your `gh` account:
+
+- the checks GitHub requires on the base branch, else those that passed on each of the last 10 pull requests merged there. A required commit status is left out: the queue waits for check runs only.
+- the workflow that runs after a merge is never guessed: the agent gets the list, picks one or `none`, and tells you which.
+- what you saved before stays: it only adds what is missing.
+
+This doesn't start the queue.
+
 ## What you agreed to
 
 **What You Agreed To…** in the command palette (`Cmd+P`) lists what was done in the current space, the latest first: `Merged #12 Dim the lamp`, `Started “Dim the lamp”`, `Cleaned up “Dim the lamp”`. Under each is what you had said before it: `You agreed 14:02` (and `then wrote to the Lead at 14:05` if you did), `Changed since your yes at 14:02`, `You wrote to the Lead at 14:02`, `You said no at 14:02`, `You started it yourself`, or that Nirux found nothing: `No agreement found` for a merge, `No word from you in the day before` for a start, `No word from you since the task began` for a cleanup. `Return` opens the agent you answered while it is open, else the task, else the pull request.

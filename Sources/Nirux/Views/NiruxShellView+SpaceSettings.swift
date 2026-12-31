@@ -110,6 +110,14 @@ extension NiruxShellView {
         }
     }
 
+    /// What a saved change of the Defaults tab starts or stops.
+    func followSpaceDefaults(_ defaults: SpaceDefaults, replacing old: SpaceDefaults, spaceID: String) {
+        leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
+        spaceDefaultsSaved(defaults, replacing: old, spaceID: spaceID)
+        if defaults.taskBudget != old.taskBudget || defaults.continueAtPlanLimit != old.continueAtPlanLimit { refreshTaskBudgets() }
+        if defaults.servesKnowledge != old.servesKnowledge { recheckKnowledge(spaceIDs: [spaceID]) }
+    }
+
     /// The space's name, in the Settings window's title and sidebar.
     static func spaceSettingsTitle(_ spaceID: String, in spaces: [WorkspaceProfile]) -> String {
         spaces.first { $0.id == spaceID }?.name ?? "Space"
@@ -124,14 +132,7 @@ extension NiruxShellView {
         var defaultsActions = SpaceSettingsDefaultsPane.Actions()
         defaultsActions.save = { [weak self] defaults, loaded in
             let saved = store.map { $0.save(defaults, replacing: loaded) } ?? .failure(.couldNotWrite("The space’s folder can’t be named."))
-            if case .success = saved {
-                self?.leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
-                self?.spaceDefaultsSaved(defaults, replacing: loaded.defaults, spaceID: spaceID)
-                if defaults.taskBudget != loaded.defaults.taskBudget || defaults.continueAtPlanLimit != loaded.defaults.continueAtPlanLimit {
-                    self?.refreshTaskBudgets()
-                }
-                if defaults.servesKnowledge != loaded.defaults.servesKnowledge { self?.recheckKnowledge(spaceIDs: [spaceID]) }
-            }
+            if case .success = saved { self?.followSpaceDefaults(defaults, replacing: loaded.defaults, spaceID: spaceID) }
             return saved
         }
         defaultsActions.reload = { store?.load() ?? unread }

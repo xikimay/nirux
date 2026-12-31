@@ -94,8 +94,8 @@ extension NiruxShellView {
                 + "merge it with gh only if they asked for the merge.", true)
         }
         guard let settings = board.loaded(for: section)?.queueSettings, settings.gitHubRepository == repository else {
-            let problem = board.loaded(for: section)?.queueStartProblems.first ?? "Board Settings aren’t set up for it yet."
-            return answer("\(repository.ownerAndName)’s merge queue can’t start: \(problem) Tell the user.", true)
+            let problem = board.loaded(for: section)?.queueStartProblemForAgent ?? "Board Settings aren’t set up for it yet. Tell the user."
+            return answer("\(repository.ownerAndName)’s merge queue can’t start: \(problem)", true)
         }
         board.readOpenPullRequests(section: section.id) {
             let reads = board.reads[section.id]

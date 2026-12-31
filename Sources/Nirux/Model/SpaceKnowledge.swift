@@ -41,7 +41,7 @@ enum SpaceKnowledge {
         let isHeadless = TurnEndText.isHeadless(environment) || kind.isHeadless(launch)
         let answer = KnowledgeHook.answer(
             agent: agent, payload: payload, store: store, task: environment["NIRUX_WORKSPACE_ID"], now: now, macOS: macOS,
-            howToKeep: isHeadless ? nil : (payload["conversationId"] as? String).map(KeepFactCLI.instructions),
+            howToKeep: isHeadless ? nil : (payload["conversationId"] as? String).map { KeepFactCLI.instructions(for: $0) + "\n\n" + AgentToolCLI.setupInstructions },
             typedByNirux: { prompt in
                 isHeadless || isTypedByNirux(prompt) || launch.contains { words($0) == words(prompt) }
                     || isTold(prompt, in: environment["NIRUX_WORKSPACE_ID"], missionsURL: MissionStore.fileURL(in: stateDirectory))

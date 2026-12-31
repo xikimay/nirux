@@ -12,7 +12,7 @@ enum SetupTool {
                 What is set up in Nirux for this space and what isn't: coding agents, GitHub, the Lead and its team, the merge queue, what \
                 agents may do alone, the iPhone, kept agents, the space's rules. Call it when the user asks to set up or configure Nirux, \
                 what else they could turn on, or why one of these does nothing. It changes nothing: what isn't set up comes with its step, \
-                for you to give the user.
+                for you to give the user, or to do with \(ChangeSetupTool.name).
                 """,
             properties: [:], required: [], readOnly: true
         )
@@ -66,10 +66,22 @@ struct SetupReport: Sendable {
                 + (defaultsProblem.map { " Some choices below may not be the user's: \($0)" } ?? ""),
             "Set up:\n" + ready.map { "- \($0.name): \($0.state)" }.joined(separator: "\n"),
             waiting.isEmpty ? nil : "Not set up:\n" + waiting.map { "- \($0.name): \($0.state) Step: \($0.step ?? "")" }.joined(separator: "\n"),
-            "No tool changes these settings yet. Give the user the steps that serve what they asked, not the whole list, and never write "
+            whatAnAgentSets,
+            "Everything else is the user's click. Give them the steps that serve what they asked, not the whole list, and never write "
                 + "Nirux's own files to change one: each right is theirs to give. Sign-ins, tokens and pairing codes are theirs alone: never ask for them.",
         ]
         return sections.compactMap(\.self).joined(separator: "\n\n")
+    }
+
+    private var whatAnAgentSets: String {
+        let settings = SetupSetting.openLines(.init(space: defaults, app: settings), inSpace: spaceID).map { "- " + $0 }
+        return """
+            \(ChangeSetupTool.name) does this at once when the user asks, and shows it to them with Undo: the settings of a repository's merge \
+            queue, {"merge_queue": {"repo": "…"}}, and any of these, {"settings": {"name": value}}:
+            \(settings.joined(separator: "\n"))
+            Without that tool, the same from your terminal:
+            \(AgentToolCLI.command(ChangeSetupTool.name))
+            """
     }
 
     // MARK: Each feature
@@ -137,8 +149,7 @@ struct SetupReport: Sendable {
         ]
         let steps = [
             isSignedIn ? nil : "GitHub first",
-            boardProblem != nil ? "the file first, as said above: Space Settings can't save it meanwhile" : problems.isEmpty ? nil : "Space Settings › Board: the repository, its base branch, the checks it requires, the workflow to wait for after a "
-                + "merge. Read the last three in the repository and on GitHub, and tell the user what to type",
+            boardProblem != nil ? "the file first, as said above: Space Settings can't save it meanwhile" : problems.isEmpty ? nil : "\(ChangeSetupTool.name) with merge_queue, which reads them from git and GitHub (the user finds them in Space Settings › Board)",
         ].compactMap(\.self)
         return Feature(
             name: name, state: state.compactMap(\.self).joined(separator: " "),

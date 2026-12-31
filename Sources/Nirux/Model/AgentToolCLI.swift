@@ -6,7 +6,7 @@ import Foundation
 enum AgentToolCLI {
     static let argument = "--agent-tool"
     /// A terminal's, whichever conversation calls.
-    static let terminalTools = [SetupTool.name]
+    static let terminalTools = [SetupTool.name, ChangeSetupTool.name]
 
     /// `arguments`: the tool, then for `ResidentTools` the conversation that
     /// calls. Its standard input holds the tool's arguments. Prints what Nirux
@@ -40,8 +40,17 @@ enum AgentToolCLI {
         case ResidentTools.askAgent: #"{"to": "…", "subject": "…", "fields": [{"name": "…", "value": "…"}]}"#
         case ResidentTools.answerAgent: #"{"fields": [{"name": "…", "value": "…"}]}"#
         case SetupTool.name: "{}"
+        case ChangeSetupTool.name: #"{"merge_queue": {}}"#
         default: #"{"at": "2026-12-12T09:00", "reason": "…"}"#
         }
+    }
+
+    /// What an Antigravity conversation the user types in is told.
+    static var setupInstructions: String {
+        """
+        When they ask what Nirux can do or to set it up, this lists what is set here, what isn't, and what you may change:
+        \(command(SetupTool.name))
+        """
     }
 
     /// What an Antigravity conversation of a kept agent is told.

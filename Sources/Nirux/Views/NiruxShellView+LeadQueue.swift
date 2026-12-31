@@ -20,7 +20,7 @@ extension NiruxShellView {
         let repositories = sections.compactMap(LeadQueueRepository.init)
         let names = repositories.map(\.name).joined(separator: ", ")
         if repositories.isEmpty {
-            answer("No GitHub repository is configured for the merge queue. Open Board Settings.", true)
+            answer("No GitHub repository is configured for the merge queue: \(ChangeSetupTool.fillsQueue)", true)
         } else if let name {
             if let match = repositories.first(where: { $0.gitHub.ownerAndName.caseInsensitiveCompare(name) == .orderedSame }) {
                 return match
@@ -69,7 +69,7 @@ extension NiruxShellView {
                 return answer("Stopped by Lead. The queue stops before its next command. Any in-flight GitHub command finishes.", false)
             }
             let openPRs = board?.reads[repo.section.id]?.openPullRequests.map { Set($0.map(\.number)) }
-            let problem = loaded.view(for: repo.section.slot).queueStartProblems.first
+            let problem = loaded.view(for: repo.section.slot).queueStartProblemForAgent
             let allowWithoutLocalReview = defaults.leadCanStartMergeQueueWithoutLocalReview
             let taskHold = taskQueueHolds[queue.key]?.reason
             Task { @MainActor in

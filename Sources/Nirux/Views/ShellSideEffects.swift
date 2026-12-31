@@ -306,6 +306,9 @@ struct ShellSideEffects {
         Agreement.readMerges(of: $0, since: $1)
     }
 
+    /// Reads a repository for `change_setup`. Called off the main thread.
+    var gitHub: GitHub.CLI.Runner = GitHub.CLI.installed
+
     /// Reruns the failed jobs of a GitHub Actions run: nil once GitHub
     /// accepted it, else why not. Called off the main thread.
     var rerunFailedJobs: @Sendable (CIFailure.Run) -> String? = { CIFailure.rerun($0) }
