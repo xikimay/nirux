@@ -333,6 +333,19 @@ extension ChangeSetupFlowTests {
         }
     }
 
+    /// Unreadable for a moment, the space's file isn't replaced: the user's right is still theirs.
+    func testAnUnreadableFileTakesNoRightAway() throws {
+        try withTask { harness, lead, _ in
+            let shell = harness.shell
+            let file = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)).fileURL.path
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+            XCTAssertNotNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true })
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
+        }
+    }
+
     /// The update's launch couldn't write the first record: the one that a click writes since has every space's rights.
     func testALateFirstRecordForgetsNoSpace() throws {
         try withTask { harness, lead, _ in

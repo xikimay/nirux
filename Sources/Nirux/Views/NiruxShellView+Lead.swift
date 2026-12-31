@@ -349,14 +349,14 @@ extension NiruxShellView {
         let loaded = store.load(), before = counted(loaded.defaults, inSpace: spaceID)
         var defaults = before
         change(&defaults)
-        let given = defaults.mergeRights, kept = given.intersection(before.mergeRights)
+        let given = defaults.mergeRights, recorded = givenRights?.given(inSpace: spaceID) ?? []
         let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != before[keyPath: $0.key] }
         // A right this change leaves alone stays as the file has it.
         for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
         if loaded.isWritable, givenRights != nil || !changed.isEmpty {
             do {
                 try recordRights(given, inSpace: spaceID)
-            } catch where given != kept {
+            } catch where !given.isSubset(of: before.mergeRights) {
                 let error = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
                 showToast(error.message, tone: .error)
                 return error
@@ -369,7 +369,8 @@ extension NiruxShellView {
            case .failure(let error) = store.save(defaults, replacing: loaded) {
             showToast(error.message, tone: .error)
             problem = error
-            if loaded.isWritable, given != kept { try? recordRights(kept, inSpace: spaceID) }
+            // One taken back stays out.
+            if loaded.isWritable { try? recordRights(recorded.subtracting(before.mergeRights.subtracting(given)), inSpace: spaceID) }
         }
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         // The Defaults tab shows the file as it is now, under the variables

@@ -289,6 +289,18 @@ final class SpaceDefaultsTests: XCTestCase {
         try isAsItWas("a locked file")
     }
 
+    /// Whose word a merge right is (`GivenRights.keeping`): a file gone holds none, one that isn't read whole says nothing.
+    func testEverySpacesFileThatReads() throws {
+        let files = ["held": #"{"leadStartsMergeQueue": true}"#, "gone": nil, "torn": "{", "newer": #"{"schemaVersion": 99, "leadStartsMergeQueue": true}"#]
+        for (id, text) in files {
+            let url = try XCTUnwrap(SpaceDefaultsStore(spaceID: id, stateDirectory: stateDirectory)).fileURL
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.map { try Data($0.utf8).write(to: url) }
+        }
+        let all = SpaceDefaultsStore.all(stateDirectory: stateDirectory)
+        XCTAssertEqual(all, ["held": SpaceDefaults(leadStartsMergeQueue: true), "gone": SpaceDefaults()])
+    }
+
     func testALinkIsNeitherReadNorReplaced() throws {
         let store = try store()
         let folder = store.fileURL.deletingLastPathComponent()

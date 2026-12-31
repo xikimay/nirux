@@ -154,6 +154,7 @@ final class SetupSettingTests: XCTestCase {
         let card = asked.card(SetupAsk.State(values: values()), inSpace: "acme")
         let kept = Ask(card: card, by: .init(workspaceID: "w", agentUUID: "a"), id: "1", at: 0)
         XCTAssertEqual(SetupAsk(kept, inSpace: "acme"), asked)
+        XCTAssertTrue(asked.subtracting(SetupAsk(lines: kept.lines, inSpace: "acme")).isEmpty, "the same thing, whoever asks for it")
     }
 
     func testTheCallsShape() throws {

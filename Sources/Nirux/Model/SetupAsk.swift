@@ -71,7 +71,8 @@ struct SetupAsk: Equatable {
     }
 
     func subtracting(_ other: SetupAsk) -> SetupAsk {
-        SetupAsk(settings: settings.filter { !other.settings.contains($0) }, steps: steps.filter { !other.steps.contains($0) })
+        let lines = other.settings.map(\.line)
+        return SetupAsk(settings: settings.filter { !lines.contains($0.line) }, steps: steps.filter { !other.steps.contains($0) })
     }
 
     func titles(inSpace spaceID: String) -> [String] {

@@ -38,12 +38,13 @@ struct SpaceDefaultsStore: Sendable {
         SpaceDefaultsStore(spaceID: spaceID, stateDirectory: stateDirectory)?.load().defaults ?? SpaceDefaults()
     }
 
-    /// Those of every space whose file reads, by id.
+    /// Every space's, by id, without those whose file isn't read whole.
     static func all(stateDirectory: URL = Persistence.stateDirectory) -> [String: SpaceDefaults] {
         let folder = stateDirectory.appendingPathComponent("projects", isDirectory: true)
         let ids = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return ids.reduce(into: [:]) { all, id in
-            guard let loaded = SpaceDefaultsStore(spaceID: id, stateDirectory: stateDirectory)?.load(), loaded.status == .loaded else { return }
+            guard let loaded = SpaceDefaultsStore(spaceID: id, stateDirectory: stateDirectory)?.load(), [.loaded, .missing].contains(loaded.status)
+            else { return }
             all[id] = loaded.defaults
         }
     }

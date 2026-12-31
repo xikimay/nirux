@@ -35,6 +35,8 @@ struct GivenRights: Codable, Equatable, Sendable {
 
     func has(_ right: MergeRight, inSpace id: String) -> Bool { spaces[id]?.contains(right.rawValue) == true }
 
+    func given(inSpace id: String) -> Set<MergeRight> { Set(MergeRight.allCases.filter { has($0, inSpace: id) }) }
+
     /// One that doesn't count reads false: off, and still in the file. Nil is off everywhere.
     func counted(_ defaults: SpaceDefaults, inSpace id: String) -> SpaceDefaults {
         defaults.mergeRights.filter { !has($0, inSpace: id) }.reduce(into: defaults) { $0[keyPath: $1.key] = false }
