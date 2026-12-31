@@ -78,8 +78,11 @@ final class WaitingTaskFlowTests: XCTestCase {
                 harness.perform(["Close Workspace"], in: shell.sidebar.workspaceActionMenu(workspaceIndex: row, columnIndex: nil))
                 XCTAssertEqual(harness.alertDetails.last?.contains("It is starting — closing it stops that."), true, harness.alertDetails.last ?? "no alert")
                 XCTAssertTrue(task.isClosing)
-                harness.waitUntil("the task gone") { !shell.workspaces.contains { $0 === task } }
+                XCTAssertNil(task.waitingStart, "nothing left to start, or to say it failed")
+                // Its row is still there, on its way out.
+                XCTAssertTrue(shell.workspaces.contains { $0 === task })
                 FileManager.default.createFile(atPath: held + ".go", contents: nil)
+                harness.waitUntil("the task gone") { !shell.workspaces.contains { $0 === task } }
                 harness.waitUntil("the end of what was held", timeout: .gitWork) { FileManager.default.fileExists(atPath: held + ".done") }
             }
             harness.waitUntil("where its worktree is", timeout: .gitWork) {

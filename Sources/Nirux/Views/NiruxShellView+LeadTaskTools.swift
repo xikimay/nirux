@@ -533,7 +533,7 @@ extension NiruxShellView {
     /// names it: what its agents wait on them for, and text left at a prompt.
     private func whatGoes(with task: WorkspaceState, snapshot: ProcessSnapshot) -> [String] {
         userWaits(of: task, snapshot: snapshot) + task.openColumns.compactMap { $0.liveAgent(snapshot: snapshot) }.compactMap { agent in
-            agent.unsent?.sentence(at: agent.agent, "went", upTo: 2_000)
+            agent.unsent?.report(at: agent.agent)
         }
     }
 

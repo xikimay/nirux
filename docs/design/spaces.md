@@ -503,7 +503,9 @@ New flow, built on the guarded typing `tell` already uses
     waits on the user for (a dialog, a question it ended on, any attention but
     a finished turn, or so last seen before a relaunch) goes with the task:
     the answer names it, the question in its words. So does text typed at its
-    prompt and not sent, quoted where Nirux can read the prompt (Claude's). While a program
+    prompt and not sent: the answer says so without its words, which the user
+    sent to no model; a banner offers them to the user where Nirux can read
+    the prompt (Claude's). While a program
     is in front of one of its terminals; with unsaved editor changes; for a sub-task whose
     parent's agent still waits for it (a question of it unanswered, a message
     for it on its way, or an open Mission while neither its pull request is

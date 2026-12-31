@@ -3,7 +3,8 @@ import XCTest
 @testable import Nirux
 
 /// A close the user asks for goes through, and text left at a prompt holds
-/// no task open: the alert, a banner or close_task's answer says what went.
+/// no task open: the alert and a banner give it back, close_task's answer
+/// only says it went.
 /// The Claudes are stand-ins that draw their prompt box.
 @MainActor
 final class CloseAnywayFlowTests: XCTestCase {
@@ -86,7 +87,8 @@ final class CloseAnywayFlowTests: XCTestCase {
                 let task = try claude(title, keys: keys, prompt: prompt, lead: lead, in: harness)
                 let answer = try harness.callLeadTool(LeadTools.closeTask, ["task": title], lead: lead)
                 XCTAssertFalse(answer.isError, answer.text)
-                XCTAssertEqual(answer.text.contains(Self.typed + "went with it."), !prompt.isEmpty, answer.text)
+                XCTAssertEqual(answer.text.contains("Text left at Claude’s prompt and not sent went with it"), !prompt.isEmpty, answer.text)
+                XCTAssertFalse(answer.text.contains(Self.text), "sent to no model: \(answer.text)")
                 XCTAssertEqual(answer.text.contains("prompt"), !prompt.isEmpty, answer.text)
                 XCTAssertTrue(task.isClosing, title)
             }

@@ -467,7 +467,7 @@ enum LeadTools {
                     stay, and the answer says why. Any task of this space, the user's too, but never while the user has \
                     it on screen, its agent works, a program runs in its terminals, with unsaved editor changes, or with \
                     sub-tasks open. A question or dialog its agent waits on the user for, or text left at its prompt, \
-                    goes with it: the answer names it.
+                    goes with it: the answer says so.
                     """,
                 properties: ["task": ["type": "string", "description": taskDescription]],
                 required: ["task"], destructive: true

@@ -9,13 +9,24 @@ enum UnsentText: Equatable {
     /// Keys that may have left text, at a prompt Nirux can't read.
     case unread
 
-    /// `goes`: "goes" or "went".
-    func sentence(at agent: CodingAgent, _ goes: String, upTo length: Int = 200) -> String {
+    /// For the user, before the close.
+    func sentence(at agent: CodingAgent) -> String {
         switch self {
         case .read(let text):
-            "“\(AgentText.clean(text, maxLength: length) ?? text)”, left at \(agent.name)’s prompt and not sent, \(goes) with it."
+            "“\(AgentText.clean(text, maxLength: 200) ?? text)”, left at \(agent.name)’s prompt and not sent, goes with it."
         case .unread:
-            "Nirux can’t read \(agent.name)’s prompt: any text typed there and not sent \(goes) with it."
+            "Nirux can’t read \(agent.name)’s prompt: any text typed there and not sent goes with it."
+        }
+    }
+
+    /// For the agent that closed it, without the words: the user sent them
+    /// to no model.
+    func report(at agent: CodingAgent) -> String {
+        switch self {
+        case .read:
+            "Text left at \(agent.name)’s prompt and not sent went with it: Nirux offers it to the user in a banner (Copy Text)."
+        case .unread:
+            "Nirux can’t read \(agent.name)’s prompt: any text typed there and not sent went with it."
         }
     }
 }
@@ -110,7 +121,7 @@ enum WorkspaceClosePolicy {
     }
 
     static func unsentDetails(_ agents: [LiveAgent]) -> [String] {
-        agents.compactMap { agent in agent.unsent?.sentence(at: agent.agent, "goes") }
+        agents.compactMap { agent in agent.unsent?.sentence(at: agent.agent) }
     }
 }
 
