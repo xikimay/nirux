@@ -89,6 +89,7 @@ extension NiruxShellView {
         AgreementLog.shared.forget(spaceID: profileID, heir: WorkspaceProfile.defaultID)
         asks.books[profileID] = nil
         SpaceDefaultsStore.removeFiles(ofSpace: profileID)
+        forgetRights(ofSpace: profileID)
         refreshAfterWorkspaceMutation(refocusing: refocusing)
         // Opened while the confirmation was up: its space is gone.
         spaceSettingsSpacesChanged()

@@ -204,7 +204,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // Its close button quits Nirux: a running merge queue asks first.
         window.delegate = self
 
-        let shellView = NiruxShellView(frame: rect, willRestoreState: true)
+        let shellView = NiruxShellView(frame: rect, willRestoreState: true, rightsStore: .forThisCopy())
         window.contentView = MainWindowContent(shell: shellView)
         shell = shellView
         connect(shellView, to: NiruxNotifier.shared)

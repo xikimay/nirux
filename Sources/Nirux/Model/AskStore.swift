@@ -76,13 +76,15 @@ struct AskCard: Equatable, Sendable {
         /// Whether it comes ticked: taking that tick off is a no.
         let startsTicked: Bool
         var isTicked: Bool
+        /// What only the user can do has no tick: this button opens where (`AskSubject.open`).
+        let button: String?
 
         init(
             id: String, thing: String, title: String, detail: String = "", warnings: [String] = [], notes: [String] = [],
-            startsTicked: Bool = true
+            startsTicked: Bool = true, button: String? = nil
         ) {
             (self.id, self.thing, self.title, self.detail, self.warnings, self.notes) = (id, thing, title, detail, warnings, notes)
-            (self.startsTicked, isTicked) = (startsTicked, startsTicked)
+            (self.startsTicked, isTicked, self.button) = (startsTicked && button == nil, startsTicked && button == nil, button)
         }
     }
 
@@ -222,7 +224,7 @@ struct AskBook: Equatable, Sendable {
     }
 
     mutating func tick(_ line: String, of id: String) {
-        guard let index = cards[id]?.lines.firstIndex(where: { $0.id == line }) else { return }
+        guard let index = cards[id]?.lines.firstIndex(where: { $0.id == line && $0.button == nil }) else { return }
         cards[id]?.lines[index].isTicked.toggle()
     }
 

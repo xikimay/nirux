@@ -23,16 +23,21 @@ The checklist also shows [agent skills](agent-skills.md), [status hooks](agent-s
 
 ### Ask an agent to set Nirux up
 
-**Set Up Nirux** hands the rest to your agent. It is checked beside a project’s first tasks when you open Nirux for the first time, and you’ll find it later in the checklist or with **⌘P**. The agent reads what the space on screen has set up, does what it’s allowed to, and tells you which steps are left and where to click. It works in the space’s folder, without a branch, and any of the four agents can do it.
+**Set Up Nirux** hands the rest to your agent. It is checked beside a project’s first tasks when you open Nirux for the first time, and you’ll find it later in the checklist or with **⌘P**. The agent reads what the space on screen has set up, does what it’s allowed to, and asks you for the rest on a card. It works in the space’s folder, without a branch, and any of the four agents can do it.
 
-Later, ask the agent in a Nirux terminal what isn't set up yet, or to set it up. It reads the state of its space (GitHub, the Lead, the merge queue, what agents may do alone, the iPhone, the space's rules), does what is safe and gives you the step for the rest.
+Later, ask the agent in a Nirux terminal what isn't set up yet, or to set it up. It reads the state of its space (GitHub, the Lead, the merge queue, what agents may do alone, the iPhone, the space's rules), does what is safe and asks you for the rest on one card.
 
-| It does this itself | This stays your click |
-| --- | --- |
-| Fills in a repository's [merge queue settings](pull-requests.md#fill-in-the-merge-queue) from git and GitHub | Starting the queue, and any value you chose before |
-| Changes the display and Nirux's alerts | An option that sends text to a model |
-| Turns off what agents may do alone, lowers a task budget, picks a stricter permission mode | The other way: each right, a higher budget, a looser mode |
-| | The Lead and team, setup scripts, environment variables, turning Nirux Cloud on, sign-ins |
+| It does this itself | It asks you on a card | You do it in Nirux |
+| --- | --- | --- |
+| Fills in a repository's [merge queue settings](pull-requests.md#fill-in-the-merge-queue) from git and GitHub | Letting the Lead start the queue | Starting the queue yourself, and any value you chose before |
+| Changes the display and Nirux's alerts | An option that sends text to a model | |
+| Turns off what agents may do alone, lowers a task budget, picks a stricter permission mode | The other way: each right, a higher budget, a looser mode | |
+| | The Lead and team, showing tasks in Nirux Cloud | Turning the team off, setup scripts, environment variables, the Nirux Cloud server |
+| | Signing in to GitHub and pairing your iPhone: the card's button opens the right place | The sign-in itself |
+
+The card waits under **Needs you**, and **⌘J** opens it. Nirux writes its words, not the agent. What you asked for comes ticked, and what the agent suggests doesn't. You always tick these yourself: merging without asking you, and a mode where commands run without asking. **Allow** sets what is ticked. **Not Now** is kept for 90 days, unless you bring it up again. A yes typed to the agent gives nothing.
+
+A right to merge counts only when you gave it with a click in Nirux: [one written into its files](design/agreements.md#the-mark-on-a-right) doesn't.
 
 Each change shows for an hour on the agent's row, `Set up: Merge queue of widgets`, with **Undo**. Undo puts back what nobody changed since. It goes when you close that task or quit Nirux; the change stays.
 

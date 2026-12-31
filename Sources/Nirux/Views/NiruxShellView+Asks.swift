@@ -18,6 +18,8 @@ struct AskSubject {
     /// The card's button beside its answers (`AskCard.review`); `card` holds
     /// the lines ticked then.
     var review: ((_ ask: Ask, _ card: AskCard) -> Void)?
+    /// The button of a line only the user can do (`AskCard.Line.button`): it answers nothing.
+    var open: ((_ ask: Ask, _ line: String) -> Void)?
 }
 
 @MainActor
@@ -112,6 +114,7 @@ extension NiruxShellView {
         switch answer {
         case .tick(let line): asks.books[spaceID]?.tick(line, of: id)
         case .review: subject.review?(ask, card.ticked)
+        case .open(let line): if card.lines.contains(where: { $0.id == line && $0.button != nil }) { subject.open?(ask, line) }
         case .yes, .no:
             do {
                 let answered = try changeAsks(inSpace: spaceID) { $0.answer(id, isYes: answer == .yes, at: Date().timeIntervalSince1970) }
@@ -177,8 +180,8 @@ extension NiruxShellView {
         if pendingLeadNotices.count != queued { typeLeadNotices() }
     }
 
-    /// An ask of another run that can't show again yet still waits: its agent
-    /// hears why, once.
+    /// What its agent hears while it still waits, once for an ask: another
+    /// run's can't show again yet, or a line of it is done.
     func tellAskWaits(_ ask: Ask, saying news: String) {
         guard !asks.toldWaiting.contains(ask.id), let spaceID = asks.space(of: ask.id),
               let notice = askNotice(news, id: UUID().uuidString, of: ask, inSpace: spaceID, at: Date().timeIntervalSince1970) else { return }

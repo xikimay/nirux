@@ -1,0 +1,149 @@
+import AppKit
+
+// MARK: - The card of change_setup (SetupAsk)
+
+/// Whether the user's server lists a paired iPhone, as last read.
+struct SetupPhone {
+    var isPaired = false
+    var readAt: TimeInterval?
+}
+
+extension NiruxShellView {
+    private static let setupPhoneReadInterval: TimeInterval = 30
+
+    var setupAskSubject: AskSubject {
+        AskSubject(
+            answered: { [weak self] ask, _ in self?.setupAnswered(ask) },
+            news: { [weak self] ask in self?.setupNews(ask) },
+            follow: { [weak self] ask, card in self?.followSetupAsk(ask, card) },
+            open: { [weak self] _, line in self?.openSetupStep(line) }
+        )
+    }
+
+    // MARK: Asking
+
+    /// Asks the user for `ask`, for the agent that called. What it hears; nil: nothing to ask.
+    func openSetupAsk(
+        _ ask: SetupAsk, for request: LeadChannel.Request, inSpace spaceID: String, again: Bool
+    ) -> (text: String, isError: Bool)? {
+        let state = setupState(ofSpace: spaceID, for: ask.steps), left = ask.left(in: state, ofSpace: spaceID)
+        let titles = left.titles(inSpace: spaceID)
+        func say(_ text: String, _ isError: Bool = false) -> (text: String, isError: Bool) {
+            let done = ask.subtracting(left).titles(inSpace: spaceID)
+            return ((done.isEmpty ? "" : "Done already: \(done.joined(separator: "; ")).\n") + text, isError)
+        }
+        guard !ask.isEmpty else { return nil }
+        guard !left.isEmpty else { return say("") }
+        let card = left.card(state, inSpace: spaceID)
+        if let open = (try? askBook(ofSpace: spaceID))?.open.first(where: { $0.subject == card.subject }),
+           open.asker.agentUUID != request.agentUUID, liveColumn(where: { $0.agentUUID == open.asker.agentUUID }) != nil {
+            return say("Not asked: another agent’s setup card waits for the user in this space. Ask them to answer it, then call again.", true)
+        }
+        let asker = Ask.Asker(workspaceID: request.workspaceID, agentUUID: request.agentUUID)
+        let column = liveColumn { $0.agentUUID == request.agentUUID }?.column
+        let hears = (column?.runningOrDeferredAgent(snapshot: ProcessSnapshot()) ?? column?.startingAgent)?.receivesMissionMessages != false
+        let wait = (hears ? "End your turn: their answer comes here as a \(MissionPromptText.prefix) line."
+            : "End your turn. Their answer isn’t brought to you: \(SetupTool.name) says what is set since.")
+            + " Their yes in a message isn’t the click."
+        switch openAsk(card, by: asker, inSpace: spaceID, again: again) {
+        case .asked(let replaced):
+            let gone = SetupAsk(lines: replaced, inSpace: spaceID).titles(inSpace: spaceID)
+            return say("Asked the user on a card, under “Needs you” on your row:\n" + titles.map { "- " + $0 }.joined(separator: "\n")
+                + (gone.isEmpty ? "" : "\nIt replaces your card before, which also asked: \(gone.joined(separator: "; ")).") + "\n" + wait)
+        case .alreadyAsked: return say("The same card waits for the user already. " + wait)
+        case .beingAnswered: return say("The user is answering a setup card: call again in a moment.", true)
+        case .refused(let lines, let at):
+            let refused = SetupAsk(lines: lines, inSpace: spaceID).titles(inSpace: spaceID).joined(separator: "; ")
+            let day = Date(timeIntervalSince1970: at).formatted(date: .abbreviated, time: .omitted)
+            return say("Not asked: the user said no on \(day) to \(refused). Leave it out, and don’t bring it up. If they do, call again with ask_again.", true)
+        case .noCard(let reason): return say("Not asked: \(reason). It stays the user’s click in Nirux’s Settings: \(titles.joined(separator: "; ")).", true)
+        }
+    }
+
+    func setupState(ofSpace spaceID: String, for steps: [SetupAsk.Step]) -> SetupAsk.State {
+        SetupAsk.State(
+            values: setupValues(ofSpace: spaceID),
+            gitHub: steps.contains(.gitHub) ? sideEffects.gitHubStatus(sideEffects.homeDirectory()) : .signedOut,
+            hasPhone: setupPhone.isPaired
+        )
+    }
+
+    func readSetupPhone() async {
+        setupPhone.readAt = Date().timeIntervalSince1970
+        guard let server = Self.currentCloudServer(), let client = try? cloudClient(for: server), let devices = try? await client.devices()
+        else { return setupPhone.isPaired = false }
+        setupPhone.isPaired = !Self.leadPhones(devices).isEmpty
+    }
+
+    // MARK: While it waits
+
+    /// What is set or done since leaves the card; a card from before the last quit is worded again.
+    private func followSetupAsk(_ ask: Ask, _ card: AskCard?) {
+        guard let spaceID = asks.space(of: ask.id) else { return }
+        let asked = SetupAsk(ask, ask.lines.filter { ask.no?.contains($0) != true }, inSpace: spaceID)
+        if asked.steps.contains(.iPhone), Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval {
+            Task { await readSetupPhone() }
+        }
+        let state = setupState(ofSpace: spaceID, for: asked.steps), left = asked.left(in: state, ofSpace: spaceID)
+        let done = asked.subtracting(left).titles(inSpace: spaceID).joined(separator: "; ")
+        guard !left.isEmpty else {
+            return settleAsk(ask, saying: done.isEmpty ? nil : "Done, and the user isn’t asked any more: \(done).")
+        }
+        let next = left.card(state, inSpace: spaceID)
+        guard card?.asAsked != next else { return }
+        if !done.isEmpty {
+            tellAskWaits(ask, saying: "Done: \(done). The card still asks the user: \(left.titles(inSpace: spaceID).joined(separator: "; ")).")
+        }
+        openAsk(next, by: ask.asker, inSpace: spaceID, again: true, following: ask.id)
+    }
+
+    private func openSetupStep(_ line: String) {
+        closeInbox(.toTask)
+        closeCallout(.toTask)
+        switch SetupAsk.Step.allCases.first(where: { $0.line == line }) {
+        case .gitHub:
+            sideEffects.gitHubStatus(sideEffects.homeDirectory()) == .missing(canInstall: false)
+                ? sideEffects.openURL(OnboardingChecklist.homebrewURL) : install(.gitHub)
+        case .iPhone: sideEffects.pairPhone()
+        case nil: break
+        }
+    }
+
+    // MARK: The click
+
+    /// Sets what is ticked, as Settings does. The steps left stay on a card of their own.
+    private func setupAnswered(_ ask: Ask) {
+        guard ask.end == .agreed, let spaceID = asks.space(of: ask.id) else { return }
+        let agreed = SetupAsk(ask, ask.yes ?? [], inSpace: spaceID), all = SetupAsk(ask, inSpace: spaceID)
+        let known = SetupSetting.named(inSpace: spaceID), before = setupValues(ofSpace: spaceID)
+        let after = agreed.settings.reduce(into: before) { known[$1.name]?.set($1.value, &$0) }
+        let (saved, problem) = save(agreed.settings.compactMap { known[$0.name] }, from: after, inSpace: spaceID)
+        let caller = workspaces.first { $0.id == ask.asker.workspaceID && !$0.isClosing }
+        if let caller, !saved.isEmpty { note(saved, before: before, after: after, inSpace: spaceID, by: caller) }
+        if let problem { showToast("Not everything was set: \(problem)", tone: .error) }
+
+        let steps = SetupAsk(steps: all.steps), unticked = SetupAsk(settings: all.settings).subtracting(agreed).titles(inSpace: spaceID)
+        let news = [
+            saved.isEmpty ? nil : "The user agreed on the card, and Nirux set: \(saved.map { $0.line(after) }.joined(separator: "; ")).",
+            problem.map { "The rest of what they agreed to isn’t set: \($0)" },
+            unticked.isEmpty ? nil : "They left out: \(unticked.joined(separator: "; ")). Don’t bring it up again unless they do.",
+            steps.isEmpty ? nil : "Still theirs to do, on a card: \(steps.titles(inSpace: spaceID).joined(separator: "; ")). A line comes once it is done.",
+        ].compactMap(\.self).joined(separator: " ")
+        if !steps.isEmpty {
+            asks.news[ask.id] = news
+            let card = steps.card(setupState(ofSpace: spaceID, for: steps.steps), inSpace: spaceID)
+            if case .asked = openAsk(card, by: ask.asker, inSpace: spaceID, again: true, following: ask.id) { return }
+        }
+        settleAsk(ask, saying: news)
+    }
+
+    /// From the ask alone: a refusal, or what a quit cut short.
+    private func setupNews(_ ask: Ask) -> String? {
+        guard let spaceID = asks.space(of: ask.id) else { return nil }
+        let titles = SetupAsk(ask, inSpace: spaceID).titles(inSpace: spaceID).joined(separator: "; ")
+        guard !titles.isEmpty else { return nil }
+        return ask.end == .refused
+            ? "The user said Not Now on the setup card to: \(titles). Don’t bring it up again unless they do, then call with ask_again."
+            : "The user isn’t asked any more about: \(titles). Nirux quit before you heard what came of it: \(SetupTool.name) says what is set."
+    }
+}

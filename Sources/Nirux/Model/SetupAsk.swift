@@ -1,0 +1,232 @@
+import Foundation
+
+/// What `change_setup` asks the user on a card (docs/design/agreements.md, "The setup card"): the agent names
+/// catalogue settings, values and steps, and every word is Nirux's.
+struct SetupAsk: Equatable {
+    struct Setting: Equatable {
+        let name: String
+        let value: SetupSetting.Value
+        /// The agent's idea, not the user's request.
+        var isProposed = false
+
+        var line: String { "\(name)=\(value.json)" }
+    }
+
+    /// What only the user can do.
+    enum Step: String, CaseIterable, Sendable {
+        case gitHub = "github"
+        case iPhone = "iphone"
+
+        var line: String { Self.prefix + rawValue }
+        fileprivate static let prefix = "step:"
+    }
+
+    /// What the card is worded from.
+    struct State {
+        var values: SetupSetting.Values
+        var gitHub = GitHubCLIStatus.signedOut
+        var hasPhone = false
+
+        func isDone(_ step: Step) -> Bool {
+            switch step {
+            case .gitHub: gitHub == .signedIn
+            case .iPhone: hasPhone
+            }
+        }
+    }
+
+    static let kind = "setup"
+
+    var settings: [Setting] = []
+    var steps: [Step] = []
+
+    var isEmpty: Bool { settings.isEmpty && steps.isEmpty }
+
+    init(settings: [Setting] = [], steps: [Step] = []) { (self.settings, self.steps) = (settings, steps) }
+
+    /// `lines` of `ask`, all by default.
+    init(_ ask: Ask, _ lines: [String]? = nil, inSpace spaceID: String) {
+        self.init(lines: lines ?? ask.lines, proposed: (ask.option ?? "").split(separator: ",").map(String.init), inSpace: spaceID)
+    }
+
+    /// The file may hold any line: one no card of Nirux's has is dropped.
+    init(lines: [String], proposed: [String] = [], inSpace spaceID: String) {
+        let known = SetupSetting.named(inSpace: spaceID)
+        for line in lines {
+            if line.hasPrefix(Step.prefix) {
+                if let step = Step(rawValue: String(line.dropFirst(Step.prefix.count))) { steps.append(step) }
+                continue
+            }
+            let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let setting = known[parts[0]],
+                  let value = setting.choices.first(where: { $0.json == parts[1] }), setting.isAskable(value) else { continue }
+            settings.append(Setting(name: parts[0], value: value, isProposed: proposed.contains(parts[0])))
+        }
+    }
+
+    /// Without what is set or done already.
+    func left(in state: State, ofSpace spaceID: String) -> SetupAsk {
+        let known = SetupSetting.named(inSpace: spaceID)
+        return SetupAsk(settings: settings.filter { known[$0.name]?.value(state.values) != $0.value }, steps: steps.filter { !state.isDone($0) })
+    }
+
+    func subtracting(_ other: SetupAsk) -> SetupAsk {
+        SetupAsk(settings: settings.filter { !other.settings.contains($0) }, steps: steps.filter { !other.steps.contains($0) })
+    }
+
+    func titles(inSpace spaceID: String) -> [String] {
+        let known = SetupSetting.named(inSpace: spaceID)
+        return settings.compactMap { asked in known[asked.name]?.line(asked.value) } + steps.map(\.title)
+    }
+
+    func card(_ state: State, inSpace spaceID: String) -> AskCard {
+        let known = SetupSetting.named(inSpace: spaceID)
+        let ticks = settings.compactMap { asked in
+            known[asked.name].map { setting in
+                AskCard.Line(
+                    // The tick of the agent's idea says nothing of the same thing the user asks for since.
+                    id: asked.line, thing: asked.isProposed ? "proposed " + asked.name : asked.name, title: setting.line(asked.value),
+                    detail: (asked.isProposed ? "The agent’s idea. " : "") + setting.gives(asked.value, state.values),
+                    warnings: setting.warnings(asked.value, state.values),
+                    startsTicked: !asked.isProposed && !setting.isNeverTicked(asked.value)
+                )
+            }
+        }
+        let proposed = settings.filter(\.isProposed).map(\.name)
+        return AskCard(
+            subject: .init(kind: Self.kind, scope: spaceID), option: proposed.isEmpty ? nil : proposed.joined(separator: ","),
+            verb: ticks.isEmpty ? "needs you to finish the setup" : "wants to change the setup",
+            question: question(ticks.map(\.title)),
+            text: "What is ticked changes now, with Undo on this task’s row for an hour.",
+            lines: ticks + steps.map { $0.askLine(state) }, yes: "Allow"
+        )
+    }
+}
+
+private extension SetupAsk {
+    func question(_ ticks: [String]) -> String {
+        switch (ticks.count, steps.count) {
+        case (0, 1): "\(steps[0].title)?"
+        case (0, let count): "Finish \(count) steps only you can do?"
+        case (1, _): "Set “\(ticks[0])”?"
+        case (let count, _): "Change \(count) settings?"
+        }
+    }
+}
+
+extension SetupAsk.Step {
+    var title: String {
+        switch self {
+        case .gitHub: "Sign in to GitHub"
+        case .iPhone: "Pair your iPhone"
+        }
+    }
+
+    fileprivate func askLine(_ state: SetupAsk.State) -> AskCard.Line {
+        let (detail, button) = switch self {
+        case .gitHub:
+            state.gitHub == .missing(canInstall: false)
+                ? ("It needs Homebrew first, in its usual folder.", "Open brew.sh…")
+                : ("For pull requests, checks and the merge queue. You sign in with GitHub, in a terminal and your browser."
+                    + (state.gitHub == .signedOut ? "" : " It installs GitHub’s command-line tool first."), "Sign In…")
+        case .iPhone:
+            state.values.app.cloudServer == nil
+                ? ("It goes through a Nirux Cloud server of your own: its address and token come first.", "Open Settings…")
+                : ("You scan a code in the Nirux app on your iPhone.", "Pair iPhone…")
+        }
+        return AskCard.Line(id: line, thing: rawValue, title: title, detail: detail, button: button)
+    }
+}
+
+// MARK: - What a yes gives
+
+extension SetupSetting {
+    /// Whether a click on a card sets it. Turning the team off closes the Lead and the Board, which ask first themselves.
+    func isAskable(_ value: Value) -> Bool { !(name == Key.team.rawValue && value == .flag(false)) }
+
+    /// Agents then act with nobody asked: the user ticks it, whoever asked for it.
+    func isNeverTicked(_ value: Value) -> Bool {
+        MergeRight(rawValue: name) != nil && value == .flag(true) || Self.unguardedModes.contains(value) && Self.modes.keys.contains(name)
+    }
+
+    private typealias Key = SpaceDefaults.CodingKeys
+    private static let modes = [
+        Key.claudeLaunchMode.rawValue: "Claude Code", Key.codexLaunchMode.rawValue: "Codex", Key.agyLaunchMode.rawValue: "Antigravity",
+    ]
+    private static let unguardedModes: [Value] = [
+        .word(ClaudeLaunchMode.bypassPermissions.rawValue), .word(CodexLaunchMode.fullAuto.rawValue), .word(CodexLaunchMode.bypass.rawValue),
+        .word(CodexLaunchMode.fullAccess.rawValue), .word(AgyLaunchMode.bypassPermissions.rawValue),
+    ]
+
+    /// Empty when the title says it all.
+    func gives(_ value: Value, _ values: Values) -> String {
+        if let agent = Self.modes[name] { return "New \(agent) sessions here start in \(label(value))." }
+        return switch (name, value) {
+        case ("alertOnlyWhenClaudeAsks", .flag(true)), ("showTurnStatus", .flag(true)): PersistedSettings.turnReadingText
+        case ("triageCIFailures", .flag(true)): "When a test outside the change fails, Sonnet reads the errors and the test’s source."
+        case ("generateTaskNames", .flag(true)): "Haiku reads each new task’s description, for its title and goal."
+        case (Key.team.rawValue, _): "This space gets a Lead, a Board and a merge queue."
+        case (Self.leadName, _):
+            "An agent in a workspace of its own, which starts this space’s tasks and follows them."
+                + (values.space.hasTeam ? "" : " It turns on “Lead and team” too.")
+        case (Key.leadStartsTasks.rawValue, .flag(true)): "The Lead no longer shows you a task before it starts it."
+        case (Key.leadStartsTasks.rawValue, _): "You see each task the Lead proposes, and start it yourself."
+        case (Key.leadStartsMergeQueue.rawValue, .flag(true)):
+            "Pull requests merge without asking you once every check passes. Workflow changes, conflicts and dry-run builds still need you."
+        case (Key.leadStartsMergeQueueWithoutLocalReview.rawValue, .flag(true)):
+            "What the Lead merges needs no local code review any more. GitHub’s checks still have to pass."
+        case (Key.tasksQueuePullRequests.rawValue, .flag(true)):
+            "A task’s pull request merges with the next train without asking you, after the same checks and a code review of its last commit."
+        case (Key.leadDailyPass.rawValue, .flag(true)): "Once a day, the Lead reviews the day and suggests rules. Only you add one."
+        case (Key.reviewChecklist.rawValue, .flag(true)): "Claude Code’s reviews look again for what they found several times in this space."
+        case (Key.reviewChecklist.rawValue, _): "Claude Code’s reviews no longer look for what they found several times in this space."
+        case (Key.leadGroupsResults.rawValue, .flag(true)): "Tasks’ results reach the Lead every three minutes. Questions arrive at once."
+        case (Key.leadFreshStart.rawValue, .flag(true)):
+            "After an idle hour, a Claude Lead past 200k tokens starts a new conversation. Tasks, questions and the brief stay."
+        case (Key.dayPlan.rawValue, .flag(true)): "You and the Lead plan features, to-dos and steps in the sidebar."
+        case (Key.prFollowUp.rawValue, .flag(true)):
+            "Idle Claude tasks fix conflicts, failed checks and review comments on their pull request, up to three rounds."
+        case (Key.resumeWorkOnRelaunch.rawValue, .flag(true)): "The Lead and the tasks at work go on by themselves when Nirux starts again."
+        case (Key.continueAtPlanLimit.rawValue, .flag(true)):
+            "When a full Claude or Codex limit stops a task, the other one goes on with it."
+                + (values.app.showClaudeUsageLimits ? "" : " No effect until Settings › Agents shows plan usage limits in the title bar.")
+        case (Key.tasksManageSpaces.rawValue, .flag(true)): "Tasks create and edit spaces, and move tasks between them. Deleting a space still needs you."
+        case (Key.claudeModelSplit.rawValue, .flag(true)): "New Claude Leads run Fable, and every Claude subagent Opus."
+        case (Key.claudeModelSplit.rawValue, _): "Claude Code chooses the model of new Leads and of subagents."
+        case (Key.knowledgeBricks.rawValue, .flag(true)): "Agents start with the facts you kept about this space, up to about 750 tokens a session."
+        case (Key.cloudJournal.rawValue, .flag(true)):
+            values.app.cloudServer == nil ? "Nothing leaves this Mac until Settings › Nirux Cloud has a server." : "On your Nirux Cloud server and iPhone."
+        case (Key.cloudAgentProfiles.rawValue, .flag(true)):
+            "Paired iPhones see the promoted agents’ names, spaces, appearance, CLI and status. Read-only."
+        case (Key.claudeTrustsRepositories.rawValue, .flag(true)): "In auto mode, Claude Code pushes to them and opens pull requests as if they were yours."
+        case (Key.claudeDeniesIrreversible.rawValue, .flag(false)):
+            "Claude Code no longer refuses common commands on .env files, ~/.ssh or Git history that could lose work."
+        case (Key.claudeSandbox.rawValue, .flag(true)):
+            "Commands can’t use the network or write outside their folder. Claude Code may then run them without asking."
+        case (Key.claudeSandbox.rawValue, _): "Commands reach the network and your files as Claude Code’s permissions allow."
+        case (Key.keepsConversations.rawValue, .flag(true)):
+            "Nirux keeps a copy of each conversation started here for a year, on this Mac. Claude Code deletes them after 30 days."
+        case (Key.keepsConversations.rawValue, _): "No new copies. Those kept stay until you remove them in \(place.rawValue)."
+        case (Key.taskBudget.rawValue, .number(0)): "A task no longer warns, whatever it spends."
+        case (Key.taskBudget.rawValue, _): "What a task may spend in 7 days before its row warns and its pull request’s follow-ups wait."
+        default: ""
+        }
+    }
+
+    /// What it spends, sends off this Mac or can't take back.
+    func warnings(_ value: Value, _ values: Values) -> [String] {
+        if Self.modes.keys.contains(name) { return isNeverTicked(value) ? ["Commands run without asking you."] : [] }
+        guard value != .flag(false) else { return [] }
+        return switch name {
+        case "alertOnlyWhenClaudeAsks", "showTurnStatus", "triageCIFailures", "generateTaskNames": ["Uses your Claude plan."]
+        case Self.leadName: ["It starts now, on your \(values.space.preferredLeadAgent.productName) plan."]
+        case Key.leadStartsTasks.rawValue: ["Each task uses its agent’s plan."]
+        case Key.leadStartsMergeQueue.rawValue, Key.tasksQueuePullRequests.rawValue: ["A merge can’t be taken back."]
+        case Key.leadDailyPass.rawValue, Key.prFollowUp.rawValue, Key.resumeWorkOnRelaunch.rawValue: ["Uses your plan without a word from you."]
+        case Key.continueAtPlanLimit.rawValue: ["The task’s request and progress go to the other provider, on that plan."]
+        case Key.cloudJournal.rawValue: [SpaceDefaults.cloudSharing]
+        case Key.cloudAgentProfiles.rawValue: ["Leaves this Mac for your Nirux Cloud server."]
+        default: []
+        }
+    }
+}

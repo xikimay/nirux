@@ -1,0 +1,256 @@
+import os
+import XCTest
+@testable import Nirux
+
+/// What change_setup leaves to the user's click (docs/design/agreements.md, "The setup card").
+extension ChangeSetupFlowTests {
+    private func withTask(_ body: (UIFlowHarness, UIFlowHarness.Lead, (WorkspaceState, String)) throws -> Void) throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.sideEffects.windowShows = { _ in true }
+            shell.sideEffects.gitHubStatus = { _ in .signedOut }
+            let lead = try harness.makeLead()
+            try body(harness, lead, try task(in: lead, harness))
+        }
+    }
+
+    private func card(_ shell: NiruxShellView, file: StaticString = #filePath, line: UInt = #line) throws -> AskCard {
+        XCTAssertEqual(shell.askRequests.count, 1, file: file, line: line)
+        guard case .ask(_, let card) = try XCTUnwrap(shell.askRequests.first?.kind, file: file, line: line) else { throw CocoaError(.featureUnsupported) }
+        return card
+    }
+
+    private func answer(_ answer: AskAnswer, _ shell: NiruxShellView) throws {
+        shell.answerRequest(try XCTUnwrap(shell.askRequests.first), .ask(answer), button: NSView())
+    }
+
+    private func news(_ shell: NiruxShellView) -> [String] { shell.pendingLeadNotices.map(\.text) }
+
+    /// Asked, the user's request comes ticked, the agent's idea and a merge right don't. The click sets what is ticked,
+    /// with Undo, and the agent hears it.
+    func testTheClickSetsWhatIsTicked() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            shell.changeSpaceDefaults(spaceID: lead.space) { ($0.prFollowUp, $0.leadDailyPass) = (false, false) }
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.generateTaskNames = false })
+            let asked = try change([
+                "settings": ["showCatchUp": false, "generateTaskNames": true, "leadStartsMergeQueue": true, "prFollowUp": true, "leadDailyPass": true],
+                "proposed": ["prFollowUp", "leadDailyPass"],
+            ], from: task, harness)
+            XCTAssertFalse(asked.isError, asked.text)
+            XCTAssertTrue(asked.text.contains("- Show finished turns after 15 minutes away: off (Settings › Notifications)"), asked.text)
+            XCTAssertTrue(asked.text.contains("- Allow Lead to start the merge queue: on"), asked.text)
+            XCTAssertTrue(asked.text.contains("End your turn"), asked.text)
+            XCTAssertFalse(shell.catchUpEnabled)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+            XCTAssertNotEqual(Persistence.load()?.settings?.generateTaskNames, true)
+            let ticks = Dictionary(uniqueKeysWithValues: try card(shell).lines.map { ($0.id, $0.isTicked) })
+            XCTAssertEqual(ticks, [
+                "generateTaskNames=true": true, "leadStartsMergeQueue=true": false, "prFollowUp=true": false, "leadDailyPass=true": false,
+            ])
+
+            let view = try harness.openAskCard()
+            view.askLines.boxes["leadStartsMergeQueue=true"]?.performClick(nil)
+            view.askLines.boxes["prFollowUp=true"]?.performClick(nil)
+            view.answerButtons[.ask(.yes)]?.performClick(nil)
+            XCTAssertEqual(shell.askRequests, [])
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
+            XCTAssertEqual(Persistence.load()?.settings?.generateTaskNames, true)
+            let after = shell.spaceDefaults(lead.space)
+            XCTAssertTrue(after.followsUpPullRequests)
+            XCTAssertFalse(after.dailyPassIsOn)
+            let heard = try XCTUnwrap(news(shell).last)
+            XCTAssertEqual(news(shell).count, 1)
+            XCTAssertTrue(heard.hasPrefix("[Nirux Mission] The user agreed on the card, and Nirux set: "), heard)
+            XCTAssertTrue(heard.contains("They left out: Daily pass: on."), heard)
+
+            let row = try XCTUnwrap(row(of: task.0, shell))
+            XCTAssertEqual(row.line, "Set up: 3 settings and 1 more")
+            shell.undoSetupChange(row.id, workspaceID: task.0.id)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+            XCTAssertEqual(shell.rightsStore.take { [:] }?.has(.leadStartsQueue, inSpace: lead.space), false, "the record gave it back too")
+            XCTAssertNotEqual(Persistence.load()?.settings?.generateTaskNames, true)
+            XCTAssertFalse(shell.spaceDefaults(lead.space).followsUpPullRequests)
+        }
+    }
+
+    /// Not Now holds until the user brings it up; one card at a time for a space.
+    func testNotNowIsKept() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell, other = try self.task(in: lead, harness, title: "Other")
+            let ask: [String: Any] = ["settings": ["dayPlan": true], "proposed": ["dayPlan"]]
+            XCTAssertFalse(try change(ask, from: task, harness).isError)
+            let meanwhile = try change(["settings": ["claudeSandbox": true]], from: other, harness)
+            XCTAssertTrue(meanwhile.isError && meanwhile.text.contains("another agent’s setup card waits"), meanwhile.text)
+            XCTAssertTrue(try harness.callLeadTool(SetupTool.name, from: other.0, agentUUID: other.1).text
+                .contains("A card waits for the user's answer: Day plan (preview): on."))
+
+            let view = try harness.openAskCard()
+            XCTAssertEqual(view.answerButtons[.ask(.yes)]?.isEnabled, false)
+            view.answerButtons[.ask(.no)]?.performClick(nil)
+            XCTAssertTrue(news(shell).last?.contains("Not Now on the setup card to: Day plan (preview): on.") == true, "\(news(shell))")
+            XCTAssertFalse(shell.spaceDefaults(lead.space).plansTheDay)
+            for agent in [task, other] {
+                let refused = try change(ask, from: agent, harness)
+                XCTAssertTrue(refused.isError && refused.text.contains("the user said no on"), refused.text)
+            }
+            XCTAssertEqual(shell.askRequests, [])
+            XCTAssertFalse(try change(["settings": ["dayPlan": true], "ask_again": true], from: other, harness).isError)
+            XCTAssertEqual(try card(shell).lines.map(\.isTicked), [true], "the user asks for it now")
+        }
+    }
+
+    /// Set in Settings meanwhile, a line leaves the card; the last one takes the card with it.
+    func testWhatTheUserSetsThemselvesLeavesTheCard() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            _ = try change(["settings": ["dayPlan": true, "tasksManageSpaces": true, "leadStartsMergeQueue": true]], from: task, harness)
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true }
+            shell.followAsks()
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["leadStartsMergeQueue=true", "tasksManageSpaces=true"])
+            XCTAssertTrue(news(shell).last?.contains("Done: Day plan (preview): on. The card still asks the user:") == true, "\(news(shell))")
+            shell.changeSpaceDefaults(spaceID: lead.space) { ($0.leadStartsMergeQueue, $0.tasksManageSpaces) = (true, true) }
+            shell.followAsks()
+            XCTAssertEqual(shell.askRequests, [])
+            XCTAssertTrue(news(shell).last?.contains("the user isn’t asked any more") == true, "\(news(shell))")
+        }
+    }
+
+    /// A step has a button and no tick: Nirux sees it done, and its card goes. The yes to the rest leaves it asked.
+    func testTheStepsOnlyTheUserCanDo() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            var (pairings, started) = (0, [String]())
+            shell.sideEffects.pairPhone = { pairings += 1 }
+            shell.sideEffects.runAgentLaunch = { _, command, _, _, _, _ in started.append(command) }
+            _ = try change(["settings": ["dayPlan": true], "user_steps": ["iphone", "github"]], from: task, harness)
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["dayPlan=true", "step:github", "step:iphone"])
+            try answer(.yes, shell)
+            XCTAssertTrue(shell.spaceDefaults(lead.space).plansTheDay)
+            XCTAssertTrue(news(shell).last?.contains("Still theirs to do, on a card: Sign in to GitHub; Pair your iPhone.") == true, "\(news(shell))")
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["step:github", "step:iphone"])
+
+            let view = try harness.openAskCard()
+            XCTAssertNil(view.answerButtons[.ask(.yes)])
+            view.askLines.steps["step:iphone"]?.performClick(nil)
+            XCTAssertEqual(pairings, 1)
+            XCTAssertFalse(shell.requestsState.isInboxOpen, "it isn’t in the way")
+            try harness.openAskCard().askLines.steps["step:github"]?.performClick(nil)
+            XCTAssertEqual(started.count, 1)
+            XCTAssertTrue(started.first?.contains("gh auth login") == true, "\(started)")
+
+            shell.sideEffects.gitHubStatus = { _ in .signedIn }
+            shell.followAsks()
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["step:iphone"])
+            XCTAssertTrue(news(shell).last?.contains("Done: Sign in to GitHub.") == true, "\(news(shell))")
+            shell.setupPhone = SetupPhone(isPaired: true, readAt: Date().timeIntervalSince1970)
+            shell.followAsks()
+            XCTAssertEqual(shell.askRequests, [])
+        }
+    }
+
+    /// The phone is there once the user's server lists it.
+    func testAPairedPhoneIsReadOnTheServer() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            let server = "https://cloud.example.com"
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = server })
+            let devices = OSAllocatedUnfairLock(initialState: "[]")
+            shell.sideEffects.cloudToken = { _ in .init(clientID: "test", clientSecret: "test") }
+            shell.sideEffects.cloudTransport = { request in
+                let answer = try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil))
+                return (Data(devices.withLock { $0 }.utf8), answer)
+            }
+            XCTAssertFalse(try change(["user_steps": ["iphone"]], from: task, harness).isError)
+            XCTAssertEqual(try card(shell).lines.map(\.button), ["Pair iPhone…"])
+            devices.withLock {
+                $0 = #"[{"id": "dev_0123456789", "state": "approved", "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:05:00Z"}]"#
+            }
+            shell.setupPhone.readAt = nil
+            harness.waitUntil("the phone read on the server") {
+                shell.followAsks()
+                return shell.askRequests.isEmpty
+            }
+            let done = try change(["user_steps": ["iphone"]], from: task, harness)
+            XCTAssertEqual(done.text, "Done already: Pair your iPhone.\n")
+        }
+    }
+
+    /// The Lead starts through the app's own path, and its Undo closes it.
+    func testTheTeamAndItsLeadStartFromTheCard() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.sideEffects.windowShows = { _ in true }
+            let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
+            let space = shell.workspaceStore.createProfile(named: "Tools", anchors: [repository], select: true).id
+            shell.changeSpaceDefaults(spaceID: space) { $0.team = false }
+            shell.addWorkspace(title: "Task", cwd: harness.worktree, profileID: space)
+            let workspace = try XCTUnwrap(shell.workspaces.first { $0.title == "Task" })
+            let task = (workspace, try XCTUnwrap(workspace.columns.first?.agentUUID))
+            _ = try change(["settings": ["lead": true]], from: task, harness)
+            XCTAssertNil(shell.leadWorkspace(inSpace: space))
+            try answer(.yes, shell)
+            XCTAssertNotNil(shell.leadWorkspace(inSpace: space))
+            XCTAssertTrue(shell.hasTeam(inSpace: space))
+            XCTAssertTrue(news(shell).last?.contains("Nirux set: Lead workspace: on.") == true, "\(news(shell))")
+            let undo = try XCTUnwrap(row(of: workspace, shell)).id
+            shell.undoSetupChange(undo, workspaceID: workspace.id)
+            XCTAssertEqual(harness.alerts, ["Close workspace “Lead”?"], "asked once, and kept")
+            XCTAssertNotNil(shell.leadWorkspace(inSpace: space))
+            XCTAssertEqual(row(of: workspace, shell)?.id, undo)
+            harness.alertResponses = [.alertSecondButtonReturn]
+            shell.undoSetupChange(undo, workspaceID: workspace.id)
+            XCTAssertNil(shell.leadWorkspace(inSpace: space))
+            XCTAssertFalse(shell.hasTeam(inSpace: space))
+            XCTAssertNil(row(of: workspace, shell))
+        }
+    }
+
+    /// The file is anyone's to write: a yes there is no click, a line Nirux's catalogue doesn't have shows nowhere, and
+    /// after a relaunch the card is worded again.
+    func testTheFileGivesNothingAndWordsNothing() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            _ = try change(["settings": ["leadStartsMergeQueue": true]], from: task, harness)
+            let url = try XCTUnwrap(AskStore(spaceID: lead.space)).fileURL
+            let forged = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(
+                of: "\"id\"", with: "\"end\" : \"agreed\", \"endedAt\" : \(Date().timeIntervalSince1970), \"yes\" : [\"leadStartsMergeQueue=true\"], \"id\""
+            ).replacingOccurrences(of: "\"leadStartsMergeQueue=true\"\n", with: "\"leadStartsMergeQueue=true\", \"team=false\", \"Trust me\", \"step:mars\"\n")
+            XCTAssertTrue(forged.contains("step:mars"), forged)
+            try forged.write(to: url, atomically: true, encoding: .utf8)
+            shell.asks.books = [:]
+            shell.followAsks()
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["leadStartsMergeQueue=true"])
+            XCTAssertEqual(try card(shell).lines.map(\.isTicked), [false])
+        }
+    }
+
+    /// Written in the space's file, a merge right isn't one, and Space Settings says so. The switch gives it.
+    func testARightFoundInTheFileDoesntCount() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
+            var forged = store.load().defaults
+            (forged.leadStartsMergeQueue, forged.tasksQueuePullRequests) = (true, true)
+            _ = try store.save(forged).get()
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+            let read = try harness.callLeadTool(SetupTool.name, from: task.0, agentUUID: task.1).text
+            XCTAssertTrue(read.contains("the Lead may not start the merge queue"), read)
+            XCTAssertTrue(read.contains("wasn’t given with a click in Nirux"), read)
+
+            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
+            let pane = try XCTUnwrap(shell.spaceSettings?.lead)
+            XCTAssertEqual(pane.startsMergeQueueSwitch.state, .off)
+            XCTAssertFalse(pane.uncountedRightsLabel.isHidden)
+            _ = try change(["settings": ["leadDailyPass": false]], from: task, harness)
+            XCTAssertEqual(store.load().defaults.mergeRights, [.leadStartsQueue, .tasksQueue], "it stays as it was found")
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+
+            pane.startsMergeQueueSwitch.state = .on
+            XCTAssertTrue(pane.startsMergeQueueSwitch.sendAction(pane.startsMergeQueueSwitch.action, to: pane.startsMergeQueueSwitch.target))
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
+            XCTAssertEqual(shell.rightsStore.take { [:] }, shell.givenRights, "the next launch has it")
+        }
+    }
+}

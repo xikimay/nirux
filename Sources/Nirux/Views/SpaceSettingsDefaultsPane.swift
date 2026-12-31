@@ -200,10 +200,10 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         }
         SettingsForm.select(defaults.taskAgent.rawValue, in: agentPopup)
 
-        fill(claudePopup, settings: Self.shortName(actions.settingsClaudeMode().displayName),
+        fill(claudePopup, settings: actions.settingsClaudeMode().displayName.shortModeName,
              modes: ClaudeLaunchMode.choices(keeping: defaults.claudeLaunchMode).map { ($0.rawValue, $0.displayName) },
              selected: defaults.claudeLaunchMode?.rawValue)
-        fill(codexPopup, settings: Self.shortName(actions.settingsCodexMode().displayName),
+        fill(codexPopup, settings: actions.settingsCodexMode().displayName.shortModeName,
              modes: CodexLaunchMode.allCases.map { ($0.rawValue, $0.displayName) },
              selected: defaults.codexLaunchMode?.rawValue)
         budgetPopup.removeAllItems()
@@ -214,7 +214,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             budgetPopup.lastItem?.representedObject = value
         }
         budgetPopup.selectItem(at: budgetPopup.indexOfItem(withRepresentedObject: budget))
-        fill(agyPopup, settings: Self.shortName(actions.settingsAgyMode().displayName),
+        fill(agyPopup, settings: actions.settingsAgyMode().displayName.shortModeName,
              modes: AgyLaunchMode.allCases.map { ($0.rawValue, $0.displayName) },
              selected: defaults.agyLaunchMode?.rawValue)
     }
@@ -231,11 +231,6 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             popup.menu?.addItem(item)
         }
         SettingsForm.select(selected ?? Self.settingsChoice, in: popup)
-    }
-
-    /// "Accept edits (edits and …)" reads "Accept edits".
-    static func shortName(_ displayName: String) -> String {
-        displayName.components(separatedBy: " (").first ?? displayName
     }
 
     @objc func agentChanged(_ sender: NSPopUpButton) {

@@ -61,14 +61,17 @@ extension NiruxShellView {
         let hasLead = leadWorkspace(inSpace: space.id) != nil
         let keptAgents = workspaces.filter { $0.profileID == space.id && $0.isResident && !$0.isClosing && !$0.isInactive }.map(\.title)
         let checklist = currentOnboardingChecklist()
+        let defaults = SpaceDefaultsStore(spaceID: space.id)?.load(), counted = counted(defaults?.defaults ?? SpaceDefaults(), inSpace: space.id)
+        let uncountedRights = defaults.flatMap { uncountedRights(in: $0.defaults, ofSpace: space.id) }
+        let asked = (try? askBook(ofSpace: space.id))?.open.filter { $0.subject.kind == SetupAsk.kind }
+            .flatMap { SetupAsk($0, inSpace: space.id).titles(inSpace: space.id) } ?? []
         Self.offMain({
-            let defaults = SpaceDefaultsStore(spaceID: space.id)?.load()
             let board = BoardConfigStore(spaceID: space.id).map { BoardSections.read($0, anchors: space.anchors) }
             return SetupReport(
                 space: space.name, spaceID: space.id,
                 repositories: BoardSections.repositoryAnchors(space.anchors).map(\.name), checklist: checklist,
-                settings: Persistence.load()?.settings ?? PersistedSettings(), defaults: defaults?.defaults ?? SpaceDefaults(),
-                defaultsProblem: defaults?.problem, boardProblem: board.flatMap { $0.loaded.isWritable ? nil : $0.loaded.queueStartProblems.first },
+                settings: Persistence.load()?.settings ?? PersistedSettings(), defaults: counted,
+                defaultsProblem: defaults?.problem, uncountedRights: uncountedRights, asked: asked, boardProblem: board.flatMap { $0.loaded.isWritable ? nil : $0.loaded.queueStartProblems.first },
                 hasLead: hasLead, keptAgents: keptAgents,
                 queues: board.map { loaded, sections in
                     sections.map { section in

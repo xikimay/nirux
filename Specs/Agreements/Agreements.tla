@@ -6,6 +6,9 @@
 \* Models: Sources/Nirux/Model/AskStore.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+Asks.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeAsks.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+SetupAsks.swift
+\* Models: Sources/Nirux/Model/GivenRights.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+GivenRights.swift
 \*
 \* One action an agent wants done on one object (merge a pull request, start a
 \* task), the user's answer to it, and what Nirux writes down about both.

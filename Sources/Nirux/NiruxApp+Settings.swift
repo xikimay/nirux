@@ -89,7 +89,7 @@ extension NiruxApp {
                 ),
                 turnReading,
                 SettingsForm.hint(
-                    NiruxShellView.turnReadingOfferText,
+                    PersistedSettings.turnReadingText,
                     under: turnReading
                 )
             ],

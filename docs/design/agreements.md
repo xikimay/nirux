@@ -1,10 +1,10 @@
 # Agreements
 
-> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30.\
+> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30, the setup card and the mark on 2026-12-31.\
 > **Differs today:** nothing known.\
 > **User guide:** [Pull requests](../pull-requests.md#what-you-agreed-to).
 
-Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. Nirux asks for one act so far, the merges a Lead proposes, on [a card](#the-card). Refusing comes next.
+Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. Nirux asks for the merges a Lead proposes on [a card](#the-card), and for [what an agent may not set up alone](#the-setup-card). Refusing comes next.
 
 The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself, `Asks.tla` for the card. Each `_Buggy` config there shows what breaks without one of the rules below.
 
@@ -81,7 +81,41 @@ A yes that stands serves the Lead's next `queue_merge` for the same versions, wi
 
 **Where the sheet stays.** When no card can show: Nirux has no window, or `asks.json` can't be written, can't be read, isn't a regular file or comes from a newer Nirux.
 
-**Another subject.** Nothing in `AskStore.swift`, `NiruxShellView+Asks.swift` or `AskLinesView.swift` knows of merges. A caller registers an `AskSubject` (what a click does, what the agent hears, whether the ask still stands) in `asks.subjects`, builds an `AskCard`, opens it with `openAsk` and ends it with `settleAsk`. `NiruxShellView+MergeAsks.swift` is the first one.
+**Another subject.** Nothing in `AskStore.swift`, `NiruxShellView+Asks.swift` or `AskLinesView.swift` knows of merges. A caller registers an `AskSubject` (what a click does, what the agent hears, whether the ask still stands) in `asks.subjects`, builds an `AskCard`, opens it with `openAsk` and ends it with `settleAsk`. `NiruxShellView+MergeAsks.swift` is the first one, `NiruxShellView+SetupAsks.swift` the second.
+
+**What only the user can do.** A line with a `button` has no tick. No yes covers it, and its button (`AskSubject.open`) opens where the user does it. The subject sees it done and takes it off the card. A card with only such lines has no yes.
+
+## The setup card
+
+`change_setup` sets at once what gives nothing: a display option, a right taken back. The rest goes on this card: a right, what spends the user's plan, what leaves the Mac.
+
+**The agent names, Nirux writes.** The call gives names and values of `SetupSetting`'s catalogue, and steps (`github`, `iphone`). The titles, what each gives and its warnings are in `SetupAsk.swift`. One name or value that isn't in the catalogue refuses the whole call.
+
+**Ticks.** A line comes ticked when the agent says that the user asked for it, unticked when it says it is its own idea (`proposed`). Nirux can't check which: the user sees each line before the click. A right to merge and a mode where commands run unasked never come ticked, whoever asked.
+
+**One card for a space.** The same agent's next call replaces it, and it hears what is no longer asked. Another agent's call is refused while the first one lives.
+
+**The click** sets what is ticked through the functions Settings and Space Settings use, starts the Lead as its menu does, and shows on the agent's row with Undo. The steps left keep a card of their own. What can't be saved is said to the user and to the agent.
+
+**While it waits**, Nirux compares it with the settings at each heartbeat. What is set or done leaves the card, and the agent hears it once. GitHub is done when `gh` has an account. The iPhone is done when the user's server lists a paired phone, which Nirux reads every 30 seconds while that line waits. After a relaunch the card is worded again from the catalogue: a line written into `asks.json` that isn't in it shows nowhere.
+
+**Where there is no card.** Turning the team off, which closes the Lead and the Board and asks for itself; setup scripts, environment variables, the Nirux Cloud server and its token.
+
+## The mark on a right
+
+A space's rights live in `defaults.json`, which Nirux reads again at each use, so any program of the user's could give itself one by writing it. Three of them merge without a click: **Allow Lead to start the merge queue**, **Allow without local code review** and **Allow tasks to queue their own pull request**. They count only when Nirux's own record has them too, and only a click puts one there: in Space Settings, on the setup card, or on Undo.
+
+The record is one Keychain item (`com.xikimay.nirux.rights`, this Mac only), read at launch, then only written. The mark stops a file edit, by mistake or on purpose. It isn't a wall against a program that sets out to forge it.
+
+**At an update**, the first launch without a record writes one from what every space's file holds. This trusts the files once: a right an agent had written before then counts. Nothing is asked again, and no right is lost. From then on, a right that shows up in a file doesn't count. `read_setup` and Space Settings › Lead say so, and the switch there reads off until the user turns it on.
+
+| It protects against | It doesn't |
+| --- | --- |
+| an agent that writes, restores or copies `defaults.json` | a program that deletes the Keychain item, or puts its own in its place, then waits for a relaunch. macOS asks nobody for that |
+| a right set by another Mac's copy of the file, or by an older Nirux run since | one that clicks in Nirux, or changes the app itself |
+| the right of a deleted space whose folder comes back | the other settings of the file: modes, budgets, what goes to Nirux Cloud |
+
+When the Keychain can't be read, no right counts until the next launch that can, or until the user turns the switch on again. A right that can't be recorded isn't given, and Nirux says why. A copy of Nirux with a state folder of its own (a debug build, a test) keeps the record in a file beside its state, which protects nothing.
 
 ## Task starts and cleanups
 

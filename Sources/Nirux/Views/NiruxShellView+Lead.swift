@@ -279,6 +279,7 @@ extension NiruxShellView {
     func spaceSettingsLeadModel(for space: WorkspaceProfile) -> SpaceSettingsLeadPane.Model {
         let lead = leadWorkspace(inSpace: space.id)
         let defaults = SpaceDefaultsStore(spaceID: space.id)?.load()
+        let rights = mergeRights(inSpace: space.id)
         return SpaceSettingsLeadPane.Model(
             spaceName: space.name,
             isGeneral: !Self.spaceCanHaveLead(space.id),
@@ -286,9 +287,10 @@ extension NiruxShellView {
             hasLead: lead != nil,
             place: leadPlace(in: space, leadFolder: lead?.cwd),
             startsTasks: leadStartsTasksWithoutAsking(spaceID: space.id),
-            startsMergeQueue: defaults?.defaults.leadCanStartMergeQueue ?? false,
-            startsMergeQueueWithoutLocalReview: defaults?.defaults.leadCanStartMergeQueueWithoutLocalReview ?? false,
-            tasksQueuePullRequests: defaults?.defaults.tasksCanQueuePullRequests ?? false,
+            startsMergeQueue: rights.contains(.leadStartsQueue),
+            startsMergeQueueWithoutLocalReview: rights.contains(.leadSkipsLocalReview),
+            tasksQueuePullRequests: rights.contains(.tasksQueue),
+            uncountedRights: defaults.flatMap { uncountedRights(in: $0.defaults, ofSpace: space.id) },
             agent: defaults?.defaults.preferredLeadAgent ?? .claude,
             dailyPass: defaults?.defaults.dailyPassIsOn ?? false,
             dailyPassHour: defaults?.defaults.dailyPassHour ?? DailyPass.defaultHour,
@@ -335,21 +337,40 @@ extension NiruxShellView {
         updateSidebar()
     }
 
-    /// Saves `change` to the space's defaults.json at once. An unreadable
+    /// Saves `change` to the space's defaults.json at once, and records the merge rights it gives: only a click of the
+    /// user's may give one. An unreadable
     /// file is replaced (set aside first) even when nothing changes: what
     /// it held reads as unset until then. What stopped the save, which a
     /// toast says too.
     @discardableResult
     func changeSpaceDefaults(spaceID: String, _ change: (inout SpaceDefaults) -> Void) -> SpaceDefaultsStore.SaveError? {
         guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .couldNotWrite("The space’s folder can’t be named.") }
-        let loaded = store.load()
-        var defaults = loaded.defaults
+        let loaded = store.load(), before = counted(loaded.defaults, inSpace: spaceID), recorded = givenRights
+        var defaults = before
         change(&defaults)
+        let given = defaults.mergeRights, changed = given.symmetricDifference(before.mergeRights)
+        // A right this change leaves alone stays as the file has it.
+        for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
+        if !changed.isEmpty {
+            do {
+                try recordRights(changed, given: given, inSpace: spaceID)
+            } catch where !changed.isDisjoint(with: given) {
+                let error = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
+                showToast(error.message, tone: .error)
+                return error
+            } catch {
+                NiruxDebugLog.log("GivenRights: could not take a right back in the record: \(error)")
+            }
+        }
         var problem: SpaceDefaultsStore.SaveError?
         if defaults != loaded.defaults || loaded.status == .unreadable,
            case .failure(let error) = store.save(defaults, replacing: loaded) {
             showToast(error.message, tone: .error)
             problem = error
+            if !changed.isEmpty, let recorded {
+                givenRights = recorded
+                try? rightsStore.save(recorded)
+            }
         }
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         // The Defaults tab shows the file as it is now, under the variables

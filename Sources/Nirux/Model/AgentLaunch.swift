@@ -77,6 +77,11 @@ enum AgentLaunch: Equatable {
     }
 }
 
+extension String {
+    /// "Accept edits (edits and …)" reads "Accept edits".
+    var shortModeName: String { components(separatedBy: " (").first ?? self }
+}
+
 /// Claude Code's `--permission-mode` values. `.default` passes no flag, so
 /// the user's `permissions.defaultMode` applies, else auto mode; `.manual`
 /// is the mode Claude Code names `default`. `.skipPermissions` is

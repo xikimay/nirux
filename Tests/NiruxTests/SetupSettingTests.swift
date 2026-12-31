@@ -12,6 +12,9 @@ final class SetupSettingTests: XCTestCase {
         try SetupSetting.apply(asked, to: values, inSpace: "acme").get()
     }
 
+    /// What only the user's click sets of `asked`.
+    private func asks(_ asked: [String: Any], to values: SetupSetting.Values) throws -> [String] { try apply(asked, to: values).asks.map(\.line) }
+
     private func refusal(_ asked: [String: Any], to values: SetupSetting.Values) -> String? {
         guard case .failure(let problem) = SetupSetting.apply(asked, to: values, inSpace: "acme") else { return nil }
         return problem.message
@@ -33,10 +36,11 @@ final class SetupSettingTests: XCTestCase {
 
     func testOneRefusalChangesNothingAndSaysWhoseClickItIs() throws {
         let refused = try XCTUnwrap(refusal(
-            ["showCatchUp": false, "tasksQueuePullRequests": true, "environment": ["A": "b"], "stuckAgentMinutes": 7], to: values()
+            ["showCatchUp": false, "tasksQueuePullRequests": true, "team": false, "environment": ["A": "b"], "stuckAgentMinutes": 7], to: values()
         ))
         XCTAssertTrue(refused.hasPrefix("Nothing was changed."), refused)
-        XCTAssertTrue(refused.contains("“Allow tasks to queue their own pull request” in Space Settings › Lead"), refused)
+        XCTAssertTrue(refused.contains("“Lead and team” in Space Settings › Lead"), refused)
+        XCTAssertFalse(refused.contains("tasksQueuePullRequests"), refused)
         XCTAssertTrue(refused.contains("environment isn't a setting this tool changes"), refused)
         XCTAssertTrue(refused.contains("stuckAgentMinutes takes 0, 5, 10, 15, 30, 60."), refused)
         XCTAssertNotNil(refusal(["showCatchUp": 0], to: values()), "a number is no switch")
@@ -50,19 +54,19 @@ final class SetupSettingTests: XCTestCase {
         let bypass = values { $0.app.claudeLaunchMode = .bypassPermissions }
         let stricter = try apply(["claudeLaunchMode": "acceptEdits"], to: bypass)
         XCTAssertEqual(stricter.values.space.claudeLaunchMode, .acceptEdits)
-        XCTAssertNotNil(refusal(["claudeLaunchMode": "bypassPermissions"], to: stricter.values))
-        XCTAssertNotNil(refusal(["claudeLaunchMode": "manual"], to: values()), "the user's own configuration may ask more")
-        XCTAssertNoThrow(try apply(["claudeLaunchMode": "plan"], to: values()))
-        XCTAssertNotNil(refusal(["claudeLaunchMode": "default"], to: bypass), "it may ask less")
+        XCTAssertEqual(try asks(["claudeLaunchMode": "bypassPermissions"], to: stricter.values), [#"claudeLaunchMode="bypassPermissions""#])
+        XCTAssertEqual(try asks(["claudeLaunchMode": "manual"], to: values()).count, 1, "the user's own configuration may ask more")
+        XCTAssertEqual(try asks(["claudeLaunchMode": "plan"], to: values()), [])
+        XCTAssertEqual(try asks(["claudeLaunchMode": "default"], to: bypass).count, 1, "it may ask less")
     }
 
     func testABudgetOnlyGoesDown() throws {
         let choices = SpaceDefaults.taskBudgetChoices.filter { $0 > 0 }.sorted()
         let (low, high) = (try XCTUnwrap(choices.first), try XCTUnwrap(choices.last))
         XCTAssertEqual(try apply(["taskBudget": low], to: values { $0.space.taskBudget = high }).values.space.taskBudget, low)
-        XCTAssertNotNil(refusal(["taskBudget": high], to: values { $0.space.taskBudget = low }))
-        XCTAssertNotNil(refusal(["taskBudget": 0], to: values { $0.space.taskBudget = low }), "0 is no limit")
-        XCTAssertNoThrow(try apply(["taskBudget": high], to: values { $0.space.taskBudget = 0 }))
+        XCTAssertEqual(try asks(["taskBudget": high], to: values { $0.space.taskBudget = low }).count, 1)
+        XCTAssertEqual(try asks(["taskBudget": 0], to: values { $0.space.taskBudget = low }).count, 1, "0 is no limit")
+        XCTAssertEqual(try asks(["taskBudget": high], to: values { $0.space.taskBudget = 0 }), [])
     }
 
     /// Settings' file says nothing for the default, and reads back as it.
@@ -91,5 +95,55 @@ final class SetupSettingTests: XCTestCase {
             setting.copy(from: before, to: &undone)
         }
         XCTAssertEqual(undone.space, before.space)
+    }
+
+    // MARK: The card
+
+    /// The user reads what each click gives: a setting added to the catalogue needs its words.
+    func testEveryClickSaysWhatItGives() {
+        let some = values { ($0.app.claudeLaunchMode, $0.app.codexLaunchMode, $0.app.agyLaunchMode, $0.space.taskBudget) = (.plan, .readOnly, .plan, 0) }
+        for setting in SetupSetting.all(inSpace: "acme") {
+            for value in setting.choices where !setting.allows(value, some) && setting.isAskable(value) {
+                XCTAssertFalse(setting.gives(value, some).isEmpty, setting.line(value))
+            }
+        }
+    }
+
+    func testWhatLetsAgentsActUnaskedNeverComesTicked() throws {
+        let known = SetupSetting.named(inSpace: "acme")
+        let asked = SetupAsk(settings: try MergeRight.allCases.map { .init(name: $0.rawValue, value: .flag(true)) } + [
+            .init(name: "claudeLaunchMode", value: .word("bypassPermissions")), .init(name: "codexLaunchMode", value: .word("bypass")),
+            .init(name: "agyLaunchMode", value: .word("bypassPermissions")),
+        ].map { try XCTUnwrap(known[$0.name]?.choices.contains($0.value) == true ? $0 : nil, $0.line) })
+        let state = SetupAsk.State(values: values())
+        XCTAssertEqual(asked.card(state, inSpace: "acme").lines.map(\.startsTicked), Array(repeating: false, count: 6))
+        let auto = SetupAsk(settings: [.init(name: "claudeLaunchMode", value: .word("auto")), .init(name: "dayPlan", value: .flag(true), isProposed: true)])
+        XCTAssertEqual(auto.card(state, inSpace: "acme").lines.map(\.startsTicked), [true, false])
+    }
+
+    /// The card is worded from its lines' ids: what it asked is read back whole, whose idea each was too.
+    func testAnAskReadsBackFromItsLines() throws {
+        let asked = SetupAsk(settings: [
+            .init(name: "taskBudget", value: .number(0), isProposed: true), .init(name: "claudeLaunchMode", value: .word("auto")),
+            .init(name: "claudeDeniesIrreversible", value: .flag(false)),
+        ], steps: [.gitHub, .iPhone])
+        let card = asked.card(SetupAsk.State(values: values()), inSpace: "acme")
+        let kept = Ask(card: card, by: .init(workspaceID: "w", agentUUID: "a"), id: "1", at: 0)
+        XCTAssertEqual(SetupAsk(kept, inSpace: "acme"), asked)
+    }
+
+    func testTheCallsShape() throws {
+        func parse(_ arguments: [String: Any]) -> Result<ChangeSetupTool.Call, LeadTools.ArgumentProblem> { ChangeSetupTool.parse(arguments) }
+        for wrong: [String: Any] in [
+            [:], ["settings": [String: Any]()], ["merge_queue": [String: Any](), "settings": ["dayPlan": true]], ["settings": ["dayPlan": true], "note": "x"],
+            ["settings": ["dayPlan": true], "proposed": ["team"]], ["user_steps": ["mars"]], ["user_steps": "github"], ["ask_again": true],
+        ] {
+            if case .success = parse(wrong) { XCTFail("\(wrong)") }
+        }
+        guard case .success(.settings(let ask)) = parse(["settings": ["dayPlan": true], "proposed": ["dayPlan"], "user_steps": ["iphone", "github"]])
+        else { return XCTFail("refused") }
+        XCTAssertEqual(ask.proposed, ["dayPlan"])
+        XCTAssertEqual(ask.steps, [.gitHub, .iPhone])
+        XCTAssertFalse(ask.asksAgain)
     }
 }
