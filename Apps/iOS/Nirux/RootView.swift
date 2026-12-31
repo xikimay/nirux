@@ -72,7 +72,7 @@ struct RootView: View {
             else if case .verifyScreen = phone.stage { phone.cancel() }
             if phase == .background { for list in phone.lists.values { list.notes.finishSaving() } }
         }
-        .onChange(of: phone.stage == .ready ? ringer.tapped : nil, initial: true) { _, tap in
+        .onChange(of: phone.opensRings ? ringer.tapped : nil, initial: true) { _, tap in
             guard let tap else { return }
             if !phone.open(tap.ring) { ringer.tapped = nil }
         }

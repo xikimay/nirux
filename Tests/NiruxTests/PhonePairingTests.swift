@@ -291,6 +291,18 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertEqual(try fixture.open(fixture.launch()).notes.value.text(task.id), "B private")
     }
 
+    func testATappedNotificationWaitsForThePhotoBeingTaken() async throws {
+        defer { fixture.clean() }
+        let (phone, list, _, _) = try await fixture.twoLists()
+        XCTAssertTrue(phone.opensRings)
+        list.setTakingPhoto(true)
+        XCTAssertFalse(phone.opensRings)
+        let read = list.listed
+        list.setTakingPhoto(false)
+        XCTAssertTrue(phone.opensRings)
+        try await waitUntil("list read after the photo") { list.listed > read }
+    }
+
     func testExplicitNotificationKeepsItsOriginDuringASwitchWhileThreadActionsRequireAnActiveList() async throws {
         defer { fixture.clean() }
         let (phone, a, b, task) = try await fixture.twoLists()
