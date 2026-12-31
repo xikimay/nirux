@@ -19,6 +19,27 @@
 # classes, so they meet the load the suite puts on them.
 set -euo pipefail
 
+# The macOS crash report of process $1, started when file $2 was written: what
+# stopped it, and the stack of the thread it stopped on. A trap in C code or in
+# libdispatch prints nothing itself. The report comes up to 30 s after the crash.
+print_crash_report() {
+    local reports="$HOME/Library/Logs/DiagnosticReports" deadline=$((SECONDS + 60)) report
+    while true; do
+        while IFS= read -r report; do
+            # Two JSON values, a header and the report; unreadable while it is written.
+            jq -rs --argjson pid "$1" '.[1] | select(.pid == $pid)
+                | .usedImages as $images | .threads[.faultingThread] as $thread
+                | "Crash report: \(.termination.indicator // .exception.signal), \($thread.queue // $thread.name // "a thread without a name")",
+                  (.asi // {} | to_entries[] | "  \(.key): \(.value | join(" "))"),
+                  ($thread.frames[:40][] | "    \($images[.imageIndex].name)  \(.symbol // .imageOffset | tostring | .[:160])"
+                      + if .sourceLine then "  \(.sourceFile):\(.sourceLine)" else "" end)' "$report" 2>/dev/null || true
+        done < <(find "$reports" -name 'xctest-*.ips' -newer "$2" 2>/dev/null) | grep . && return
+        if [[ $SECONDS -ge $deadline ]]; then break; fi
+        sleep 1
+    done
+    echo "No crash report of process $1 in $reports."
+}
+
 # One class, run by a worker below. xargs, bash and perl are protected
 # binaries, whose launch drops DYLD_* variables: they travel under other
 # names, and perl sets them again, then becomes xctest with an alarm, so a
@@ -33,11 +54,13 @@ if [[ "${1:-}" == --class ]]; then
     fi
     start=$SECONDS
     status=0
+    pid_file="$NIRUX_TESTS_WORK/$class.pid"
     run_xctest() {
         perl -e '$ENV{DYLD_FRAMEWORK_PATH} = $ENV{NIRUX_TESTS_FRAMEWORK_PATH};
         $ENV{DYLD_LIBRARY_PATH} = $ENV{NIRUX_TESTS_LIBRARY_PATH};
+        open my $pid, ">", shift or die "open: $!\n"; print $pid $$; close $pid;
         alarm shift; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n"' \
-            "$NIRUX_TESTS_CLASS_TIMEOUT" "$NIRUX_TESTS_XCTEST" -XCTest "$filter" "$NIRUX_TESTS_BUNDLE"
+            "$pid_file" "$NIRUX_TESTS_CLASS_TIMEOUT" "$NIRUX_TESTS_XCTEST" -XCTest "$filter" "$NIRUX_TESTS_BUNDLE"
     }
     if [[ ${NIRUX_STREAM_TEST_ERRORS:-} == 1 ]]; then
         # xctest writes to the log, not a pipe: a process a test leaves running
@@ -68,6 +91,8 @@ if [[ "${1:-}" == --class ]]; then
     # 128 + SIGALRM.
     if [[ $status -eq 142 ]]; then
         echo "Stopped after ${NIRUX_TESTS_CLASS_TIMEOUT}s." >> "$log"
+    elif [[ $status -gt 128 ]]; then
+        print_crash_report "$(cat "$pid_file")" "$pid_file" >> "$log" 2>&1 || true
     fi
     elapsed=$((SECONDS - start))
     echo "$elapsed $class" >> "$NIRUX_TESTS_WORK/times"
