@@ -7,7 +7,8 @@ struct SetupPhone {
     let id = UUID()
     var isPaired: Bool?
     var problem: String?
-    var isReading = false
+    var reading: Task<Void, Never>?
+    var isReading: Bool { reading != nil }
     /// The Keychain gave no token, and may ask the user for it: read less often.
     var isLocked = false
     /// What the last reading used.
@@ -88,12 +89,19 @@ extension NiruxShellView {
     }
 
     /// `again`: while its card waits, with the same token. The Keychain may ask the user for one: off the main
-    /// thread, and once for a call.
-    func readSetupPhone(again: Bool = false) async {
-        setupPhone.isReading = true
+    /// thread, and one reading for all who want it meanwhile.
+    @discardableResult
+    func readSetupPhone(again: Bool = false) -> Task<Void, Never> {
+        if let reading = setupPhone.reading { return reading }
+        let reading = Task { await takeSetupPhone(again: again) }
+        setupPhone.reading = reading
+        return reading
+    }
+
+    private func takeSetupPhone(again: Bool) async {
         var phone = setupPhone
         let server = Self.currentCloudServer(), kept = again ? phone.access : nil
-        (phone.isReading, phone.isLocked, phone.access) = (false, false, nil)
+        (phone.reading, phone.isLocked, phone.access) = (nil, false, nil)
         defer {
             phone.readAt = Date().timeIntervalSince1970
             // Not when Settings changed the server or its token since.
@@ -128,11 +136,9 @@ extension NiruxShellView {
     private func followSetupAsk(_ ask: Ask, _ card: AskCard?) {
         guard let spaceID = asks.space(of: ask.id) else { return }
         let asked = SetupAsk(ask, ask.lines.filter { ask.no?.contains($0) != true }, inSpace: spaceID)
-        if asked.steps.contains(.iPhone), !setupPhone.isReading,
+        if asked.steps.contains(.iPhone),
            Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval(isLocked: setupPhone.isLocked) {
-            // Now, for the other spaces' cards.
-            setupPhone.isReading = true
-            Task { await readSetupPhone(again: true) }
+            readSetupPhone(again: true)
         }
         // Unread, the file says nothing of what is set.
         if !asked.settings.isEmpty, let problem = SpaceDefaultsStore(spaceID: spaceID)?.load().problem {

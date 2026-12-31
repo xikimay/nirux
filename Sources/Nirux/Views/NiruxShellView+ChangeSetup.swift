@@ -35,7 +35,7 @@ extension NiruxShellView {
         case .failure(let problem): answer(problem.message, true)
         case .success(.settings(let asked)) where asked.steps.contains(.iPhone):
             Task { [weak self] in
-                await self?.readSetupPhone()
+                await self?.readSetupPhone().value
                 guard let self, let (caller, space) = setupCaller(request, answer: answer) else { return }
                 changeSettings(asked, for: request, by: caller, in: space, answer: answer)
             }
