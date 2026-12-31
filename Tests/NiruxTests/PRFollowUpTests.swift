@@ -721,20 +721,24 @@ final class PRFollowUpTests: XCTestCase {
         center.file.url = folder.appendingPathComponent("pr-follow-up.json")
         let url = "https://github.com/acme/widgets/pull/52"
         let round = PRFollowUp.Round(kind: .ci, head: head, typedAt: now - 60, items: ["c1"], agent: "agent-1")
-        @MainActor func typedRound() { center.file.update { $0.pullRequests[url] = PRFollowUp.Entry(rounds: [round], handedFeedback: ["c1"]) } }
+        let ask = ChecksAsk(workspaceID: "task", agentUUID: "agent-1", sessionID: nil, head: head, shownHead: nil, askedAt: now - 120)
+        @MainActor func typedRound() {
+            center.file.update { $0.pullRequests[url] = PRFollowUp.Entry(rounds: [round], handedFeedback: ["c1"], asks: [ask]) }
+        }
         let failed = facts(try pullRequest(rollup: red))
 
         typedRound()
         center.noteTyped(.sent, round: round, url: url, now: now)
         XCTAssertNil(center.file.value.pullRequests[url]?.rounds.last?.endedAt, "typed whole: its turn is the round's")
 
-        for outcome: NiruxShellView.TypedMessage in [.inPrompt(why: "someone typed meanwhile"), .cut] {
+        for outcome: NiruxShellView.TypedMessage in [.inPrompt(why: "someone typed meanwhile"), .cut, .userPressedEnter] {
             typedRound()
             center.noteTyped(outcome, round: round, url: url, now: now)
             var entry = try XCTUnwrap(center.file.value.pullRequests[url])
             XCTAssertEqual(entry.rounds.count, 1, "it counts: \(outcome)")
             XCTAssertEqual(entry.handedFeedback, ["c1"], "its items stay handed: \(outcome)")
             XCTAssertNotNil(entry.rounds[0].endedAt, "it holds no other task: \(outcome)")
+            XCTAssertEqual(entry.asks.isEmpty, outcome.isEntered, "one message for one failure: \(outcome)")
             // The failure still there, a later turn ended: the next round goes,
             // no "pushed nothing" for a round Claude never got.
             XCTAssertEqual(typed(PRFollowUp.next(&entry, failed))?.prompt.hasSuffix("round 2 of 3.)"), true, "\(outcome)")

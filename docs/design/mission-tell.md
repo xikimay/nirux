@@ -264,3 +264,30 @@ with `withdraw_tell(message)`; before, it went in all the same.
   place in one save, under a new id, while Nirux hasn't typed it. Not an
   answer the user wrote, nor one a blocking `ask` (Codex, Antigravity) reads
   from the ledger at any moment.
+
+## Enter once the prompt shows the line (2026-12-31)
+
+Probed on Claude Code 2.1.358: while it reads a picture whose path was
+pasted, it drops an Enter. A path alone or among words, typed with its Enter
+in one write, stayed in the prompt each time, recorded as delivered. Every
+line Nirux types into a prompt now goes through `submitPaste`, which #1434
+wrote for the messages from a phone:
+
+- The paste first, then Enter once Claude Code's prompt shows it: 30 to 80 ms
+  after, for a line or for 70. A prompt Nirux can't read gets its Enter a
+  second later.
+- At rest, Enter again each second while the prompt still shows the line, for
+  5 seconds. It is the same Enter for the rest of Nirux: the turn stays that
+  line's, the message is recorded once.
+- Taken: Claude Code's prompt hook ran and the line left the prompt. A skill
+  runs that hook, `/compact` doesn't: after 4 seconds without it, an empty
+  prompt says that the command went. Antigravity says it works, within 20
+  seconds.
+- Nothing says so in time: a toast, and a Mission's sender hears that the line
+  may still be there. Words and an Enter of the user's before Nirux's make the
+  turn theirs: the line may have gone with them, and both hear that instead.
+- **Recorded at the first Enter, as before,** not once taken: Nirux closing in
+  between would type it twice (`Specs/MissionMailbox`,
+  `_Buggy_TypingCrash`). It closing in the second before the next Enter loses
+  the line instead (`_Buggy_WatchCrash`).
+- Codex children don't change: their messages go through its own queue.

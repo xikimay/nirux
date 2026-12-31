@@ -202,7 +202,7 @@ Each read of the pull request or of its feedback, and each turn end, runs
 the decision. When everything but the checkout says go, Nirux reads the
 checkout's HEAD and tracked changes off the main thread, decides again with
 them, and types through the Mission typing path (Enter only when nothing was
-typed meanwhile).
+typed meanwhile, and again while the prompt still shows the line).
 
 - The row: `Auto follow-up 1/3 · failed checks` while a round's turn runs;
   `Needs you · #52 still fails its checks: the automatic round pushed

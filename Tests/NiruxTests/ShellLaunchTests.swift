@@ -114,6 +114,54 @@ final class ShellLaunchTests: XCTestCase {
         waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
     }
 
+    /// As a bash hung up while it starts: it comes to its prompt all the same.
+    func testARestartHangsUpAgainAShellThatMissedIt() throws {
+        XCTAssertEqual(try hangUpsOfARestart(missing: 1), "xx")
+        waitUntil("the agent runs") { self.file("ran") == "ran\n" }
+    }
+
+    /// Another would cut its exit trap short, or start it over. A bash runs it
+    /// in the terminal's modes of its prompt, or of a program that died there.
+    func testARestartLeavesAShellThatIsEndingToEnd() throws {
+        for front in ["startup", "prompt", "program"] {
+            XCTAssertEqual(try hangUpsOfARestart(at: front, missing: 0, endingFor: 3), "x", front)
+        }
+    }
+
+    /// As one whose own trap keeps it open, and would run each time.
+    func testARestartHangsUpAShellThatStaysTwiceInAll() throws {
+        XCTAssertEqual(try hangUpsOfARestart(missing: 2), "xx")
+    }
+
+    /// The hang-ups a stand-in for the shell got until the restart was over: it
+    /// comes to its prompt at each it ignores, then takes `seconds` to end.
+    private func hangUpsOfARestart(at front: String = "startup", missing missed: Int, endingFor seconds: Int = 0) throws -> String {
+        for file in ["hangups", "ready"] { try? FileManager.default.removeItem(at: home.appendingPathComponent(file)) }
+        let column = try column()
+        let shell = #"""
+            use POSIX;
+            my ($home, $front, $missed, $seconds) = @ARGV;
+            my $program = 0;
+            sub note { open(my $file, ">>", "$home/$_[0]"); print $file "x" }
+            sub prompt { my $tty = POSIX::Termios->new; $tty->getattr(0); $tty->setlflag($tty->getlflag & ~ICANON); $tty->setattr(0, TCSANOW) }
+            $SIG{TTOU} = $SIG{CHLD} = "IGNORE";
+            $SIG{HUP} = sub { kill("KILL", $program) if $program; prompt() if $missed-- > 0; note("hangups") };
+            if ($front eq "program" && !($program = fork)) { setpgid(0, 0); tcsetpgrp(0, $$); prompt(); note("ready"); sleep 60; exit }
+            prompt() if $front eq "prompt";
+            note("ready") if !$program;
+            select(undef, undef, undef, 0.1) while $missed >= 0;
+            my $end = time + $seconds;
+            select(undef, undef, undef, 0.1) while time < $end;
+            """#
+        column.runAsShellCommand(
+            "exec /usr/bin/perl -e \(shell.shellQuoted) \(home.path.shellQuoted) \(front) \(missed) \(seconds)", waitingFor: .allDescendants
+        )
+        waitUntil("its shell waits") { self.file("ready") == "x" }
+        column.runAsShellCommand(agent, waitingFor: .allDescendants)
+        waitUntil("the restart is over", timeout: NiruxShellView.exitTimeout + 20) { !column.isRestartingShell }
+        return file("hangups")
+    }
+
     /// A startup that ends the shell says the agent didn't start, and Start
     /// again keeps the setup script, which never ran.
     func testAStartupThatEndsTheShellSaysTheAgentDidNotStart() throws {

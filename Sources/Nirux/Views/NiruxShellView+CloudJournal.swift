@@ -1112,7 +1112,8 @@ extension NiruxShellView {
             Task {
                 settle(await submitPaste(
                     of: words, typedAt: typedAt, to: foreground, in: pty, isMidTurn: false,
-                    until: Date().timeIntervalSince1970 + pty.promptPatience, while: { !workspace.isClosing && canPaste($0, clicked: true) }
+                    while: { !workspace.isClosing && canPaste($0, clicked: true) },
+                    press: { pty.submitPastedPrompt(keepingInFront: foreground.instance, isAgain: $0) }
                 ))
             }
         }
