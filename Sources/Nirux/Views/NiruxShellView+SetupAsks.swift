@@ -140,9 +140,12 @@ extension NiruxShellView {
     /// From the ask alone: a refusal, or what a quit cut short.
     private func setupNews(_ ask: Ask) -> String? {
         guard let spaceID = asks.space(of: ask.id) else { return nil }
-        let titles = SetupAsk(ask, inSpace: spaceID).titles(inSpace: spaceID).joined(separator: "; ")
-        guard !titles.isEmpty else { return nil }
-        return ask.end == .refused
+        let isRefused = ask.end == .refused
+        let stillAsked = isRefused ? nil : (try? askBook(ofSpace: spaceID))?.open.first { $0.subject == ask.subject }
+        let over = SetupAsk(ask, inSpace: spaceID).subtracting(SetupAsk(lines: stillAsked?.lines ?? [], inSpace: spaceID))
+        guard !over.isEmpty else { return nil }
+        let titles = over.titles(inSpace: spaceID).joined(separator: "; ")
+        return isRefused
             ? "The user said Not Now on the setup card to: \(titles). Don’t bring it up again unless they do, then call with ask_again."
             : "The user isn’t asked any more about: \(titles). Nirux quit before you heard what came of it: \(SetupTool.name) says what is set."
     }

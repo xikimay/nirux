@@ -65,10 +65,10 @@ extension NiruxShellView {
         case .success(let asked): change = asked
         }
         let said = [
+            change.already.isEmpty ? nil : ("Set so already: \(change.already.map { $0.line(before) }.joined(separator: "; ")).", false),
             change.changed.isEmpty ? nil : setNow(change, from: before, by: caller, in: space),
             openSetupAsk(SetupAsk(settings: change.asks, steps: asked.steps), for: request, inSpace: space.id, again: asked.asksAgain),
         ].compactMap(\.self)
-        guard !said.isEmpty else { return answer("Nothing to change: it is all set so already.", false) }
         answer(said.map(\.text).joined(separator: "\n\n"), said.contains(where: \.isError))
     }
 

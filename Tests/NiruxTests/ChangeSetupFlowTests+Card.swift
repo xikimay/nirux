@@ -34,13 +34,17 @@ extension ChangeSetupFlowTests {
             shell.changeSpaceDefaults(spaceID: lead.space) { ($0.prFollowUp, $0.leadDailyPass) = (false, false) }
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.generateTaskNames = false })
             let asked = try change([
-                "settings": ["showCatchUp": false, "generateTaskNames": true, "leadStartsMergeQueue": true, "prFollowUp": true, "leadDailyPass": true],
+                "settings": [
+                    "showCatchUp": false, "generateTaskNames": true, "leadStartsMergeQueue": true, "prFollowUp": true, "leadDailyPass": true,
+                    "warnQuotaForecast": true,
+                ],
                 "proposed": ["prFollowUp", "leadDailyPass"],
             ], from: task, harness)
             XCTAssertFalse(asked.isError, asked.text)
             XCTAssertTrue(asked.text.contains("- Show finished turns after 15 minutes away: off (Settings › Notifications)"), asked.text)
             XCTAssertTrue(asked.text.contains("- Allow Lead to start the merge queue: on"), asked.text)
-            XCTAssertTrue(asked.text.contains("End your turn"), asked.text)
+            XCTAssertTrue(asked.text.hasPrefix("Set so already: Warn before and at Claude or Codex usage limits: on."), asked.text)
+            XCTAssertTrue(asked.text.contains("End your turn: their answer comes here"), asked.text)
             XCTAssertFalse(shell.catchUpEnabled)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
             XCTAssertNotEqual(Persistence.load()?.settings?.generateTaskNames, true)
@@ -128,6 +132,11 @@ extension ChangeSetupFlowTests {
             try answer(.yes, shell)
             XCTAssertTrue(shell.spaceDefaults(lead.space).plansTheDay)
             XCTAssertTrue(news(shell).last?.contains("Still theirs to do, on a card: Sign in to GitHub; Pair your iPhone.") == true, "\(news(shell))")
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["step:github", "step:iphone"])
+            (shell.asks.books, shell.asks.news, shell.pendingLeadNotices) = ([:], [:], [])
+            shell.followAsks()
+            XCTAssertEqual(news(shell).count, 1, "Nirux quit before the agent heard")
+            XCTAssertTrue(news(shell).last?.contains("isn’t asked any more about: Day plan (preview): on. ") == true, "\(news(shell))")
             XCTAssertEqual(try card(shell).lines.map(\.id), ["step:github", "step:iphone"])
 
             let view = try harness.openAskCard()

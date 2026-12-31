@@ -106,6 +106,7 @@ extension SetupSetting {
     struct Change {
         let values: Values
         let changed: [SetupSetting]
+        let already: [SetupSetting]
         /// Left for the user's click.
         let asks: [SetupAsk.Setting]
     }
@@ -120,7 +121,7 @@ extension SetupSetting {
         _ asked: [String: Any], proposed: Set<String> = [], to values: Values, inSpace spaceID: String
     ) -> Result<Change, LeadTools.ArgumentProblem> {
         let known = named(inSpace: spaceID)
-        var (after, changed, asks, refusals) = (values, [SetupSetting](), [SetupAsk.Setting](), [String]())
+        var (after, changed, already, asks, refusals) = (values, [SetupSetting](), [SetupSetting](), [SetupAsk.Setting](), [String]())
         for (name, json) in asked.sorted(by: { $0.key < $1.key }) {
             guard let setting = known[name] else {
                 refusals.append("\(name) isn't a setting this tool changes: read_setup lists them. The user changes the others in Nirux's Settings.")
@@ -134,8 +135,9 @@ extension SetupSetting {
                 refusals.append("\(name) does nothing while \(other) is on: turning that one off is the user's click.")
                 continue
             }
-            guard value != setting.value(values) else { continue }
-            if setting.allows(value, values), !proposed.contains(name) {
+            if value == setting.value(values) {
+                already.append(setting)
+            } else if setting.allows(value, values), !proposed.contains(name) {
                 setting.set(value, &after)
                 changed.append(setting)
             } else if setting.isAskable(value) {
@@ -148,7 +150,7 @@ extension SetupSetting {
             return .failure(.init(message: "Nothing was changed.\n" + refusals.map { "- " + $0 }.joined(separator: "\n")
                 + "\nSay to the user what each click gives. Never write Nirux's files in its place."))
         }
-        return .success(Change(values: after, changed: changed, asks: asks))
+        return .success(Change(values: after, changed: changed, already: already, asks: asks))
     }
 
     /// For read_setup: what may still change, one a line.
