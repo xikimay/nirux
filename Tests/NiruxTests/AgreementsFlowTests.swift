@@ -47,6 +47,8 @@ final class AgreementsFlowTests: XCTestCase {
             try UIFlowHarness.git(["remote", "add", "origin", "https://github.com/acme/widgets.git"], at: harness.repo)
             harness.shell.addWorkspace(title: "Lamp", cwd: harness.repo)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Lamp" })
+            // As a launch does, and before #12 was opened: the list leaves out what is older than the log.
+            AgreementLog.shared.begin(spaceIDs: [task.profileID], at: Date().timeIntervalSince1970 - 3600)
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
             let context = GitContext(branch: "feat/lamp", identity: GitIdentity(repositoryRoot: harness.repo, head: Self.head))
@@ -170,6 +172,12 @@ final class AgreementsFlowTests: XCTestCase {
         try withQuestion { asked in
             let uuid = try XCTUnwrap(asked.task.columns.first?.agentUUID)
             let question = try XCTUnwrap(asked.pty.agentQuestion(foreground: asked.pty.foregroundProcess(snapshot: asked.harness.shownReading())))
+            // A click is refused while its terminal prints, as a slow shell still may.
+            asked.harness.waitUntil("Claude could take the answer") {
+                asked.pty.acceptsQuickAnswer(
+                    to: question.since, foreground: asked.pty.foregroundProcess(snapshot: asked.harness.shownReading())
+                )
+            }
             XCTAssertTrue(asked.harness.shell.answerTurnQuestion(agentUUID: uuid, turnEndedAt: question.since, answer: "yes"))
             XCTAssertTrue(try asked.verdict().hasPrefix("You agreed "))
         }
@@ -179,7 +187,7 @@ final class AgreementsFlowTests: XCTestCase {
         try withQuestion { asked in
             asked.pty.sendRaw("\u{1B}[200~[Nirux Mission] yes\u{1B}[201~\r", typedByNirux: true)
             asked.pty.sendRaw("\r", typedByNirux: true)
-            XCTAssertFalse(try asked.verdict().hasPrefix("You "))
+            XCTAssertTrue(try asked.verdict().hasPrefix("No agreement found · "))
         }
     }
 
