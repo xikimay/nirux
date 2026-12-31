@@ -926,6 +926,7 @@ extension NiruxApp {
         let alerts = settings.alertOnlyWhenClaudeAsks == old.alertOnlyWhenClaudeAsks ? nil : settings.alertOnlyWhenClaudeAsks
         let status = settings.showTurnStatus == old.showTurnStatus ? nil : settings.showTurnStatus
         if alerts != nil || status != nil { applyTurnReading(alerts: alerts, status: status) }
+        if settings.triageCIFailures, !old.triageCIFailures { Self.prepareCITriageModel() }
 
         for (checkbox, isOn) in [
             (settingsAnimationsCheckbox, settings.animatesInterface), (settingsNoFlickerCheckbox, settings.claudeNoFlicker != false),

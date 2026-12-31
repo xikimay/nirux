@@ -167,8 +167,10 @@ extension ChangeSetupFlowTests {
             let server = "https://cloud.example.com"
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = server })
             let devices = OSAllocatedUnfairLock(initialState: "[]")
+            let reads = OSAllocatedUnfairLock(initialState: 0)
             shell.sideEffects.cloudToken = { _ in
                 XCTAssertFalse(Thread.isMainThread, "the Keychain may ask the user first")
+                reads.withLock { $0 += 1 }
                 return .init(clientID: "test", clientSecret: "test")
             }
             shell.sideEffects.cloudTransport = { request in
@@ -177,6 +179,17 @@ extension ChangeSetupFlowTests {
             }
             XCTAssertFalse(try change(["user_steps": ["iphone"]], from: task, harness).isError)
             XCTAssertEqual(try card(shell).lines.map(\.button), ["Pair iPhone…"])
+            shell.setupPhone.readAt = nil
+            shell.followAsks()
+            harness.waitUntil("the phones read again") { shell.setupPhone.readAt != nil }
+            XCTAssertEqual(reads.withLock { $0 }, 1, "the Keychain once, however long the card waits")
+            let token = shell.sideEffects.cloudToken
+            shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadNoPermission) }
+            XCTAssertTrue(try change(["user_steps": ["iphone"]], from: task, harness).isError)
+            shell.setupPhone.readAt = nil
+            shell.followAsks()
+            XCTAssertFalse(shell.setupPhone.isReading, "a no from the Keychain holds until the next call")
+            shell.sideEffects.cloudToken = token
             devices.withLock {
                 $0 = #"[{"id": "dev_0123456789", "state": "approved", "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:05:00Z"}]"#
             }
@@ -232,6 +245,21 @@ extension ChangeSetupFlowTests {
             let heard = try XCTUnwrap(news(shell).last)
             XCTAssertTrue(heard.contains("Nirux set: Day plan (preview): on; "), heard)
             XCTAssertTrue(heard.contains("isn’t set: ") && heard.contains("the Keychain refused the right you gave"), heard)
+        }
+    }
+
+    /// Torn meanwhile, the space's file isn't replaced by a click, and what stands in for it answers no card.
+    func testATornFileKeepsTheCardAndIsKept() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            _ = try change(["settings": ["leadStartsTasks": false]], from: task, harness)
+            let file = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)).fileURL
+            try Data("{".utf8).write(to: file)
+            shell.followAsks()
+            XCTAssertEqual(try card(shell).lines.map(\.id), ["leadStartsTasks=false"])
+            try answer(.yes, shell)
+            XCTAssertEqual(try Data(contentsOf: file), Data("{".utf8))
+            XCTAssertTrue(news(shell).last?.contains("but nothing is set: defaults.json can’t be read") == true, "\(news(shell))")
         }
     }
 

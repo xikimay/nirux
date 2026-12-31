@@ -6,6 +6,10 @@ import AppKit
 struct SetupPhone {
     var isPaired: Bool?
     var isReading = false
+    /// The Keychain gave no token: not asked again before the next call.
+    var isLocked = false
+    /// What the last reading worked with.
+    var access: (server: URL, token: NiruxCloud.ServiceToken)?
     var readAt: TimeInterval?
 }
 
@@ -69,16 +73,25 @@ extension NiruxShellView {
         )
     }
 
-    func readSetupPhone() async {
-        setupPhone.isReading = true
+    /// `again`: while its card waits, with the token that worked. The Keychain may ask the user for one: off the main
+    /// thread, and once for a call.
+    func readSetupPhone(again: Bool = false) async {
+        let server = Self.currentCloudServer(), kept = again ? setupPhone.access : nil
+        (setupPhone.isReading, setupPhone.isLocked, setupPhone.access) = (true, false, nil)
         defer { (setupPhone.isReading, setupPhone.readAt) = (false, Date().timeIntervalSince1970) }
+        guard let server else { return setupPhone.isPaired = false }
+        var token = kept.flatMap { $0.server == server ? $0.token : nil }
         do {
-            // The Keychain may ask the user first: never on the main thread.
-            guard let server = Self.currentCloudServer(),
-                  let token = try await Task.detached(operation: { [read = sideEffects.cloudToken] in try read(server) }).value
-            else { return setupPhone.isPaired = false }
+            if token == nil { token = try await Task.detached(operation: { [read = sideEffects.cloudToken] in try read(server) }).value }
+        } catch {
+            (setupPhone.isPaired, setupPhone.isLocked) = (nil, true)
+            return NiruxDebugLog.log("Setup: no token to read the paired phones: \(error)")
+        }
+        guard let token else { return setupPhone.isPaired = false }
+        do {
             let client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
             setupPhone.isPaired = !Self.leadPhones(try await client.devices()).isEmpty
+            setupPhone.access = (server, token)
         } catch {
             setupPhone.isPaired = nil
             NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
@@ -91,9 +104,11 @@ extension NiruxShellView {
     private func followSetupAsk(_ ask: Ask, _ card: AskCard?) {
         guard let spaceID = asks.space(of: ask.id) else { return }
         let asked = SetupAsk(ask, ask.lines.filter { ask.no?.contains($0) != true }, inSpace: spaceID)
-        if asked.steps.contains(.iPhone), !setupPhone.isReading, Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval {
-            Task { await readSetupPhone() }
+        if asked.steps.contains(.iPhone), !setupPhone.isReading, !setupPhone.isLocked, Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval {
+            Task { await readSetupPhone(again: true) }
         }
+        // Unread, the file says nothing of what is set.
+        guard asked.settings.isEmpty || SpaceDefaultsStore(spaceID: spaceID)?.load().problem == nil else { return }
         let state = setupState(ofSpace: spaceID, for: asked.steps), left = asked.left(in: state, ofSpace: spaceID)
         let done = asked.subtracting(left).titles(inSpace: spaceID).joined(separator: "; ")
         guard !left.isEmpty else {
@@ -127,13 +142,14 @@ extension NiruxShellView {
         let ticked = SetupAsk(ask, ask.yes ?? [], inSpace: spaceID), all = SetupAsk(ask, inSpace: spaceID)
         let known = SetupSetting.named(inSpace: spaceID), before = setupValues(ofSpace: spaceID)
         func setting(_ asked: [SetupAsk.Setting]) -> SetupSetting.Values { asked.reduce(into: before) { known[$1.name]?.set($1.value, &$0) } }
-        let wanted = setting(ticked.settings), idle = ticked.settings.filter { known[$0.name]?.idles(wanted) != nil }
-        let agreed = ticked.settings.filter { !idle.contains($0) }, after = setting(agreed)
+        let unread = SpaceDefaultsStore(spaceID: spaceID)?.load().problem, able = unread == nil ? ticked.settings : []
+        let wanted = setting(able), idle = able.filter { known[$0.name]?.idles(wanted) != nil }
+        let agreed = able.filter { !idle.contains($0) }, after = setting(agreed)
         let (saved, stopped) = save(agreed.compactMap { known[$0.name] }, from: after, inSpace: spaceID)
         let alone = idle.compactMap { asked in
             known[asked.name].flatMap { setting in setting.idles(wanted).map { "“\(setting.title)” \($0)." } }
         }
-        let problem = (alone + [stopped].compactMap(\.self)).joined(separator: " ")
+        let problem = (alone + [ticked.settings.isEmpty ? nil : unread, stopped].compactMap(\.self)).joined(separator: " ")
         if !saved.isEmpty {
             if let row = askPlace(of: ask.asker, inSpace: spaceID)?.workspace {
                 note(saved, before: before, after: after, inSpace: spaceID, by: row)
@@ -146,13 +162,14 @@ extension NiruxShellView {
         let steps = SetupAsk(steps: all.steps), stepTitles = steps.titles(inSpace: spaceID).joined(separator: "; ")
         // The Lead brings its team, unticked or not.
         let unticked = SetupAsk(settings: all.settings).subtracting(ticked)
-        let leftOut = unticked.left(in: SetupAsk.State(values: setupValues(ofSpace: spaceID)), ofSpace: spaceID)
+        let leftOut = unread == nil ? unticked.left(in: SetupAsk.State(values: setupValues(ofSpace: spaceID)), ofSpace: spaceID) : unticked
         let brought = unticked.subtracting(leftOut).settings.map(\.line)
         if !brought.isEmpty { forgetRefusals(of: brought, in: ask.subject, inSpace: spaceID) }
         func news(stepsWait: Bool) -> String {
             [
                 saved.isEmpty ? nil : "The user agreed on the card, and Nirux set: \(saved.map { $0.line(after) }.joined(separator: "; ")).",
-                problem.isEmpty ? nil : "The rest of what they agreed to isn’t set: \(problem)",
+                problem.isEmpty ? nil : saved.isEmpty ? "The user agreed on the card, but nothing is set: \(problem)"
+                    : "The rest of what they agreed to isn’t set: \(problem)",
                 leftOut.isEmpty ? nil : "They left out: \(leftOut.titles(inSpace: spaceID).joined(separator: "; ")). Don’t bring it up again unless they do.",
                 steps.isEmpty ? nil : stepsWait ? "Still theirs to do, on a card: \(stepTitles). A line comes once it is done."
                     : "Still theirs to do, but Nirux couldn’t keep a card for it: \(stepTitles).",

@@ -63,7 +63,7 @@ struct GivenRights: Codable, Equatable, Sendable {
 
     /// Without those a space's file no longer has, or a space no longer there: back in it, they would be the file's word again.
     func keeping(_ files: [String: SpaceDefaults?]) -> GivenRights {
-        let left = Set(spaces.keys).subtracting(files.keys).reduce(self) { $0.forgetting(space: $1) }
+        let left = unread.union(spaces.keys).subtracting(files.keys).reduce(self) { $0.forgetting(space: $1) }
         return files.reduce(left) { rights, file in
             guard let held = file.value?.mergeRights else { return rights }
             return rights.setting(unread.contains(file.key) ? held : held.intersection(given(inSpace: file.key)), inSpace: file.key)

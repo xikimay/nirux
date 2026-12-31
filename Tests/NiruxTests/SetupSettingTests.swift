@@ -70,6 +70,7 @@ final class SetupSettingTests: XCTestCase {
         let alone = values { $0.space.team = false }
         XCTAssertTrue(refusal(["dayPlan": true], to: alone)?.contains("dayPlan does nothing without “Lead and team”") == true)
         XCTAssertEqual(try asks(["dayPlan": true, "lead": true], to: alone).count, 2)
+        XCTAssertEqual(try asks(["leadStartsTasks": false, "reviewChecklist": false], to: alone).count, 2, "tasks follow these without a Lead")
     }
 
     func testAModeOnlyGoesToOneThatAsksMore() throws {

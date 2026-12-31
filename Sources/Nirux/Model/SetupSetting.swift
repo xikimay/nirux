@@ -88,7 +88,7 @@ struct SetupSetting {
 
     /// The setting it does nothing without, while that one is off.
     func needs(_ values: Values) -> String? {
-        place == .lead && !isStaffing && !values.space.hasTeam ? Self.teamTitle : needsToo(values)
+        place == .lead && !isStaffing && !Self.followedByTasks.contains(name) && !values.space.hasTeam ? Self.teamTitle : needsToo(values)
     }
 
     /// Why it would do nothing, in words to follow its name.
@@ -294,6 +294,8 @@ extension SetupSetting {
     }
 
     private static let teamTitle = "Lead and team"
+    /// The Lead's settings that count without one.
+    private static let followedByTasks = [SpaceDefaults.CodingKeys.leadStartsTasks, .reviewChecklist].map(\.rawValue)
     /// The Lead at work, which no file holds.
     static let leadName = "lead"
 

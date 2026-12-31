@@ -70,6 +70,10 @@ final class GivenRightsTests: XCTestCase {
         XCTAssertEqual(next.given(inSpace: "torn"), [.tasksQueue])
         XCTAssertEqual(next.given(inSpace: "plain"), [])
         XCTAssertEqual(try record.store.take(["acme": SpaceDefaults()]).given(inSpace: "acme"), [], "once")
+
+        try record.store.save(first)
+        _ = try record.store.take(["torn": nil])
+        XCTAssertEqual(try record.store.take(["acme": given]).given(inSpace: "acme"), [], "a space that went away isn't waited for")
     }
 
     func testEachSpaceHasItsOwn() {
