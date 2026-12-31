@@ -190,6 +190,15 @@ extension NiruxShellView {
         typeLeadNotices()
     }
 
+    /// The space is deleted: those that asked wait for an answer that can't come.
+    func dropAsks(ofSpace spaceID: String) {
+        for ask in asks.books[spaceID]?.open ?? [] {
+            asks.toldWaiting.remove(ask.id)
+            tellAskWaits(ask, saying: "The user deleted the space, and with it the card that waited for them: they agreed to nothing on it.")
+        }
+        asks.books[spaceID] = nil
+    }
+
     /// Nil while nobody is there to read it.
     private func askNotice(_ news: String, id: String, of ask: Ask, inSpace spaceID: String, at now: TimeInterval) -> LeadNotice? {
         let asker = liveColumn { $0.agentUUID == ask.asker.agentUUID }.map {

@@ -169,7 +169,7 @@ extension SetupSetting {
         .word(CodexLaunchMode.fullAccess.rawValue), .word(AgyLaunchMode.bypassPermissions.rawValue),
     ]
 
-    /// Empty when the title says it all.
+    /// With its value: a narrow card cuts the end of a long title.
     func gives(_ value: Value, _ values: Values) -> String {
         if let agent = Self.modes[name] { return "New \(agent) sessions here start in \(label(value))." }
         return switch (name, value) {
@@ -219,7 +219,7 @@ extension SetupSetting {
             "Nirux keeps a copy of each conversation started here for a year, on this Mac. Claude Code deletes them after 30 days."
         case (Key.taskBudget.rawValue, .number(0)): "A task no longer warns, whatever it spends."
         case (Key.taskBudget.rawValue, _): "What a task may spend in 7 days before its row warns and its pull request’s follow-ups wait."
-        default: ""
+        default: "Sets it to \(label(value))."
         }
     }
 

@@ -58,6 +58,16 @@ final class GivenRightsTests: XCTestCase {
         XCTAssertEqual(try record.store.load(), next)
     }
 
+    /// The other spaces' rights stay the user's.
+    func testWhatCantBeDroppedFromTheRecordTakesNothingElse() throws {
+        let record = Record()
+        _ = try record.store.take(["acme": given, "plain": given])
+        record.takesWrites = false
+        let next = try record.store.take(["acme": given, "plain": SpaceDefaults()])
+        XCTAssertEqual(next.given(inSpace: "acme"), given.mergeRights)
+        XCTAssertEqual(next.given(inSpace: "plain"), [])
+    }
+
     /// Unreadable at the update, a space's file is trusted once it reads, and the click that comes first decides in its place.
     func testAFileTheUpdateCouldntReadIsTrustedOnceItCan() throws {
         let record = Record()

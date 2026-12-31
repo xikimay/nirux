@@ -137,7 +137,7 @@ final class SetupSettingTests: XCTestCase {
         let some = values { ($0.app.claudeLaunchMode, $0.app.codexLaunchMode, $0.app.agyLaunchMode, $0.space.taskBudget) = (.plan, .readOnly, .plan, 0) }
         for setting in SetupSetting.all(inSpace: "acme") {
             for value in setting.choices where !setting.allows(value, some) && setting.isAskable(value) {
-                XCTAssertFalse(setting.gives(value, some).isEmpty, setting.line(value))
+                XCTAssertFalse(setting.gives(value, some).hasPrefix("Sets it to"), setting.line(value))
             }
         }
     }

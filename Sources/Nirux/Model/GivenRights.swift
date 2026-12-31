@@ -116,8 +116,14 @@ struct GivenRights: Codable, Equatable, Sendable {
 
         /// The record, given what the spaces' files hold: the first one trusts them.
         func take(_ files: [String: SpaceDefaults?]) throws -> GivenRights {
-            let record = try load(), rights = record?.keeping(files) ?? GivenRights(trusting: files)
-            if rights != record { try save(rights) }
+            guard let record = try load() else {
+                let rights = GivenRights(trusting: files)
+                try save(rights)
+                return rights
+            }
+            let rights = record.keeping(files)
+            // Not written, it is dropped again at the next launch.
+            if rights != record, (try? save(rights)) == nil { NiruxDebugLog.log("GivenRights: could not write what the files lost") }
             return rights
         }
 

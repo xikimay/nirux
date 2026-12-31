@@ -22,6 +22,7 @@ extension NiruxShellView {
             // Its question to a user who is away must stop nothing else.
             guard case .success = await Task.detached(operation: { Result { try rightsStore.load() } }).value else { return }
             _ = try? self?.rightsRecord()
+            self?.refreshSpaceSettingsLead()
         }
     }
 

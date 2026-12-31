@@ -132,6 +132,9 @@ extension ChangeSetupFlowTests {
             for agent in [elsewhere, task] {
                 XCTAssertFalse(try change(["settings": ["generateTaskNames": true]], from: agent, harness).isError, "their last word was a yes")
             }
+            XCTAssertTrue(shell.deleteSpace(profileID: tools))
+            let last = try XCTUnwrap(shell.pendingLeadNotices.last)
+            XCTAssertTrue(last.workspaceID == workspace.id && last.text.contains("The user deleted the space"), last.text)
         }
     }
 
@@ -590,8 +593,12 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
             shell.showSpaceSettings(profileID: lead.space, tab: .lead)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
-            (shell.givenRights, shell.rightsReadAt) = (nil, .now - 601)
+            shell.givenRights = nil
+            shell.refreshSpaceSettingsLead()
+            XCTAssertNotNil(shell.spaceSettings?.lead.model.uncountedRights)
+            shell.rightsReadAt = .now - 601
             harness.waitUntil("or who needs one, ten minutes later") { shell.mergeRights(inSpace: lead.space) == [.leadStartsQueue] }
+            harness.waitUntil("as Space Settings says") { shell.spaceSettings?.lead.model.uncountedRights == nil }
 
             // Refused, then allowed, during one click: it may not write what it couldn't read.
             let record = harness.root + "/rights/given-rights.json"
