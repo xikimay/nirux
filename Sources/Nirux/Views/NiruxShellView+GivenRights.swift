@@ -8,7 +8,11 @@ extension NiruxShellView {
         counted(SpaceDefaultsStore.defaults(forSpace: spaceID), inSpace: spaceID)
     }
 
-    func mergeRights(inSpace spaceID: String) -> Set<MergeRight> { spaceDefaults(spaceID).mergeRights }
+    /// Reads the record again first, once a minute, while it couldn't be.
+    func mergeRights(inSpace spaceID: String) -> Set<MergeRight> {
+        if givenRights == nil, Date().timeIntervalSince(rightsReadAt) >= 60 { _ = try? rightsRecord() }
+        return spaceDefaults(spaceID).mergeRights
+    }
 
     func counted(_ defaults: SpaceDefaults, inSpace spaceID: String) -> SpaceDefaults {
         (givenRights ?? GivenRights()).counted(defaults, inSpace: spaceID)
@@ -38,6 +42,7 @@ extension NiruxShellView {
     /// The record, read or written again while it, or a space's file it is to trust, couldn't be.
     func rightsRecord() throws -> GivenRights {
         guard let known = givenRights else {
+            rightsReadAt = Date()
             let rights = try rightsStore.take()
             (givenRights, storedRights) = (rights, rights)
             return rights

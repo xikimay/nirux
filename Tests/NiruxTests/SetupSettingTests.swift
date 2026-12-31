@@ -165,6 +165,24 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertEqual(auto.card(state, inSpace: "acme").lines.first?.warnings, ["Commands that Claude Code finds safe run without asking you."])
     }
 
+    func testCodexInItsSandboxAsksNothing() throws {
+        let mode = try XCTUnwrap(SetupSetting.named(inSpace: "acme")["codexLaunchMode"])
+        XCTAssertEqual(mode.warnings(.word("workspaceWrite"), values()), ["Commands run in Codex’s sandbox without asking you."])
+        XCTAssertEqual(mode.warnings(.word("readOnly"), values()), [])
+    }
+
+    /// Given before the team or the Lead went, the right to merge is still there.
+    func testTheTeamAndTheLeadSayThatMergesComeBack() throws {
+        let known = SetupSetting.named(inSpace: "acme"), again = "What you allowed to merge without asking you counts again."
+        let team = try XCTUnwrap(known["team"]), lead = try XCTUnwrap(known["lead"])
+        let alone = values { ($0.space.team, $0.space.tasksQueuePullRequests) = (false, true) }
+        XCTAssertEqual(team.warnings(.flag(true), alone), [again])
+        XCTAssertEqual(lead.warnings(.flag(true), alone).last, again)
+        XCTAssertNotEqual(lead.warnings(.flag(true), values { $0.space.tasksQueuePullRequests = true }).last, again, "with a team it counts already")
+        XCTAssertEqual(lead.warnings(.flag(true), values { $0.space.leadStartsMergeQueue = true }).last, again)
+        XCTAssertEqual(team.warnings(.flag(true), values { $0.space.team = false }), [])
+    }
+
     /// Left on when the user turned the first switch off, it comes back with it.
     func testTheMergeRightSaysThatTheReviewIsSkippedToo() throws {
         let queue = try XCTUnwrap(SetupSetting.named(inSpace: "acme")["leadStartsMergeQueue"])

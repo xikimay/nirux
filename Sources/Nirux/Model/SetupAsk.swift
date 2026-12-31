@@ -233,15 +233,19 @@ extension SetupSetting {
         if let agent = Self.modes[name] {
             return isNeverTicked(value) ? ["Commands run without asking you."]
                 : value == .word("default") ? ["\(agent)’s own configuration decides, and may run commands without asking you."]
-                : value == .word("auto") ? ["Commands that \(agent) finds safe run without asking you."] : []
+                : value == .word("auto") ? ["Commands that \(agent) finds safe run without asking you."]
+                : value == .word(CodexLaunchMode.workspaceWrite.rawValue) ? ["Commands run in \(agent)’s sandbox without asking you."] : []
         }
         guard value != .flag(false) else {
             return name == Key.claudeDeniesIrreversible.rawValue ? ["What such a command loses or gives away can’t be undone."]
                 : name == Key.claudeSandbox.rawValue ? ["Commands can then use the network and write outside their folder."] : []
         }
+        let kept = values.space.mergeRights.intersection(values.space.hasTeam ? [.leadStartsQueue] : MergeRight.allCases)
+        let back = kept.isEmpty ? [] : ["What you allowed to merge without asking you counts again."]
         return switch name {
+        case Key.team.rawValue: back
         case "alertOnlyWhenClaudeAsks", "showTurnStatus", "triageCIFailures", "generateTaskNames": ["Uses your Claude plan."]
-        case Self.leadName: ["It starts now, on your \(values.space.preferredLeadAgent.productName) plan."]
+        case Self.leadName: ["It starts now, on your \(values.space.preferredLeadAgent.productName) plan."] + back
         case Key.leadStartsTasks.rawValue: ["Each task uses its agent’s plan."]
         case Key.leadStartsMergeQueue.rawValue where values.space.leadStartsMergeQueueWithoutLocalReview == true:
             ["A merge can’t be taken back.", "“Allow without local code review” is on: the Lead merges without one."]

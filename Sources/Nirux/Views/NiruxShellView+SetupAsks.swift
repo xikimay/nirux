@@ -67,13 +67,12 @@ extension NiruxShellView {
         }
     }
 
-    /// The user's last word on them was a no, on the setup card of any space.
+    /// The user said no to them on the setup card of any space.
     private func refusedEverywhere(_ lines: [String]) -> AskOutcome? {
         let now = Date().timeIntervalSince1970
         let books = workspaceStore.profiles.compactMap { space in (try? askBook(ofSpace: space.id)).map { (space.id, $0) } }
         let refused: [(line: String, at: TimeInterval)] = lines.compactMap { line in
-            let words = books.compactMap { id, book in book.lastWord(on: line, in: .init(kind: SetupAsk.kind, scope: id), at: now) }
-            return words.max { $0.at < $1.at }.flatMap { $0.isNo ? (line, $0.at) : nil }
+            books.compactMap { id, book in book.refusal(of: line, in: .init(kind: SetupAsk.kind, scope: id), at: now) }.max().map { (line, $0) }
         }
         return refused.map(\.at).max().map { .refused(lines: refused.map(\.line), at: $0) }
     }
@@ -182,6 +181,10 @@ extension NiruxShellView {
             known[asked.name].flatMap { setting in setting.idles(asked.value, wanted).map { "“\(setting.title)” \($0)." } }
         }
         let problem = (alone + [ticked.settings.isEmpty ? nil : unread, stopped].compactMap(\.self)).joined(separator: " ")
+        let everywhere = SetupAsk(settings: agreed).everywhere(inSpace: spaceID)
+        for other in workspaceStore.profiles.map(\.id) where other != spaceID && !everywhere.isEmpty {
+            forgetRefusals(of: everywhere, in: .init(kind: SetupAsk.kind, scope: other), inSpace: other)
+        }
         if !saved.isEmpty {
             if let row = askPlace(of: ask.asker, inSpace: spaceID)?.workspace {
                 note(saved, before: before, after: after, inSpace: spaceID, by: row)

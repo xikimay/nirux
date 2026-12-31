@@ -128,7 +128,9 @@ extension ChangeSetupFlowTests {
             shell.asks.books[tools]?.asks.last.map { shell.answerAsk($0.id, .yes) }
             XCTAssertEqual(Persistence.load()?.settings?.generateTaskNames, true)
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.generateTaskNames = false })
-            XCTAssertFalse(try change(["settings": ["generateTaskNames": true]], from: elsewhere, harness).isError, "their last word was a yes")
+            for agent in [elsewhere, task] {
+                XCTAssertFalse(try change(["settings": ["generateTaskNames": true]], from: agent, harness).isError, "their last word was a yes")
+            }
         }
     }
 
@@ -584,6 +586,8 @@ extension ChangeSetupFlowTests {
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
             shell.showSpaceSettings(profileID: lead.space, tab: .lead)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
+            (shell.givenRights, shell.rightsReadAt) = (nil, .now - 61)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue], "or who needs one, a minute later")
         }
     }
 

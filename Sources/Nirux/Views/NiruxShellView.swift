@@ -15,6 +15,7 @@ final class NiruxShellView: NSView {
     var givenRights: GivenRights?
     /// The record as last read or written.
     var storedRights: GivenRights?
+    var rightsReadAt = Date()
     var mergeAsks = MergeAsks()
     var inspectingFinishedTasks = false
     /// The user's choice and the window's width (see `SidebarFold`).
