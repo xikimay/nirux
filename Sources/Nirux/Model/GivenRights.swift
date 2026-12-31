@@ -80,9 +80,9 @@ struct GivenRights: Codable, Equatable, Sendable {
     }
 
     /// Where the record is kept.
-    struct Store {
-        let read: () throws -> Data?
-        let write: (Data) throws -> Void
+    struct Store: Sendable {
+        let read: @Sendable () throws -> Data?
+        let write: @Sendable (Data) throws -> Void
 
         /// The installed app's is in the Keychain. Another copy (a debug build, a state folder of its own) uses a file
         /// beside its state, which protects nothing: the Keychain asks before it lets an unsigned build read.

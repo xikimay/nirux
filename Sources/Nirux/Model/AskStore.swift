@@ -197,7 +197,11 @@ struct AskBook: Equatable, Sendable {
         }) {
             return .alreadyAsked(since: same.openedAt)
         }
-        let refused = lines.compactMap { line in refusal(of: line, in: card.subject, at: now).map { (line: line, at: $0) } }
+        // What waits already was asked again since.
+        let waiting = asks.first { $0.subject == card.subject && $0.end == nil }?.lines ?? []
+        let refused = lines.filter { !waiting.contains($0) }.compactMap { line in
+            refusal(of: line, in: card.subject, at: now).map { (line: line, at: $0) }
+        }
         if !again, let at = refused.map(\.at).max() { return .refused(lines: refused.map(\.line), at: at) }
         var card = card
         let before = asks.first { $0.subject == card.subject && $0.end == nil }

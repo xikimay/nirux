@@ -345,7 +345,7 @@ extension NiruxShellView {
     @discardableResult
     func changeSpaceDefaults(spaceID: String, _ change: (inout SpaceDefaults) -> Void) -> SpaceDefaultsStore.SaveError? {
         guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .couldNotWrite("The space’s folder can’t be named.") }
-        let record = try? rightsRecord()
+        let read = Result { try rightsRecord() }, record = try? read.get()
         let loaded = store.load(), before = counted(loaded.defaults, inSpace: spaceID)
         var defaults = before
         change(&defaults)
@@ -356,7 +356,7 @@ extension NiruxShellView {
         var problem: SpaceDefaultsStore.SaveError?
         if loaded.isWritable, record != nil || !changed.isEmpty {
             do {
-                try keepRights(rightsRecord().setting(given, inSpace: spaceID))
+                try keepRights(read.get().setting(given, inSpace: spaceID))
             } catch where !given.isSubset(of: before.mergeRights) {
                 let refused = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
                 showToast(refused.message, tone: .error)

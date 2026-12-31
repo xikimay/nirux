@@ -32,6 +32,17 @@ final class AskBookTests: XCTestCase {
         XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "six", at: 70 + 91 * Self.day), .asked(inPlaceOf: []))
     }
 
+    /// Asked again at the user's word, it stays asked when the agent adds to the card.
+    func testAnOldNoDoesntCloseWhatWaits() {
+        var book = AskBook([])
+        _ = ask(&book, Self.card("dim@1"), id: "one")
+        XCTAssertNotNil(book.answer("one", isYes: false, at: 10))
+        _ = ask(&book, Self.card("dim@1"), id: "two", again: true, at: 20)
+        XCTAssertEqual(ask(&book, Self.card("dim@1", "paint@1"), id: "three", at: 30), .asked(inPlaceOf: []))
+        XCTAssertNotNil(book.answer("three", isYes: false, at: 40))
+        XCTAssertEqual(ask(&book, Self.card("dim@1"), id: "four", at: 50), .refused(lines: ["dim@1"], at: 40))
+    }
+
     func testAnotherCardKeepsTheUsersTicks() {
         var book = AskBook([])
         XCTAssertEqual(ask(&book, Self.card("dim@1", "paint@1"), id: "one"), .asked(inPlaceOf: []))

@@ -11,8 +11,18 @@ extension NiruxShellView {
     /// Tries the record again first while it, or a file it is to trust, couldn't be read: every ten minutes, since the
     /// Keychain may ask the user.
     func mergeRights(inSpace spaceID: String) -> Set<MergeRight> {
-        if givenRights?.unread.isEmpty != true, Date().timeIntervalSince(rightsReadAt) >= 600 { _ = try? rightsRecord() }
+        if givenRights?.unread.isEmpty != true, Date().timeIntervalSince(rightsReadAt) >= 600 { tryRightsAgain() }
         return spaceDefaults(spaceID).mergeRights
+    }
+
+    private func tryRightsAgain() {
+        guard givenRights == nil else { return _ = try? rightsRecord() }
+        rightsReadAt = Date()
+        Task { [weak self, rightsStore] in
+            // Its question to a user who is away must stop nothing else.
+            guard case .success = await Task.detached(operation: { Result { try rightsStore.load() } }).value else { return }
+            _ = try? self?.rightsRecord()
+        }
     }
 
     func counted(_ defaults: SpaceDefaults, inSpace spaceID: String) -> SpaceDefaults {

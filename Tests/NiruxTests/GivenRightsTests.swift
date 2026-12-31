@@ -3,7 +3,7 @@ import XCTest
 
 final class GivenRightsTests: XCTestCase {
     /// A record in memory, as the Keychain's: read and written whole.
-    private final class Record {
+    private final class Record: @unchecked Sendable {
         var data: Data?
         var isLocked = false
         var takesWrites = true

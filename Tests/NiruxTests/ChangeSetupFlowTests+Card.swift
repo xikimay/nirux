@@ -591,7 +591,19 @@ extension ChangeSetupFlowTests {
             shell.showSpaceSettings(profileID: lead.space, tab: .lead)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
             (shell.givenRights, shell.rightsReadAt) = (nil, .now - 601)
-            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue], "or who needs one, ten minutes later")
+            harness.waitUntil("or who needs one, ten minutes later") { shell.mergeRights(inSpace: lead.space) == [.leadStartsQueue] }
+
+            // Refused, then allowed, during one click: it may not write what it couldn't read.
+            let record = harness.root + "/rights/given-rights.json"
+            shell.givenRights = nil
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: record)
+            let problem = shell.changeSpaceDefaults(spaceID: lead.space) {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: record)
+                $0.tasksQueuePullRequests = true
+            }
+            XCTAssertNotNil(problem)
+            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
+            XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [.leadStartsQueue])
         }
     }
 

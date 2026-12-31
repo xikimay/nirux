@@ -35,7 +35,8 @@
 \* be written (no card then: the sheet opens), an ask that can't be asked again
 \* yet after a relaunch (it stays open, and the agent hears why), two subjects
 \* (each has its own open ask), a no in one space to what is for all of Nirux (no
-\* other space asks it).
+\* other space asks it), a no the user goes back on (ask_again), whose card stays
+\* through the agent's next calls.
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
