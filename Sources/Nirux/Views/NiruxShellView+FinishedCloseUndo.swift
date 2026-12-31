@@ -54,6 +54,8 @@ extension NiruxShellView {
     ) -> ClosedFinishedTask? {
         guard let folder = FileStamp(following: task.cwd) else { return nil }
         var saved = persistedWorkspace(task, snapshot: snapshot)
+        // Closing retires it: a restored task starts another.
+        saved.cloudJournal = nil
         let front = task.front.map { column in
             saved.columns.append(persistedColumn(column, in: task, snapshot: snapshot))
             saved.focusedColumnIndex = task.focusedIndex
@@ -65,7 +67,7 @@ extension NiruxShellView {
         return ClosedFinishedTask(saved: saved, files: files, checkout: checkout, front: front, processes: processes)
     }
 
-    func offerFinishedCloseUndo(_ tasks: [ClosedFinishedTask], order: [String]) {
+    func offerFinishedCloseUndo(_ tasks: [ClosedFinishedTask], order: [String], unsent: [UnsentText]) {
         dismissFinishedCloseUndo()
         let panel = ActionBanner()
         let deadline = sideEffects.wallNow().addingTimeInterval(60)
@@ -73,10 +75,11 @@ extension NiruxShellView {
         let message = count == 1 ? "1 task closed" : "\(count) tasks closed"
         finishedCloseUndo = FinishedCloseUndo(tasks: tasks, order: order,
             deadline: deadline, banner: panel)
-        panel.show(message, actions: [.init(title: Self.undoTitle) { [weak self, weak panel] _ in
+        let undo = ActionBanner.Action(title: Self.undoTitle) { [weak self, weak panel] _ in
             guard let self, let panel, self.finishedCloseUndo?.banner === panel else { return }
             self.undoFinishedClose()
-        }])
+        }
+        panel.show(message, actions: [undo, copyAction(unsent)].compactMap(\.self))
         panel.onClose = { [weak self, weak panel] in
             guard let self, let panel, self.finishedCloseUndo?.banner === panel else { return }
             self.dismissFinishedCloseUndo()
@@ -171,7 +174,7 @@ extension NiruxShellView {
                 usedFreshTerminal = true
             }
         }
-        let task = restoreWorkspace(saved, folder: (saved.cwd, false), profileID: workspaceStore.targetProfileID(for: saved.profileID),
+        let task = restoreWorkspace(saved, folder: (saved.cwd, saved.mustVerifyMissionFolder), profileID: workspaceStore.targetProfileID(for: saved.profileID),
             isLead: false, missionChildParents: [:], missionHandoffs: Self.currentMissionHandoffsEnabled(), claims: &claims)
         if let front = record.front, task.bringToFront(task.columns.count - 1) {
             task.front?.rowWidthFraction = front.rowWidth

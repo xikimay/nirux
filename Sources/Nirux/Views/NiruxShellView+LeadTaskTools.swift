@@ -51,11 +51,8 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         // Nirux didn't make an imported task's checkout: it only closes.
         let path = task.mustVerifyMissionFolder || task.isWaitingTask || task.taskFolder != nil || task.isImported ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
-        // A draft, or an open Mission its parent follows, lets it close once merged: GitHub says.
-        let awaitsMerge = path != nil && (followWait(of: task)?.wait.endsWithMerge == true || task.openColumns.contains { column in
-            guard let pty = column.pty, pty.agentHold == .draft else { return false }
-            return pty.runningAgent(snapshot: snapshot) != nil
-        })
+        // An open Mission its parent follows lets it close once merged: GitHub says.
+        let awaitsMerge = path != nil && followWait(of: task)?.wait.endsWithMerge == true
         // Merged as far as this first look goes: GitHub's answer decides (finishLeadClose).
         let folderGone = task.taskFolder.map { !FileManager.default.fileExists(atPath: $0) } == true
         let initialBranch: BranchMerge = awaitsMerge ? .merged : (folderGone ? .folderGone : .unasked)
@@ -79,7 +76,7 @@ extension NiruxShellView {
             }
         }
         guard endFollowedMissions(of: task) else { return answer(Self.closeLedgerError, true) }
-        let closed = Self.naming(userWaits(of: task, snapshot: snapshot), answer)
+        let closed = Self.naming(whatGoes(with: task, snapshot: snapshot), answer)
         if !task.isWaitingTask, let folder = task.taskFolder {
             return closeFolderTask(task, folder: folder, snapshot: snapshot, call: call, answer: closed)
         }
@@ -129,7 +126,7 @@ extension NiruxShellView {
             worktreeCleanupsInFlight.remove(key)
             return answer(Self.closeLedgerError, true)
         }
-        let closed = Self.naming(userWaits(of: task, snapshot: snapshot), answer)
+        let closed = Self.naming(whatGoes(with: task, snapshot: snapshot), answer)
         // What GitHub said of its branch: the messages held until it merges.
         closeMergeWaits(of: task, inspected: inspection, now: Date().timeIntervalSince1970)
         let title = MissionPromptText.quoted(task.title)
@@ -282,15 +279,25 @@ extension NiruxShellView {
         /// Nothing asked: no branch to check (a folder task, a waiting one,
         /// no worktree), or nothing held that a merge would let go.
         case unasked
-        /// Merged: an idle agent's draft, or an open Mission its parent
-        /// follows, doesn't hold it.
+        /// Merged: an open Mission its parent follows doesn't hold it.
         case merged
         /// Its worktree folder is gone: nothing more comes of it there.
         case folderGone
         /// What GitHub said ("PR #12 open"), or what kept it from telling.
         case notMerged(String)
+    }
 
-        var isMerged: Bool { if case .merged = self { true } else { false } }
+    /// What closing a task that isn't at rest ends or drops: the Lead is
+    /// refused on the first, the user is told of each and may go on.
+    struct CloseObstacle {
+        /// What close_task answers.
+        let refusal: String
+        /// The same on the user's own close: what goes, in a few words each.
+        let losses: [String]
+
+        init(refusal: String, losses: [String]) { (self.refusal, self.losses) = (refusal, losses) }
+
+        init(refusal: String, loss: String) { self.init(refusal: refusal, losses: [loss]) }
     }
 
     /// What the task whose agent follows a sub-task still waits for from it.
@@ -316,11 +323,24 @@ extension NiruxShellView {
         if task === activeWorkspace, sideEffects.appIsActive() {
             return "The user has “\(title)” on screen: leave it to them, or ask them to close it."
         }
+        return closeObstacles(of: task, snapshot: snapshot, branch: branch).first?.refusal
+    }
+
+    func closeObstacles(of task: WorkspaceState, snapshot: ProcessSnapshot, branch: BranchMerge) -> [CloseObstacle] {
+        let title = MissionPromptText.quoted(task.title)
+        var found: [CloseObstacle] = []
         if task.mergeWaits.contains(where: { $0.awaited.workspaceID == task.id }) {
-            return "“\(title)” holds your message for after its own pull request merges. Close the task once Nirux sends it."
+            found.append(CloseObstacle(
+                refusal: "“\(title)” holds your message for after its own pull request merges. Close the task once Nirux sends it.",
+                loss: "a message held until its pull request merges won’t be sent"
+            ))
         }
         // A failed read sees no agent at all.
-        guard !snapshot.isEmpty else { return "Nirux couldn't read the running processes: call again in a moment." }
+        if snapshot.isEmpty {
+            found.append(CloseObstacle(
+                refusal: "Nirux couldn't read the running processes: call again in a moment.", loss: "Nirux couldn’t read what runs in it"
+            ))
+        }
         let columns = task.openColumns
         // What its agents hold, as their own state says: one under a
         // launcher (npx) too.
@@ -328,18 +348,31 @@ extension NiruxShellView {
             guard let pty = column.pty, let agent = column.liveAgent(snapshot: snapshot), !agent.isPaused else { continue }
             let foreground = pty.foregroundProcess(snapshot: snapshot)
             let report = foreground?.interactiveAgent == nil ? nil : pty.programStatus(of: foreground)
-            let hold = report?.state == .working ? .working : pty.agentHold
-            let idle = report?.state == .idle || report?.state == .done || agent.status == .idle || pty.agentAttentionReason == .turnFinished
-            if let hold, !(hold == .draft && branch.isMerged && idle),
-               let refusal = Self.closeRefusal(hold, title: title, typed: pty.hasPromptDraft) {
-                return refusal
-            }
-            if agent.status == nil, report == nil {
-                return "Nirux can't tell whether “\(title)”'s \(agent.agent.name) is done: ask the user to close it."
+            switch report?.state == .working ? .working : pty.agentHold {
+            case .working?:
+                found.append(CloseObstacle(
+                    refusal: "“\(title)”'s agent is working: wait for its turn to end, then close it.",
+                    loss: "\(agent.agent.name) stops in the middle of its turn"
+                ))
+            case .verdict?:
+                found.append(CloseObstacle(
+                    refusal: "“\(title)”'s last turn is still being read (it may ask the user something): call again in a moment.",
+                    loss: "\(agent.agent.name)’s last turn is still being read: it may ask you something"
+                ))
+            // What the agent waits on the user for goes with the task, as text typed at its prompt (see `whatGoes`).
+            case .waitsOnUser?, .draft?, nil:
+                guard agent.status == nil, report == nil else { continue }
+                found.append(CloseObstacle(
+                    refusal: "Nirux can't tell whether “\(title)”'s \(agent.agent.name) is done: ask the user to close it.",
+                    loss: "Nirux can’t tell whether \(agent.agent.name) is done"
+                ))
             }
         }
         if let paused = columns.compactMap(\.deferredAgent).first(where: { $0.lastStatus == .working }) {
-            return "“\(title)” hasn't resumed since Nirux restarted, \(paused.lastStatusText ?? ""): leave it to the user."
+            found.append(CloseObstacle(
+                refusal: "“\(title)” hasn't resumed since Nirux restarted, \(paused.lastStatusText ?? ""): leave it to the user.",
+                loss: "\(paused.launch.agent.name) was at work when Nirux restarted and hasn’t resumed"
+            ))
         }
         // A dev server or a test run in front of a terminal of its own (one
         // sent to the background isn't seen).
@@ -349,37 +382,52 @@ extension NiruxShellView {
             // A terminal just opened: its fork bears this app's name until its shell starts.
             return Shell.isShell(name) || name == ProcessInfo.processInfo.processName ? nil : name
         }
-        if let program = programs.first {
-            return "“\(title)” runs \(program) in a terminal: ask the user to close it."
+        found += programs.map { program in
+            CloseObstacle(refusal: "“\(title)” runs \(program) in a terminal: ask the user to close it.", loss: "\(program) stops")
         }
         let store = MissionStore.shared
-        guard store.ensureLoaded() else { return Self.closeLedgerError }
+        if !store.ensureLoaded() {
+            found.append(CloseObstacle(refusal: Self.closeLedgerError, loss: "Nirux couldn’t read its Missions"))
+        }
         let handedOver = columns.contains { column in
             column.agentUUID.flatMap { store.waitingQuestion(childWorkspaceID: task.id, childAgentUUID: $0) }?
                 .event.handedToUserBecause != nil
         }
         if handedOver {
-            return "“\(title)” waits for the user's answer to the question you handed them: close it once they answered."
+            found.append(CloseObstacle(
+                refusal: "“\(title)” waits for the user's answer to the question you handed them: close it once they answered.",
+                loss: "its question to you is dropped"
+            ))
         }
         if columns.contains(where: { !($0.editorColumn?.unsavedPaths.isEmpty ?? true) }) {
-            return "“\(title)” has unsaved editor changes: ask the user to save or discard them first."
+            found.append(CloseObstacle(
+                refusal: "“\(title)” has unsaved editor changes: ask the user to save or discard them first.",
+                loss: "unsaved editor changes: Nirux asks before it closes"
+            ))
         }
         if let message = pendingWork(for: task, now: Date().timeIntervalSince1970, handoffs: Self.currentMissionHandoffsEnabled()) {
             let sent = ProjectBoard.clockTime(Date(timeIntervalSince1970: message.timestamp), now: Date())
-            return "A message of \(sent) for “\(title)” hasn't reached it yet: close it once it has and its turn ended."
+            found.append(CloseObstacle(
+                refusal: "A message of \(sent) for “\(title)” hasn't reached it yet: close it once it has and its turn ended.",
+                loss: "a message of \(sent) won’t reach it"
+            ))
         }
         if let (parent, wait) = followWait(of: task),
            let refusal = Self.followRefusal(wait, title: title, parent: MissionPromptText.quoted(parent.title), branch: branch) {
-            return refusal
+            found.append(CloseObstacle(refusal: refusal, loss: "“\(MissionPromptText.quoted(parent.title))” gets no result from it"))
         }
         let own = ownSubtasks(of: task)
         if !own.all.isEmpty {
             let followed = WorktreeCleanupCandidate.quotedList(own.followed.map(\.title))
-            return "“\(title)” still has sub-tasks (\(WorktreeCleanupCandidate.quotedList(own.all.map(\.title)))): close them first"
-                + (own.followed.isEmpty ? ", or move them out with set_task_parent."
-                    : " (its agent follows \(followed): close_task on one says what holds it).")
+            let titles = WorktreeCleanupCandidate.quotedList(own.all.map(\.title))
+            found.append(CloseObstacle(
+                refusal: "“\(title)” still has sub-tasks (\(titles)): close them first"
+                    + (own.followed.isEmpty ? ", or move them out with set_task_parent."
+                        : " (its agent follows \(followed): close_task on one says what holds it)."),
+                losses: own.all.map { "its sub-task “\(MissionPromptText.quoted($0.title))” stays open without it" }
+            ))
         }
-        return nil
+        return found
     }
 
     /// What the task whose agent follows `task` still waits for from it,
@@ -433,13 +481,17 @@ extension NiruxShellView {
     /// `task` closes with nothing left to come between it and the task
     /// whose agent follows it (`followWait`): their Mission ends, so that
     /// agent's `receive` stops waiting, and an active parent hears why.
-    func endFollowedMissions(of task: WorkspaceState) -> Bool {
+    func endFollowedMissions(of task: WorkspaceState, closingToo: Set<String> = []) -> Bool {
         let now = Date().timeIntervalSince1970
         let handoffs = Self.currentMissionHandoffsEnabled()
         let title = MissionPromptText.quoted(task.title)
+        let unsettled = Set(MissionStore.shared.missions.filter {
+            $0.childWorkspaceID == task.id && ($0.waitingQuestion != nil || $0.messageForChild(now: now, handoffsEnabled: handoffs) != nil)
+        }.map(\.id))
         guard let ended = MissionStore.shared.endFollowedMissions(of: task.id, at: now) else { return false }
         for mission in ended {
-            guard let parent = workspaces.first(where: { $0.id == mission.parentWorkspaceID && !$0.isClosing }) else { continue }
+            guard let parent = workspaces.first(where: { $0.id == mission.parentWorkspaceID && !$0.isClosing }),
+                  !closingToo.contains(parent.id) else { continue }
             // A task that already reported completed with no more work coming is
             // done too: telling it would wake its idle agent right before it closes.
             if ownMission(of: parent)?.status == .completed, pendingWork(for: parent, now: now, handoffs: handoffs) == nil {
@@ -447,8 +499,8 @@ extension NiruxShellView {
             }
             tellProposer(
                 NewTask.MissionParent(workspaceID: mission.parentWorkspaceID, agentUUID: mission.parentAgentUUID),
-                "Nirux closed your sub-task “\(title)”: nothing was on its way between you, and no result will come "
-                    + "from it. Don't wait for one, nor tell it more."
+                "Nirux closed your sub-task “\(title)”: \(unsettled.contains(mission.id) ? "what" : "nothing") was on its way between you"
+                    + "\(unsettled.contains(mission.id) ? " is dropped" : ""), and no result will come from it. Don't wait for one, nor tell it more."
             )
         }
         return true
@@ -477,20 +529,14 @@ extension NiruxShellView {
         return (listed + followed, followed)
     }
 
-    /// Nil when `hold` loses nothing of the user's: what the agent waits on
-    /// them for goes with the task (see `userWaits`), text they typed doesn't.
-    private static func closeRefusal(_ hold: AgentHold, title: String, typed: Bool) -> String? {
-        let draft = "“\(title)”'s agent has text typed into its prompt and not sent: ask the user."
-        return switch hold {
-        case .working: "“\(title)”'s agent is working: wait for its turn to end, then close it."
-        case .waitsOnUser: typed ? draft : nil
-        case .draft: draft
-        case .verdict: "“\(title)”'s last turn is still being read (it may ask the user something): call again in a moment."
+    /// What closing `task` drops of the user's, each as close_task's answer
+    /// names it: what its agents wait on them for, and text left at a prompt.
+    private func whatGoes(with task: WorkspaceState, snapshot: ProcessSnapshot) -> [String] {
+        userWaits(of: task, snapshot: snapshot) + task.openColumns.compactMap { $0.liveAgent(snapshot: snapshot) }.compactMap { agent in
+            agent.unsent?.sentence(at: agent.agent, "went", upTo: 2_000)
         }
     }
 
-    /// What `task`'s agents wait on the user for, which closing it drops,
-    /// each as close_task's answer names it.
     private func userWaits(of task: WorkspaceState, snapshot: ProcessSnapshot) -> [String] {
         let dropped = { (what: String) in "What it waited on the user for (\(what)) was dropped with it." }
         let question = { (asked: String) in
@@ -534,8 +580,11 @@ extension NiruxShellView {
     private func closeLeadTask(_ task: WorkspaceState, then: (@MainActor @Sendable (_ stillRunning: [String]) -> Void)? = nil) {
         let snapshot = ProcessSnapshot()
         let processes = then == nil ? [] : task.columns.compactMap(\.pty?.shellPID).flatMap { snapshot.tree(of: $0) }
+        let unsent = task.openColumns.compactMap { $0.liveAgent(snapshot: snapshot)?.unsent }
         guard let index = workspaces.firstIndex(where: { $0 === task }) else { return }
         closeWorkspace(at: index, refocusing: false)
+        if !unsent.isEmpty { leftTexts.append((task.title, unsent)) }
+        presentLeftText()
         // Now, not when its terminals are freed: the wait below needs them gone.
         task.columns.forEach { $0.pty?.hangUp() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in

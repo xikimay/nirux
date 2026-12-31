@@ -18,20 +18,20 @@ extension NiruxShellView {
     }
 
     /// `proceed` runs once the unsaved edits of `columns`' editors are
-    /// saved or discarded: at once when there are none, never on Cancel nor
-    /// when a save fails (its editor shows, saying why).
-    func afterUnsavedEdits(in columns: [ColumnState], _ proceed: @escaping () -> Void) {
+    /// saved or discarded: at once when there are none. On Cancel, or when a
+    /// save fails (its editor shows, saying why), `stay` runs instead.
+    func afterUnsavedEdits(in columns: [ColumnState], _ proceed: @escaping () -> Void, orStay stay: @escaping () -> Void = {}) {
         let editors = Self.unsavedEditors(in: columns)
         guard !editors.isEmpty else { return proceed() }
         switch askAboutUnsavedEdits(of: editors) {
         case .save:
             save(editors[...]) { written in
-                if written { proceed() }
+                if written { proceed() } else { stay() }
             }
         case .discard:
             proceed()
         case .cancel:
-            break
+            stay()
         }
     }
 

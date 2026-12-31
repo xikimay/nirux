@@ -1168,7 +1168,7 @@ final class SidebarView: NSView {
             menu.addClosureItem(title: "Start Now") { act(.startWaitingTask) }.isEnabled = waiting != .starting
             // Never kept before it starts: only a refusal comes.
             if case .refused(let reason)? = residentOffer?(workspaceIndex) { addRefusedPromotion(reason, to: menu) }
-            menu.addClosureItem(title: "Close Workspace") { act(.close) }.isEnabled = waiting != .starting
+            menu.addClosureItem(title: "Close Workspace") { act(.close) }
             return menu
         }
         if let columnIndex {
@@ -1291,7 +1291,6 @@ final class SidebarView: NSView {
             menu.addClosureItem(title: Self.turnOffLeadTitle) { act(.turnOffLead) }
         } else {
             menu.addClosureItem(title: isAgent ? Self.closeAgentTitle : "Close Workspace") { act(.close) }
-                .isEnabled = WorkspaceClosePolicy.canClose(totalWorkspaceCount: totalWorkspaceCount)
         }
         return menu
     }
@@ -1352,14 +1351,6 @@ final class SidebarView: NSView {
         let item = menu.addClosureItem(title: NiruxShellView.promoteToAgentTitle) {}
         item.isEnabled = false
         item.toolTip = reason
-    }
-
-    /// Workspace count across every space — the sidebar only lists the
-    /// active space's workspaces, but `closeWorkspace` guards on the global
-    /// count, so the Close item must too.
-    private var totalWorkspaceCount: Int {
-        let profileTotal = lastProfiles.reduce(0) { $0 + $1.workspaceCount }
-        return max(profileTotal, lastInfos.count)
     }
 
     private struct MenuTarget {

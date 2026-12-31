@@ -76,9 +76,13 @@ extension NiruxShellView {
 
     static let leadStaysText = "The Lead stays open. Restart it from the Space menu, or turn it off in Space Settings › Lead."
 
-    /// A close aimed at the Lead or its agent column: it stays.
-    func refuseClosingLead() {
-        showToast(Self.leadStaysText)
+    /// A close aimed at the Lead or its agent column: it stays until the
+    /// user turns it off, from here too.
+    func refuseClosingLead(_ lead: WorkspaceState) {
+        presentBanner(Self.leadStaysText, actions: [ActionBanner.Action(title: SidebarView.turnOffLeadTitle) { [weak self] _ in
+            self?.dismissBanner()
+            self?.stopLead(spaceID: lead.profileID)
+        }])
     }
 
     static let restartLeadTitle = "Restart Lead…"

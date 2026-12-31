@@ -82,7 +82,7 @@ extension NiruxShellView {
             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue]
         )
         DispatchQueue.main.asyncAfter(deadline: .now() + ActionBanner.duration) { [weak self] in
-            guard let self, generation == self.bannerGeneration else { return }
+            guard let self, generation == self.bannerGeneration, generation != self.leftTextGeneration else { return }
             self.dismissBanner()
         }
     }
@@ -103,6 +103,7 @@ extension NiruxShellView {
 
     func dismissBanner() {
         guard let banner else { return }
+        if leftTextGeneration == bannerGeneration { leftTexts = [] }
         bannerGeneration += 1
         banner.removeFromSuperview()
         self.banner = nil
@@ -111,6 +112,7 @@ extension NiruxShellView {
             arrivalAfterUndo = nil
             presentSpaceArrival(workspaceID: arrival)
         }
+        presentLeftText()
     }
 
     /// A click in the window elsewhere than on the banner puts it away, not

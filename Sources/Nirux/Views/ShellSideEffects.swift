@@ -49,6 +49,10 @@ struct ShellSideEffects {
         }
     }
     var revealInFinder: @MainActor (_ file: URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    var copyText: @MainActor (String) -> Void = { text in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
 
     /// Runs just before Nirux reads whether a long Mission paste's agent is
     /// still in front for its Enter: tests end that agent there.

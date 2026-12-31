@@ -22,19 +22,28 @@ final class FinishedClosePreview: NSObject {
         let title: String
         let group: Group
         let detail: String
-        let holdsWork: Bool
-        let refusal: String?
+        /// Text that goes with it, no reason to leave it unchecked.
+        let unsent: [String]
+        let startsChecked: Bool
+        /// Nothing closes it from here.
+        let isLocked: Bool
 
-        init?(_ info: WorkspaceInfo, agents: [WorkspaceClosePolicy.LiveAgent] = [], refusal: String? = nil, verified: Bool = true) {
+        /// `warnings`: what goes with it, or couldn't be checked. It closes only
+        /// if the user checks it.
+        init?(
+            _ info: WorkspaceInfo, agents: [WorkspaceClosePolicy.LiveAgent] = [], mayHoldCommand: Bool = false, warnings: [String] = [],
+            isLocked: Bool = false, verified: Bool = true
+        ) {
             guard let finish = info.finish else { return nil }
             id = info.id
             title = info.title
             group = verified ? Group(finish) : .unverified
-            holdsWork = info.workLeft != nil
-            self.refusal = refusal
+            startsChecked = info.workLeft == nil && warnings.isEmpty && !isLocked
+            self.isLocked = isLocked
+            unsent = WorkspaceClosePolicy.unsentDetails(agents) + (mayHoldCommand ? ["Any command typed in its terminal and not run goes with it."] : [])
             let ends = agents.map { "\($0.agent.name) (\($0.statusDescription))" }
-            detail = [verified ? finish.reason : nil, info.workLeft, ends.isEmpty ? nil : "ends " + ends.joined(separator: ", "), refusal]
-                .compactMap { $0 }.joined(separator: " · ")
+            detail = ([verified ? finish.reason : nil, info.workLeft, ends.isEmpty ? nil : "ends " + ends.joined(separator: ", ")]
+                .compactMap { $0 } + warnings).joined(separator: " · ")
         }
     }
 
@@ -61,15 +70,16 @@ final class FinishedClosePreview: NSObject {
             for entry in members {
                 let box = NSButton(checkboxWithTitle: entry.title, target: nil, action: nil)
                 box.identifier = NSUserInterfaceItemIdentifier("nirux.finishedClose.\(entry.id)")
-                box.isEnabled = entry.refusal == nil
-                box.state = box.isEnabled && !entry.holdsWork ? .on : .off
+                box.isEnabled = !entry.isLocked
+                box.state = entry.startsChecked ? .on : .off
                 box.lineBreakMode = .byTruncatingTail
                 box.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-                let detail = NSTextField(wrappingLabelWithString: entry.detail)
+                let words = ([entry.detail] + entry.unsent).joined(separator: " · ")
+                let detail = NSTextField(wrappingLabelWithString: words)
                 detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-                detail.textColor = entry.holdsWork ? .niruxWarning : Theme.Color.textSecondary
+                detail.textColor = entry.startsChecked ? Theme.Color.textSecondary : .niruxWarning
                 detail.preferredMaxLayoutWidth = width - 48
-                box.setAccessibilityHelp(entry.detail)
+                box.setAccessibilityHelp(words)
                 detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 let item = NSStackView(views: [box, detail])
                 item.orientation = .vertical

@@ -455,6 +455,10 @@ final class NiruxShellView: NSView {
     /// whose arrival waits for it to go.
     var undoGeneration: Int?
     var arrivalAfterUndo: String?
+    /// Text the Lead's closes left, until the user puts its banner away, and
+    /// `bannerGeneration` when that one came.
+    var leftTexts: [(task: String, unsent: [UnsentText])] = []
+    var leftTextGeneration: Int?
     var finishedCloseUndo: FinishedCloseUndo?
     /// Over the viewport while the active space has no workspace (see
     /// NiruxShellView+EmptySpace).
@@ -1140,6 +1144,7 @@ final class NiruxShellView: NSView {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.sidebarStaleLogCameToFront()
+                self.presentLeftText()
                 self.showTurnReadingOfferIfDue()
                 self.clearAllAgentAttention()
                 self.resumeGitRefresh()

@@ -34,14 +34,13 @@ final class FinishedCloseFlowTests: XCTestCase {
             guard harness.waitUntil("the shell executed a command after startup", {
                 (try? String(contentsOfFile: marker, encoding: .utf8)) == "ready"
             }) else { return }
-            pty.sendRaw(Data([3]))
         }
         harness.waitUntil("the finished tasks have settled shell prompts", timeout: .gitWork) {
             let snapshot = ProcessSnapshot()
             guard tasks.allSatisfy({ task in
                 task.openColumns.compactMap(\.pty).allSatisfy { pty in
                     guard let pid = pty.shellPID, snapshot.foregroundInstance(shellPID: pid)?.pid == pid else { return false }
-                    return !pty.shellHasDraft && snapshot.firstDescendantName(of: pid, where: { _ in true }) == nil
+                    return snapshot.firstDescendantName(of: pid, where: { _ in true }) == nil
                 }
             }) else { return false }
             harness.shell.updateSidebar(snapshot: snapshot)
@@ -188,7 +187,7 @@ final class FinishedCloseFlowTests: XCTestCase {
         }
     }
 
-    func testUnsafeTasksStayInThePreviewWithTheirRefusals() throws {
+    func testEachRowNamesWhatGoesAndClosesAnywayOnceChecked() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             shell.isSidebarExpanded = true
@@ -222,14 +221,9 @@ final class FinishedCloseFlowTests: XCTestCase {
             let holder = try XCTUnwrap(shell.activeWorkspace)
             holder.mergeWaits = [MergeWait(id: UUID().uuidString, awaited: .init(workspaceID: awaited.id, title: awaited.title),
                 action: .tell(message: "Review the result"), createdAt: Date().timeIntervalSince1970)]
-            shell.addWorkspace(title: "Beech", cwd: folder)
-            let closingColumn = try XCTUnwrap(shell.activeWorkspace)
-            closingColumn.addEditorColumn(initialFile: nil, workspaceCwd: folder)
-            let leaving = try XCTUnwrap(closingColumn.columns.last)
-            leaving.isClosing = true
             shell.addWorkspace(title: "Fir", cwd: folder)
             let onScreen = try XCTUnwrap(shell.activeWorkspace)
-            let tasks = [unsaved, paused, browser, journal, awaited, holder, closingColumn, onScreen]
+            let tasks = [unsaved, paused, browser, journal, awaited, holder, onScreen]
             for task in tasks {
                 try merged(task, at: harness.worktree, in: harness)
                 task.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
@@ -237,30 +231,55 @@ final class FinishedCloseFlowTests: XCTestCase {
             shell.updateSidebar()
             shell.sidebar.toggleFinished()
             XCTAssertEqual(shell.sidebar.finishedIDs, Set(tasks.map(\.id)).subtracting([holder.id]))
-            var previews = 0
+            let losses = [(unsaved, "unsaved editor changes"), (paused, "Undo can’t reopen its Codex conversation"),
+                (browser, "its private browser session is erased"), (journal, "its thread on Nirux Cloud ends"),
+                (awaited, "“Spruce” waits for its merge"), (onScreen, "on screen")]
+            var changesUnderQuestion = false
             harness.whileAlertIsUp = { alert in
-                previews += 1
-                let reasons = [(unsaved, "unsaved editor changes"), (paused, "no session ID"), (browser, "private browser session"),
-                    (journal, "retire its cloud journal"), (awaited, "waiting for this task"),
-                    (closingColumn, "column is still closing"), (onScreen, "on screen")]
-                for (task, reason) in reasons {
-                    let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
-                    XCTAssertEqual(box?.isEnabled, false)
-                    XCTAssertEqual(box?.state, .off)
-                    XCTAssertEqual(box?.accessibilityHelp()?.contains(reason), true, box?.accessibilityHelp() ?? task.title)
+                guard let rows = alert.accessoryView else {
+                    if changesUnderQuestion { unsaved.columns.first?.isClosing = true }
+                    return
                 }
-                XCTAssertEqual(alert.buttons.last?.isEnabled, false)
+                for (task, loss) in losses where !task.isClosing {
+                    let box = Self.view(in: rows, identifier: "nirux.finishedClose.\(task.id)") as? NSButton
+                    XCTAssertEqual(box?.isEnabled, true)
+                    XCTAssertEqual(box?.state, .off)
+                    XCTAssertEqual(box?.accessibilityHelp()?.contains(loss), true, box?.accessibilityHelp() ?? task.title)
+                    box?.performClick(nil)
+                }
             }
-            harness.alertResponses = [.alertSecondButtonReturn]
+            // Cancel, at the question about its edits, keeps that task alone.
+            harness.alertResponses = [.alertSecondButtonReturn, .alertSecondButtonReturn]
             shell.closeFinishedTasks()
-            harness.waitUntil("the refused batch finishes") { !shell.inspectingFinishedTasks }
-            XCTAssertEqual(previews, 1)
-            XCTAssertFalse(tasks.contains(where: \.isClosing))
+            harness.waitUntil("the checked tasks had their turn") { !shell.inspectingFinishedTasks }
+            XCTAssertEqual(losses.map(\.0).filter { !$0.isClosing }.map(\.title), [unsaved.title])
             XCTAssertEqual(editor.unsavedPaths, [file])
+            XCTAssertEqual(shell.toast?.message, "Tasks with unsaved editor changes stayed open.")
+            let undone = try XCTUnwrap(shell.finishedCloseUndo?.tasks.first { $0.saved.id == journal.id })
+            XCTAssertNil(undone.saved.cloudJournal, "Undo starts another thread, not the one it ended")
+
+            unsaved.mustVerifyMissionFolder = true
+            changesUnderQuestion = true
+            harness.alertResponses = [.alertSecondButtonReturn, .alertThirdButtonReturn]
+            shell.closeFinishedTasks()
+            harness.waitUntil("it changed since its row") { !shell.inspectingFinishedTasks }
+            XCTAssertFalse(unsaved.isClosing)
+            XCTAssertEqual(shell.toast?.message, "Tasks that changed during the preview stayed open.")
+
+            changesUnderQuestion = false
+            unsaved.columns.first?.isClosing = false
+            harness.alertResponses = [.alertSecondButtonReturn, .alertThirdButtonReturn]
+            shell.closeFinishedTasks()
+            harness.waitUntil("the edits were discarded") { !shell.inspectingFinishedTasks }
+            XCTAssertTrue(unsaved.isClosing)
+            shell.finishedCloseUndo?.banner.buttons.first?.performClick(nil)
+            harness.waitUntil("Undo, its folder still not known to be its own") {
+                shell.workspaces.first { $0.id == unsaved.id && $0 !== unsaved }?.mustVerifyMissionFolder == true
+            }
         }
     }
 
-    func testShellDraftJobAndBrowserFormStayOpen() throws {
+    func testATypedShellCommandLeavesItsTaskCheckedUnlikeAJobOrAWebPage() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let folder = harness.worktree
@@ -280,6 +299,7 @@ final class FinishedCloseFlowTests: XCTestCase {
                 return [draft, job].allSatisfy { $0.foregroundProcessName(snapshot: snapshot).map(Shell.isShell) == true }
             }
             draft.sendRaw("echo cedar")
+            draft.sendRaw("\u{1B}")
             harness.waitUntil("the pending shell command") { draft.hasPromptDraft }
             job.sendRaw("sleep 60 >/dev/null 2>&1 &\r")
             harness.waitUntil("the background job with its shell back in front") {
@@ -295,58 +315,23 @@ final class FinishedCloseFlowTests: XCTestCase {
             var previews = 0
             harness.whileAlertIsUp = { alert in
                 previews += 1
-                for (task, reason) in zip(tasks, ["draft command", "job (sleep)", "browser form"]) {
+                for (task, (state, words)) in zip(tasks, [
+                    (NSControl.StateValue.on, "Merged #7 · Any command typed in its terminal and not run goes with it."), (.off, "Merged #7 · sleep stops"), (.off, "Merged #7 · anything typed in its web page is lost")
+                ]) {
                     let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
-                    XCTAssertEqual(box?.accessibilityHelp()?.contains(reason), true, box?.accessibilityHelp() ?? task.title)
-                    XCTAssertEqual(box?.isEnabled, false)
+                    XCTAssertEqual(box?.state, state, task.title)
+                    XCTAssertEqual(box?.accessibilityHelp(), words)
                 }
             }
             harness.alertResponses = [.alertSecondButtonReturn]
             shell.closeFinishedTasks()
-            harness.waitUntil("the blocked tasks were inspected") { !shell.inspectingFinishedTasks }
+            harness.waitUntil("the checked task closed") { !shell.inspectingFinishedTasks }
             XCTAssertEqual(previews, 1)
-            XCTAssertFalse(tasks.contains(where: \.isClosing))
+            XCTAssertEqual(tasks.map(\.isClosing), [true, false, false])
         }
     }
 
-    func testPlainShellCanClearItsDraftMarkAfterABuiltin() throws {
-        try UIFlowHarness.run { harness in
-            let shell = harness.shell
-            let folder = harness.worktree
-            shell.addWorkspace(title: "Cedar", cwd: folder)
-            let task = try XCTUnwrap(shell.activeWorkspace)
-            let pty = try XCTUnwrap(task.columns.first?.pty)
-            shell.addWorkspace(title: "Reading", cwd: harness.repo)
-            try merged(task, at: folder, in: harness)
-            task.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
-            let output = harness.root + "/pwd"
-            harness.waitUntil("the task has a shell prompt") {
-                pty.foregroundProcessName(snapshot: ProcessSnapshot()).map(Shell.isShell) == true
-            }
-            pty.sendRaw("stty intr '^G'; pwd > " + output.shellQuoted)
-            pty.sendRaw("\r")
-            harness.waitUntil("pwd returned and the shell owns its prompt") {
-                FileManager.default.fileExists(atPath: output) && pty.foregroundProcessName(snapshot: ProcessSnapshot()).map(Shell.isShell) == true
-            }
-            shell.updateSidebar()
-            var visits = 0
-            harness.whileAlertIsUp = { alert in
-                visits += 1
-                let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
-                XCTAssertEqual(box?.isEnabled, visits == 2, box?.accessibilityHelp() ?? task.title)
-                if visits != 2 { XCTAssertEqual(box?.accessibilityHelp()?.contains("Control-G"), true) }
-            }
-            for visit in 1...3 {
-                if visit == 2 { pty.sendRaw(Data([0x07])) }
-                if visit == 3 { pty.sendRaw("new draft") }
-                shell.closeFinishedTasks()
-                harness.waitUntil("the shell was inspected") { !shell.inspectingFinishedTasks }
-                XCTAssertEqual(visits, visit)
-            }
-        }
-    }
-
-    func testForeignAndUnverifiedPullRequestsCannotAuthorizeAClose() throws {
+    func testForeignAndUnverifiedPullRequestsStartUnchecked() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             shell.isSidebarExpanded = true
@@ -365,7 +350,7 @@ final class FinishedCloseFlowTests: XCTestCase {
                 previews += 1
                 for task in [foreign, saved] {
                     let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
-                    XCTAssertEqual(box?.isEnabled, false)
+                    XCTAssertEqual(box?.state, .off)
                     XCTAssertEqual(box?.accessibilityHelp(), "Finish could not be verified for this checkout.")
                 }
             }
@@ -453,7 +438,7 @@ final class FinishedCloseFlowTests: XCTestCase {
         }
     }
 
-    func testMainCheckoutFoldedByALeadMissionIsRefused() throws {
+    func testMainCheckoutFoldedByALeadMissionStartsUnchecked() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             shell.isSidebarExpanded = true
@@ -477,7 +462,7 @@ final class FinishedCloseFlowTests: XCTestCase {
                 previews += 1
                 let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(checkout.id)") } as? NSButton
                 XCTAssertEqual(box?.accessibilityHelp()?.contains("isn't a task"), true)
-                XCTAssertEqual(box?.isEnabled, false)
+                XCTAssertEqual(box?.state, .off)
             }
             shell.closeFinishedTasks()
             harness.waitUntil("the checkout was inspected") { !shell.inspectingFinishedTasks }
@@ -540,7 +525,69 @@ final class FinishedCloseFlowTests: XCTestCase {
         }
     }
 
-    func testIdleAgentsKeepDraftsAndStoppedJobsOnMergedTasks() throws {
+    /// A parent hears that a sub-task closed, and that a message it hadn't got
+    /// is dropped; not when it closes too, last if it is on screen: that would
+    /// wake it.
+    func testAParentClosesAfterItsSubTaskInTheSameBatch() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
+            let old = Date().timeIntervalSince1970 - 2 * 86_400
+            shell.addWorkspace(title: "Reading", cwd: harness.repo)
+            shell.addWorkspace(title: "Cedar", cwd: harness.worktree)
+            let parent = try XCTUnwrap(shell.activeWorkspace)
+            let children = try ["Fir", "Spruce"].map { title -> WorkspaceState in
+                let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+                    id: UUID().uuidString, parentWorkspaceID: parent.id, parentAgentUUID: try XCTUnwrap(parent.columns.first?.agentUUID),
+                    childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
+                    branch: harness.worktreeBranch, reportsToTask: true
+                ), enabled: true))
+                guard case .accepted = MissionStore.shared.process(MissionEvent(
+                    id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
+                    parentWorkspaceID: parent.id, parentAgentUUID: mission.parentAgentUUID, kind: .instruction, message: "Go on.",
+                    timestamp: Date().timeIntervalSince1970
+                ), enabled: true) else { throw XCTSkip("the message wasn't recorded") }
+                shell.addWorkspace(title: title, cwd: harness.worktree, workspaceID: mission.childWorkspaceID, missionID: mission.id, reportsToTask: true)
+                return try XCTUnwrap(shell.activeWorkspace)
+            }
+            shell.focusWorkspace(id: parent.id)
+            for task in [parent] + children {
+                try merged(task, at: harness.worktree, in: harness)
+                task.lastActivityAt = old
+            }
+            waitForQuietFinished(children, in: harness)
+            shell.sidebar.toggleFinished()
+            waitForQuietFinished([parent], in: harness)
+            let batches = [
+                [(children[0], "won’t reach it")], [(parent, "its sub-task “Spruce” stays open without it"), (children[1], "won’t reach it")]
+            ]
+            var batch = batches[0]
+            harness.whileAlertIsUp = { alert in
+                for (task, loss) in batch {
+                    let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
+                    XCTAssertEqual(box?.accessibilityHelp()?.contains(loss), true, box?.accessibilityHelp() ?? task.title)
+                    box?.performClick(nil)
+                }
+            }
+            for tasks in batches {
+                batch = tasks
+                harness.alertResponses = [.alertSecondButtonReturn]
+                shell.closeFinishedTasks()
+                harness.waitUntil("the batch") { !shell.inspectingFinishedTasks }
+                XCTAssertTrue(tasks.allSatisfy(\.0.isClosing), shell.toast?.message ?? "no toast")
+                XCTAssertEqual(parent.isClosing, tasks.count == 2)
+                XCTAssertFalse(shell.pendingLeadNotices.contains { $0.text.contains("Spruce") })
+                if tasks.count == 1 {
+                    XCTAssertTrue(shell.pendingLeadNotices.contains {
+                        $0.text.contains("Nirux closed your sub-task “Fir”: what was on its way between you is dropped, and no result")
+                    })
+                }
+            }
+        }
+    }
+
+    func testOnlyAJobLeavesAnIdleAgentsTaskUnchecked() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let folder = harness.worktree
@@ -548,11 +595,14 @@ final class FinishedCloseFlowTests: XCTestCase {
             defer { actors.forEach { $0.remove() } }
             var stoppedJob: ProcessInstance?
             defer { if let stoppedJob, ProcessSnapshot().contains(stoppedJob) { kill(stoppedJob.pid, SIGKILL) } }
+            let conversations = URL(fileURLWithPath: harness.home).appendingPathComponent(".claude/projects/cedar")
+            try FileManager.default.createDirectory(at: conversations, withIntermediateDirectories: true)
             var tasks: [WorkspaceState] = []
             for (index, actor) in actors.enumerated() {
                 shell.addWorkspace(title: ["Notes", "Editor", "Menu"][index], cwd: folder)
                 let task = try XCTUnwrap(shell.activeWorkspace)
-                let uuid = UUID().uuidString
+                let uuid = UUID().uuidString.lowercased()
+                try Data().write(to: conversations.appendingPathComponent(uuid + ".jsonl"))
                 let jobFile = harness.root + "/stopped-job"
                 let background = index != 1 ? "" : "set +m; nohup /bin/sleep 120 </dev/null >/dev/null 2>&1 & echo $! > '\(jobFile)'; "
                 task.addColumn(command: background + actor.command(), agentUUID: uuid, cwd: folder)
@@ -569,7 +619,7 @@ final class FinishedCloseFlowTests: XCTestCase {
                 }
                 XCTAssertEqual(shell.persistedColumn(column, in: task, snapshot: snapshot).claudeSessionID, uuid)
                 if index == 0 { pty.sendRaw("unsent notes") }
-                else if index == 2 { pty.sendRaw(Data([0x1b])) }
+                else if index == 2 { pty.sendRaw(Data([0x7f])) }
                 else {
                     let pid = try XCTUnwrap(Int32(try String(contentsOfFile: jobFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
                     stoppedJob = pty.shellPID.flatMap { ProcessSnapshot().tree(of: $0).first { $0.process.pid == pid }?.process }
@@ -591,31 +641,24 @@ final class FinishedCloseFlowTests: XCTestCase {
             var previews = 0
             harness.whileAlertIsUp = { alert in
                 previews += 1
-                for (task, reason) in zip(tasks, ["unsent input or a menu", "has a job", "may have unsent input or a menu open"]) {
+                for (task, (state, words)) in zip(tasks, [
+                    (NSControl.StateValue.on, "Nirux can’t read Claude’s prompt"), (.off, " stops"), (.on, "ends Claude")
+                ]) {
                     let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
-                    XCTAssertEqual(box?.isEnabled, false)
-                    XCTAssertEqual(box?.accessibilityHelp()?.contains(reason), true, box?.accessibilityHelp() ?? task.title)
+                    XCTAssertEqual(box?.state, state, box?.accessibilityHelp() ?? task.title)
+                    XCTAssertEqual(box?.accessibilityHelp()?.contains(words), true, box?.accessibilityHelp() ?? task.title)
+                    XCTAssertEqual(box?.accessibilityHelp()?.contains("prompt"), task === tasks[0], "Backspace left no text")
                 }
             }
             harness.alertResponses = [.alertSecondButtonReturn]
             shell.closeFinishedTasks()
-            harness.waitUntil("the protected agents were inspected") { !shell.inspectingFinishedTasks }
+            harness.waitUntil("the checked agents closed") { !shell.inspectingFinishedTasks }
             XCTAssertEqual(previews, 1)
-            let file = harness.root + "/prs/" + harness.worktreeBranch.replacingOccurrences(of: "/", with: "-") + ".json"
-            try "[]".write(toFile: file, atomically: true, encoding: .utf8)
-            for task in tasks {
-                task.prInfo = nil
-                task.lastFinish = .resultSent(at: task.lastActivityAt ?? 0)
-            }
-            shell.updateSidebar()
-            shell.closeFinishedTasks()
-            harness.waitUntil("the result-sent agents were inspected") { !shell.inspectingFinishedTasks }
-            XCTAssertEqual(previews, 2)
-            XCTAssertFalse(tasks.contains(where: \.isClosing))
+            XCTAssertEqual(tasks.map(\.isClosing), [true, false, true])
         }
     }
 
-    func testDirtyResultSentCheckoutShowsTheFreshFinishAndReportsGitHubFailure() throws {
+    func testDirtyResultSentCheckoutShowsTheFreshFinishAndClosesWithoutGitHubOnceChecked() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let folder = harness.worktree
@@ -634,8 +677,11 @@ final class FinishedCloseFlowTests: XCTestCase {
             harness.whileAlertIsUp = { alert in
                 visits += 1
                 let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
-                XCTAssertEqual(box?.accessibilityHelp(), visits == 1 ? "Merged #7 · changes not committed" : "Closed unmerged #7 · changes not committed")
+                XCTAssertEqual(box?.accessibilityHelp(), [
+                    "Merged #7 · changes not committed", "Closed unmerged #7 · changes not committed", "Couldn’t check GitHub. Try again."
+                ][visits - 1])
                 XCTAssertEqual(box?.state, .off)
+                if visits == 3 { box?.performClick(nil) }
                 if visits == 2 {
                     box?.performClick(nil)
                     do { try "#!/bin/sh\nexit 1\n".write(toFile: gh, atomically: false, encoding: .utf8) }
@@ -651,6 +697,13 @@ final class FinishedCloseFlowTests: XCTestCase {
             XCTAssertEqual(visits, 2)
             XCTAssertFalse(task.isClosing)
             XCTAssertEqual(shell.toast?.message, "Couldn’t check GitHub. Try again.")
+
+            harness.alertResponses = [.alertSecondButtonReturn]
+            shell.closeFinishedTasks()
+            harness.waitUntil("closed all the same") { !shell.inspectingFinishedTasks }
+            XCTAssertTrue(task.isClosing)
+            shell.finishedCloseUndo?.banner.buttons.first?.performClick(nil)
+            harness.waitUntil("Undo, on the same branch") { shell.workspaces.contains { $0.id == task.id && $0 !== task } }
         }
     }
 
@@ -806,9 +859,8 @@ final class FinishedCloseFlowTests: XCTestCase {
                 harness.whileAlertIsUp = { alert in
                     let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(child)") } as? NSButton
                     visited = true
-                    XCTAssertEqual(box?.isEnabled, false)
                     XCTAssertEqual(box?.state, .off)
-                    XCTAssertEqual(box?.accessibilityHelp(), "Saved before Nirux kept task folders · close it from its own menu")
+                    XCTAssertEqual(box?.accessibilityHelp(), "saved before Nirux kept task folders")
                 }
                 shell.closeFinishedTasks()
                 harness.waitUntil("the preview closed") { !shell.inspectingFinishedTasks }
@@ -965,7 +1017,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             harness.waitUntil("the current task has a shell") { pty.shellPID != nil }
             let submitted = harness.root + "/submitted"
             pty.sendRaw("printf 'once:%s\\n' >> " + submitted.shellQuoted)
-            harness.waitUntil("the terminal holds an unsubmitted command") { pty.shellHasDraft }
+            harness.waitUntil("the terminal holds an unsubmitted command") { pty.hasPromptDraft }
             let row = try XCTUnwrap(shell.sidebar.finishedDisclosure)
             XCTAssertTrue(harness.window.makeFirstResponder(row))
             let unfolded = shell.sidebar.showsFinished

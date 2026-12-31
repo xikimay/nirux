@@ -48,6 +48,48 @@ final class WaitingTaskFlowTests: XCTestCase {
         }
     }
 
+    /// Closed while its base is fetched, nothing is made; while git makes its worktree, that one stays.
+    func testATaskClosesWhileItStarts() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let git = { (arguments: [String]) in _ = try UIFlowHarness.git(arguments, at: harness.repo) }
+            let (transport, checkout) = (harness.repo + "/.git/held-fetch", harness.repo + "/.git/hooks/post-checkout")
+            try FileManager.default.createDirectory(atPath: harness.repo + "/.git/hooks", withIntermediateDirectories: true)
+            for (script, end) in [(transport, "git upload-pack \"$@\""), (checkout, ":")] {
+                try "#!/bin/sh\ntouch '\(script).started'\nwhile [ ! -e '\(script).go' ]; do sleep 0.05; done\n\(end)\ntouch '\(script).done'\n"
+                    .write(toFile: script, atomically: true, encoding: .utf8)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+            }
+            try git(["remote", "add", "origin", harness.repo])
+            try git(["update-ref", "refs/remotes/origin/main", "HEAD"])
+            try git(["config", "remote.origin.uploadpack", transport])
+            let upstream = try upstreamTask("Prepare catalog", lead: lead, in: harness)
+            upstream.prInfo = pullRequest(.open)
+            for (title, held) in [("Publish catalog", transport), ("Publish index", checkout)] {
+                let task = try start(title, after: upstream.title, lead: lead, in: harness)
+                shell.startWaitingTask(task, call: nil)
+                harness.waitUntil("its start, held", timeout: .gitWork) { FileManager.default.fileExists(atPath: held + ".started") }
+                XCTAssertTrue(task.isStarting)
+
+                let row = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
+                shell.updateSidebar()
+                harness.alertResponses = [.alertSecondButtonReturn]
+                harness.perform(["Close Workspace"], in: shell.sidebar.workspaceActionMenu(workspaceIndex: row, columnIndex: nil))
+                XCTAssertEqual(harness.alertDetails.last?.contains("It is starting — closing it stops that."), true, harness.alertDetails.last ?? "no alert")
+                XCTAssertTrue(task.isClosing)
+                harness.waitUntil("the task gone") { !shell.workspaces.contains { $0 === task } }
+                FileManager.default.createFile(atPath: held + ".go", contents: nil)
+                harness.waitUntil("the end of what was held", timeout: .gitWork) { FileManager.default.fileExists(atPath: held + ".done") }
+            }
+            harness.waitUntil("where its worktree is", timeout: .gitWork) {
+                shell.toast?.message.hasPrefix("“Publish index” was closed while it started. Its worktree stays: ") == true
+            }
+            XCTAssertFalse(try UIFlowHarness.git(["branch", "--list"], at: harness.repo).contains("catalog"))
+            XCTAssertFalse(shell.workspaces.contains { $0.title.hasPrefix("Publish") })
+        }
+    }
+
     func testMergeStartsTheRestoredRowFromTheNewRemoteTipOnce() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
