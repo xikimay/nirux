@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import os
 @testable import Nirux
 
 /// The Lead tidies its space (NiruxShellView+LeadTaskTools), in a real
@@ -103,7 +104,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 ) else { return XCTFail("\(title): not stopped on its error") }
                 XCTAssertEqual(resume, title == "Direct" ? .offered : .underLauncher)
                 if title == "Wrapped" {
-                    XCTAssertEqual(agent.pty.resumeFailedTurn(snapshot: snapshot, now: now), .notClaude)
+                    XCTAssertEqual(agent.pty.startResume(snapshot: snapshot, now: now), .notClaude)
                     XCTAssertEqual(agent.pty.interruptRefusal(snapshot: snapshot), .noClaude)
                     XCTAssertEqual(agent.pty.agentTurnFailure?.failedAt, failedAt)
                 }
@@ -1612,7 +1613,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertEqual(flock(receiver, LOCK_EX), 0)
             XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": "Go on."], lead: lead).isError)
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-            XCTAssertFalse(task.agent.input.contains("Go on."))
+            XCTAssertFalse(task.agent.typed.contains("Go on."))
             flock(receiver, LOCK_UN)
             harness.waitUntil("typed once the queue is read") { task.agent.input.contains("Go on.") }
         }
@@ -1638,9 +1639,13 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             }
             try write("waiting")
             XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
-            harness.waitUntil("all of it") { task.agent.input.contains("\u{1B}[201~") }
-            // Past Enter's first look, within its rereads.
-            RunLoop.main.run(until: Date().addingTimeInterval(NiruxShellView.recordRereadDelay + 0.1))
+            harness.waitUntil("all of it") { task.agent.typed.contains("\u{1B}[201~") }
+            let (read, looks) = (harness.shell.readsProcesses, OSAllocatedUnfairLock(initialState: 0))
+            harness.shell.readsProcesses = {
+                looks.withLock { $0 += 1 }
+                return read()
+            }
+            harness.waitUntil("looks at its record") { looks.withLock { $0 } > 1 }
             try Data(#"{"status":"idle","statusUpdatedAt":\#(changed)}"#.utf8).write(to: url)
             harness.waitUntil("then its Enter") { task.agent.input.hasSuffix("\u{1B}[201~\n") }
 
@@ -1672,7 +1677,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 task.hook(.stop)
                 task.agent.hold()
                 XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader \(cut)", "message": message], lead: lead).isError)
-                if !harness.waitUntil("it goes in", { task.agent.input.contains("\u{1B}[200~") }) {
+                if !harness.waitUntil("it goes in", { task.agent.typed.contains("\u{1B}[200~") }) {
                     // What held it, for a run where it never went in.
                     let snapshot = ProcessSnapshot(), now = Date().timeIntervalSince1970
                     let pty = try XCTUnwrap(task.column.pty)
@@ -1693,7 +1698,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 harness.shell.sweepWaitingInstructions(now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
                 XCTAssertEqual(state(agentUUID), ["given up"], cut)
                 // Its lines end in "\n"; Enter is "\r".
-                XCTAssertFalse(task.agent.input.contains("\r"), "no Enter (\(cut))")
+                XCTAssertFalse(task.agent.typed.contains("\r"), "no Enter (\(cut))")
                 let told = cut == "leaves" ? "“Reader leaves” was cut off: only its start" : "was never typed: its task closed first."
                 XCTAssertTrue(harness.shell.pendingLeadNotices.contains { $0.text.contains(told) }, harness.shell.pendingLeadNotices.map(\.text).joined())
             }
@@ -1720,7 +1725,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 guard pty === task.column.pty, !endedAtEnter else { return }
                 endedAtEnter = true
                 let deadline = Date().addingTimeInterval(10)
-                while !task.agent.input.hasSuffix("\u{1B}[201~"), Date() < deadline { usleep(1_000) }
+                while !task.agent.typed.hasSuffix("\u{1B}[201~"), Date() < deadline { usleep(1_000) }
                 kill(task.claude.pid, SIGKILL)
                 while !Self.isZombie(task.claude.pid), Date() < deadline { usleep(1_000) }
                 XCTAssertTrue(Self.isZombie(task.claude.pid), "ended, its exit not read")
@@ -1728,7 +1733,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
             harness.waitUntil("its typing over", timeout: 60) { harness.shell.missionWaits.typing.isEmpty }
             XCTAssertTrue(endedAtEnter, "its Enter was next")
-            XCTAssertTrue(task.agent.input.hasSuffix("\u{1B}[201~"), "all of it, read, no Enter")
+            XCTAssertTrue(task.agent.typed.hasSuffix("\u{1B}[201~"), "all of it, read, no Enter")
             let state = MissionStore.shared.missions.flatMap(\.events).filter { $0.kind == .instruction && $0.childAgentUUID == agentUUID }
                 .map { $0.childConsumedAt != nil ? "typed" : $0.expiredAt != nil ? "given up" : "waiting" }
             XCTAssertEqual(state, ["given up"])
@@ -1756,8 +1761,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             }
             XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
             harness.waitUntil("its typing over", timeout: 60) { shell.missionWaits.typing.isEmpty }
-            harness.waitUntil("all of it read") { task.agent.input.contains("\u{1B}[201~") }
-            XCTAssertTrue(task.agent.input.hasSuffix("\u{1B}[201~"), "no Enter")
+            harness.waitUntil("all of it read") { task.agent.typed.contains("\u{1B}[201~") }
+            XCTAssertTrue(task.agent.typed.hasSuffix("\u{1B}[201~"), "no Enter")
             XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("“Reader” is in its prompt but wasn't sent: Claude Code makes an offer there") },
                           shell.pendingLeadNotices.map(\.text).joined())
         }
@@ -2413,7 +2418,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             task.hook(.stop)
             shell.typeMissionMessages()
             harness.waitUntil("the tests typed") { task.agent.input.contains("Then the tests.") }
-            XCTAssertFalse(task.agent.input.contains("Merge it now."), task.agent.input)
+            XCTAssertFalse(task.agent.typed.contains("Merge it now."), task.agent.typed)
             XCTAssertTrue(try withdraw(UUID().uuidString).text.hasPrefix("No tell of yours has the id "))
         }
     }
@@ -2480,7 +2485,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             harness.waitUntil("nothing more to draw") {
                 pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
             }
-            XCTAssertFalse(task.agent.input.contains("Then this."), task.agent.input)
+            XCTAssertFalse(task.agent.typed.contains("Then this."), task.agent.typed)
             check(after: 2 * NiruxShellView.missionMessageStallAge)
             harness.waitUntil("typed at the next check") { task.agent.input.contains("Then this.") }
         }
@@ -2580,7 +2585,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             harness.waitUntil("its sender told Codex hasn't started it, a state that isn't work notwithstanding") {
                 shell.pendingLeadNotices.contains { $0.text.contains("Codex hasn't started it") }
             }
-            XCTAssertEqual(task.agent.input, "", "nothing typed")
+            XCTAssertEqual(task.agent.typed, "", "nothing typed")
 
             // Two at once go one after the other, in their order.
             report(.working, in: task.column)
@@ -2688,7 +2693,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let told = try harness.callLeadTool(LeadTools.tell, ["task": "Antigravity task", "message": "Review this."], lead: lead)
             XCTAssertFalse(told.isError, told.text)
             harness.shell.typeMissionMessages()
-            XCTAssertEqual(agy.agent.input, "", "launched with -i, it says idle before that prompt's turn")
+            XCTAssertEqual(agy.agent.typed, "", "launched with -i, it says idle before that prompt's turn")
             report(.working, in: agy.column)
             harness.shell.sweepWaitingInstructions(
                 now: Date().timeIntervalSince1970 + MissionEventCLI.instructionHeldNotice + 1, snapshot: ProcessSnapshot()
@@ -2696,14 +2701,14 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(harness.shell.pendingLeadNotices.contains { $0.text.contains("isn't typed yet: its turn isn't over") },
                           "\(harness.shell.pendingLeadNotices.map(\.text))")
             harness.shell.typeMissionMessages()
-            XCTAssertEqual(agy.agent.input, "", "not while it works")
+            XCTAssertEqual(agy.agent.typed, "", "not while it works")
             XCTAssertNil(instruction(of: agy.column)?.childConsumedAt)
             report(.done, in: agy.column)
             harness.waitUntil("typed, then Enter") { agy.agent.input.hasSuffix("\u{1B}[201~\n") }
             XCTAssertTrue(agy.agent.input.contains("Review this."), agy.agent.input)
             XCTAssertNotNil(instruction(of: agy.column)?.childConsumedAt)
-            harness.waitUntil("its sender told agy didn't start it") {
-                harness.shell.pendingLeadNotices.contains { $0.text.contains("but Antigravity hasn't started it") }
+            harness.waitUntil("its sender told nothing says agy took it") {
+                harness.shell.pendingLeadNotices.contains { $0.text.contains("but nothing says its agent took it") }
             }
 
             // A turn end read on an empty process table (an ENOMEM read) goes to the agy last seen in front.
@@ -2723,7 +2728,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             report(.done, in: claude.column)
             XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Claude task", "message": "Rebase."], lead: lead).isError)
             harness.shell.typeMissionMessages()
-            XCTAssertEqual(claude.agent.input, "", "only into the agent its Mission names")
+            XCTAssertEqual(claude.agent.typed, "", "only into the agent its Mission names")
             XCTAssertNil(instruction(of: claude.column)?.childConsumedAt)
 
             let byHand = try task("Antigravity by hand", kind: nil)

@@ -392,10 +392,11 @@ final class CutTurnFlowTests: XCTestCase {
             _ = Mac(harness.shell)
             let cut = try cut("Taxes", in: harness), start = Date().timeIntervalSince1970
             check(1, since: start, harness)
-            XCTAssertEqual(cut.pty.resumeFailedTurn(snapshot: ProcessSnapshot(), now: start + Self.step + 1), .alreadySent)
+            XCTAssertEqual(cut.pty.startResume(snapshot: ProcessSnapshot(), now: start + Self.step + 1), .alreadySent)
 
             cut.failTurn()
-            XCTAssertNil(cut.pty.resumeFailedTurn(snapshot: ProcessSnapshot(), now: start + 2 * Self.step))
+            XCTAssertNil(cut.pty.startResume(snapshot: ProcessSnapshot(), now: start + 2 * Self.step))
+            harness.shell.typeContinue(into: cut.pty, snapshot: ProcessSnapshot(), byItself: false, for: "Taxes")
             check(3, since: start, harness)
             harness.waitUntil("both typed") { cut.claude.input.components(separatedBy: "continue").count >= 3 }
             XCTAssertEqual(cut.claude.input.components(separatedBy: "continue").count, 3)

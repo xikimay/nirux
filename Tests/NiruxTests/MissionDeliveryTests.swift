@@ -938,7 +938,7 @@ final class MissionDeliveryTests: XCTestCase {
                 isUserFocused: false
             )
         }
-        shell.typeMissionPrompt("\u{1B}[200~:\u{1B}[201~", into: pty, keepingInFront: nil) { _ in }
+        pty.sendRaw("\u{1B}[200~:\u{1B}[201~\r", typedByNirux: true)
         takePrompt()
         XCTAssertNotNil(store.waitingQuestion(childWorkspaceID: workspace.id, childAgentUUID: agentUUID), "Nirux typed it")
         pty.sendRaw(": go on\r")
@@ -994,7 +994,7 @@ final class MissionDeliveryTests: XCTestCase {
         /// once the turn ends at the latest.
         func takePrompt(_ id: String, typedByNirux: Bool, in task: Task) throws {
             if typedByNirux {
-                shell.typeMissionPrompt("\u{1B}[200~:\u{1B}[201~", into: task.pty, keepingInFront: nil) { _ in }
+                task.pty.sendRaw("\u{1B}[200~:\u{1B}[201~\r", typedByNirux: true)
             } else {
                 task.pty.sendRaw(": which one\r")
             }

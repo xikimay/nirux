@@ -53,7 +53,7 @@ final class KeepFactFlowTests: XCTestCase {
             harness.waitUntil("the mode") { standIn.input.hasSuffix("\u{1B}[?2004;\(bracketed ? 1 : 2)$y") }
             XCTAssertTrue(try XCTUnwrap(task.columns.first?.terminalView).pasteWithProtection(text: text))
             let pasted = bracketed ? "\u{1B}[200~\(text)\u{1B}[201~" : "$y" + text
-            harness.waitUntil("the paste") { standIn.input.hasSuffix(pasted) }
+            harness.waitUntil("the paste") { standIn.typed.hasSuffix(pasted) }
         }
 
         /// A line of Claude's transcript, said by a person unless `origin` says otherwise.

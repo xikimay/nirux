@@ -478,8 +478,8 @@ final class AgentWakeFlowTests: XCTestCase {
             let message = AgentWake.talk(.outcome(asked, .answered([.init(name: "crates", value: "eight")])), at: now)
             let peer = NiruxShellView.bannerName(of: other)
             let answer = message.prompt(now: now, timeZone: .current, other: peer)
-            shell.type(message, saying: answer, into: column, of: kept.task, keepingInFront: process, now: Date().timeIntervalSince1970)
-            harness.waitUntil("the other agent’s answer") { kept.claude.input.contains(answer) }
+            shell.type(message, saying: answer, into: column, of: kept.task, to: try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())), now: Date().timeIntervalSince1970)
+            harness.waitUntil("the other agent’s answer") { kept.claude.input.contains(answer + "\u{1B}[201~\n") }
             try receive("UserPromptSubmit", ["prompt": answer])
             let reply = "Eight crates."
             try receive("PreToolUse", ["tool_name": "Write", "tool_use_id": "answer"])
@@ -539,11 +539,13 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = AgentWake(at: now + 60, reason: "renewal")
             shell.checkAgentWakes(now: now)
             XCTAssertNotNil(kept.task.wake, "not its time")
+            kept.pty.promptPatience = 0.3
             shell.checkAgentWakes(now: now + 60)
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
             XCTAssertTrue(kept.claude.input.hasPrefix("\u{1B}[200~[Nirux] "), kept.claude.input)
             XCTAssertNil(kept.task.wake, "spent")
             harness.waitUntil("the turn it starts is the wake's") { kept.column?.wakeTurn?.wokeAt == now + 60 }
+            harness.waitUntil("nobody took it") { shell.toast?.message.contains("took its wake: it may still be in its prompt") == true }
             shell.checkAgentWakes(now: now + 120)
             XCTAssertEqual(kept.claude.input.components(separatedBy: "[Nirux]").count, 2, "once")
         }
@@ -560,7 +562,7 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.checkAgentWakes(now: now)
             XCTAssertEqual(kept.task.wake, AgentWake(at: now - 1, reason: "renewal"), "still noted")
             XCTAssertEqual(try row(of: kept.task, in: shell).rowSummary.status.text, "Wake waits · prompt busy")
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), kept.claude.input)
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"), kept.claude.typed)
         }
     }
 
@@ -602,7 +604,7 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 - 1, reason: "renewal")
             shell.checkAgentWakes()
             XCTAssertNotNil(kept.task.wake, "still noted")
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), kept.claude.input)
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"), kept.claude.typed)
         }
     }
 
@@ -625,7 +627,7 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 - 1, reason: "renewal")
             shell.checkAgentWakes()
             XCTAssertNotNil(kept.task.wake, "still noted")
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), kept.claude.input)
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"), kept.claude.typed)
 
             // Saved with its column, read or not: its row still asks after a relaunch.
             @MainActor func savedQuestion() -> String? {
@@ -699,7 +701,7 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.checkAgentWakes(now: now)
             XCTAssertNil(kept.task.wake, "spent")
             XCTAssertEqual(kept.task.wokeAt, [now], "counted")
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed again")
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"), "not typed again")
             XCTAssertEqual(harness.terminalRestarts, [], "nor started again")
             // The turn it opened on ended unseen: its row tells it woke, at the time it opened.
             let opened = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance.startedAt
@@ -775,7 +777,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertFalse(noted.isError, noted.text)
             shell.checkAgentWakes(now: Date().timeIntervalSince1970 + 3_660)
             harness.waitUntil("the wake in its prompt") { second.claude.input.contains("You asked to wake for: renewal.") }
-            XCTAssertFalse(first.claude.input.contains("[Nirux]"))
+            XCTAssertFalse(first.claude.typed.contains("[Nirux]"))
         }
     }
 
@@ -1251,14 +1253,12 @@ final class AgentWakeFlowTests: XCTestCase {
             let shell = harness.shell
             let kept = try keptAgent(harness)
             let column = try XCTUnwrap(kept.column)
-            let claude = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+            let claude = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot()))
             shell.sideEffects.willPressEnter = { $0.sendRaw("x") }
             let now = Date().timeIntervalSince1970
             let wake = AgentWake(at: now - 1, reason: "renewal")
             kept.task.wake = wake
-            // Longer than a wake's: only a paste the terminal's queue can't hold waits for its Enter.
-            let long = String(repeating: "x", count: PtySession.inputQueueBytes)
-            shell.type(wake, saying: long, into: column, of: kept.task, keepingInFront: claude, now: now)
+            shell.type(wake, saying: "Renew it", into: column, of: kept.task, to: claude, now: now)
             harness.waitUntil("its row says it woke") { kept.task.last == AgentLast(at: now, state: .unread) }
             XCTAssertEqual(kept.task.last, AgentLast(at: now, state: .unread))
             XCTAssertNil(column.wakeTurn)
@@ -1357,7 +1357,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(held.rowSummary.mark, .needsYou)
             XCTAssertEqual(held.characterState, .asking)
             XCTAssertNotNil(held.choice(.budget(.keepGoing)))
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"))
 
             shell.wakeNow(kept.task)
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("[Nirux] The user wakes you now.") }
@@ -1399,7 +1399,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let held = try row(of: kept.task, in: shell)
             XCTAssertEqual(held.rowSummary.status.text, "Waits for the merge train")
             XCTAssertNotEqual(held.rowSummary.mark, .needsYou, "it ends by itself")
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"))
             kept.task.prInfo = Self.pullRequest(.merged)
             XCTAssertEqual(shell.wakeHold(of: kept.task, now: now), .mergeTrain, "the train can still be checking the merge")
             kept.task.prInfo = Self.pullRequest(.open)
@@ -1484,7 +1484,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(held.rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today")
             XCTAssertEqual(held.rowSummary.mark, .needsYou)
             XCTAssertEqual(held.choice(.wake)?.title, SidebarWakeOffer.pastDailyCap.button)
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"))
 
             let button = SidebarHitRegion.offer(workspaceIndex: held.index, workspaceID: kept.task.id, action: .wake)
             harness.waitUntil("Continue, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
@@ -1541,7 +1541,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertFalse(launch.contains("Continue the existing Nirux task"), "the wake opens it")
             harness.waitUntil("the wake spent") { kept.task.wake == nil }
             XCTAssertEqual(kept.task.wokeAt.count, 1, "counted")
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed into the old conversation")
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"), "not typed into the old conversation")
         }
     }
 
@@ -1656,7 +1656,7 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.checkAgentWakes(now: now)
             XCTAssertEqual(kept.task.watch, look.again(after: now, timeZone: .current), "the next one noted")
             XCTAssertEqual(kept.task.wokeAt, [], "the user's: not counted")
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed again")
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"), "not typed again")
             XCTAssertEqual(harness.terminalRestarts, [], "nor started again")
         }
     }
@@ -1771,7 +1771,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(look.agentUUID, kept.agentUUID)
             shell.checkAgentWakes(now: look.at)
             harness.waitUntil("the look in its Claude's prompt") { kept.claude.input.contains("on: new quotes.") }
-            XCTAssertFalse(agy.input.contains("[Nirux]"), "nor in Antigravity’s")
+            XCTAssertFalse(agy.typed.contains("[Nirux]"), "nor in Antigravity’s")
 
             shell.stopKeepingAnEye(kept.task)
             shell.dismissBanner()
@@ -1862,8 +1862,8 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(task.watch?.cli, .codex)
             XCTAssertEqual(task.watch?.agentUUID, uuid)
             XCTAssertEqual(task.wokeAt.count, AgentWake.dailyCap)
-            XCTAssertTrue(beside.claude.input.isEmpty)
-            XCTAssertTrue(agent.input.isEmpty)
+            XCTAssertTrue(beside.claude.typed.isEmpty)
+            XCTAssertTrue(agent.typed.isEmpty)
             shell.stopKeepingAnEye(task)
             XCTAssertNotNil(shell.keepAnEye(task, on: "the schedule", every: .hour, now: now), "two eligible terminals")
         }
@@ -1908,7 +1908,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertTrue(shell.toast?.message.contains("may have queued") == true)
             shell.checkAgentWakes(now: due + 2 * AgentWake.retryAfter)
             XCTAssertEqual(requests.count, 2)
-            XCTAssertTrue(agent.input.isEmpty)
+            XCTAssertTrue(agent.typed.isEmpty)
         }
     }
 
@@ -1961,7 +1961,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNil(shell.wake(kept.task, now: now, snapshot: ProcessSnapshot()))
             XCTAssertEqual(shell.wakeState(wake, of: kept.task, now: now, snapshot: ProcessSnapshot()), .blocked(why: "Claude Code runs there"))
             XCTAssertEqual(kept.task.wake, wake)
-            XCTAssertTrue(kept.claude.input.isEmpty)
+            XCTAssertTrue(kept.claude.typed.isEmpty)
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
         }
     }
@@ -2285,7 +2285,7 @@ final class AgentWakeFlowTests: XCTestCase {
             @MainActor func waits(_ why: String) {
                 shell.checkAgentWakes()
                 XCTAssertNotNil(kept.task.wake, why)
-                XCTAssertFalse(kept.claude.input.contains("[Nirux]"), why)
+                XCTAssertFalse(kept.claude.typed.contains("[Nirux]"), why)
             }
             kept.pty.sendRaw("Hello\r")
             say(.working, in: kept.pty)
@@ -2332,7 +2332,7 @@ final class AgentWakeFlowTests: XCTestCase {
             @MainActor func waits(_ why: String) {
                 XCTAssertEqual(kept.task.wake, wake)
                 XCTAssertEqual(shell.wakeState(wake, of: kept.task, now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()), .blocked(why: why))
-                XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+                XCTAssertFalse(kept.claude.typed.contains("[Nirux]"))
             }
             /// The user takes `conversation` up, and a turn runs in it; `late`: its hook is written after its terminal says so.
             @MainActor func resume(_ conversation: String, late: Bool = false) throws {
@@ -2418,7 +2418,7 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.checkAgentWakes(now: now)
             XCTAssertNil(kept.task.wake)
             XCTAssertEqual(kept.task.wokeAt, [now], "counted")
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed again")
+            XCTAssertFalse(kept.claude.typed.contains("[Nirux]"), "not typed again")
         }
     }
 

@@ -779,7 +779,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
             try take(columns[1], [.userPromptSubmit, .stop])
             fail(11, 2)
-            XCTAssertEqual(agents[0].input, "")
+            XCTAssertEqual(agents[0].typed, "")
         }
     }
 
@@ -1950,17 +1950,17 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             try BoardConfigSuggestionsTests.git(["switch", "-q", "-c", "another-branch"], at: login.cwd)
             try click(panel.resolveButton)
             waitUntil("the checkout change refused the paste") { panel.resolveButton.isEnabled && panel.sheetParent != nil }
-            XCTAssertEqual(agents[1].input, "")
+            XCTAssertEqual(agents[1].typed, "")
             try BoardConfigSuggestionsTests.git(["switch", "-q", "feat/login"], at: login.cwd)
             try click(panel.resolveButton)
             let expected = "PR #12 conflicts with `main`. Run `git pull`, then `git merge origin/main`, "
                 + "resolve the conflicts, run the tests, commit and push. Don't rebase or force-push."
             waitUntil("the selected column is focused with the complete draft") {
                 shell.activeWorkspace === login && login.columns[login.focusedIndex] === columns[1]
-                    && agents[1].input.hasSuffix("\u{1b}[201~")
+                    && agents[1].typed.hasSuffix("\u{1b}[201~")
             }
-            XCTAssertEqual(agents[1].input, "\u{1b}[200~" + expected + "\u{1b}[201~")
-            XCTAssertEqual(agents[0].input, "")
+            XCTAssertEqual(agents[1].typed, "\u{1b}[200~" + expected + "\u{1b}[201~")
+            XCTAssertEqual(agents[0].typed, "")
             XCTAssertEqual(agents[2].input, "my draft")
             XCTAssertFalse(queue.isRunning)
             XCTAssertEqual(queue.saved?.stopReason, saved.stopReason)

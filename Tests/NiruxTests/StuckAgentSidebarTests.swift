@@ -202,7 +202,7 @@ final class StuckAgentSidebarTests: XCTestCase {
             )
         }
 
-        XCTAssertEqual(pty.resumeFailedTurn(snapshot: ProcessSnapshot(), now: now), .notStopped)
+        XCTAssertEqual(pty.startResume(snapshot: ProcessSnapshot(), now: now), .notStopped)
         for event in [
             hook(.sessionStart), hook(.userPromptSubmit),
             // A subagent's dialog is still up when the main thread fails.
@@ -210,14 +210,16 @@ final class StuckAgentSidebarTests: XCTestCase {
         ] {
             pty.applyAgentHook(event, isUserFocused: false)
         }
-        XCTAssertEqual(pty.resumeFailedTurn(snapshot: ProcessSnapshot(), now: now), .notAtPrompt)
+        XCTAssertEqual(pty.startResume(snapshot: ProcessSnapshot(), now: now), .notAtPrompt)
         try await Task.sleep(for: .milliseconds(200))
-        XCTAssertFalse(agent.input.contains("continue"), "nothing typed into a dialog")
+        XCTAssertFalse(agent.typed.contains("continue"), "nothing typed into a dialog")
 
         pty.applyAgentHook(hook(.subagentStop, agent: "sub"), isUserFocused: false)
-        XCTAssertNil(pty.resumeFailedTurn(snapshot: ProcessSnapshot(), now: now + 1))
+        XCTAssertNil(pty.startResume(snapshot: ProcessSnapshot(), now: now + 1))
+        pty.sendRaw("continue\r")
+        pty.noteResumeTyped(byItself: false)
         try await waitUntil("continue typed") { agent.input.contains("continue") }
-        XCTAssertEqual(pty.resumeFailedTurn(snapshot: ProcessSnapshot(), now: now + 2), .alreadySent, "one click, one continue")
+        XCTAssertEqual(pty.startResume(snapshot: ProcessSnapshot(), now: now + 2), .alreadySent, "one click, one continue")
         XCTAssertNil(
             pty.agentResumeRefusal(
                 foreground: pty.foregroundProcess(snapshot: ProcessSnapshot()), snapshot: ProcessSnapshot(),
@@ -425,7 +427,7 @@ final class StuckAgentSidebarTests: XCTestCase {
 
         shell.interruptSilentAgent(workspaceIndex: 0, columnIndex: columnIndex, since: silence.since)
         try await waitUntil("Esc") { !agent.input.isEmpty }
-        XCTAssertFalse(agent.input.contains("Go on with the parser"), "not typed into a turn still running")
+        XCTAssertFalse(agent.typed.contains("Go on with the parser"), "not typed into a turn still running")
         XCTAssertEqual(turn(), .working, "not over before Claude says so")
         let stamp = ISO8601DateFormatter.string(
             from: Date(), timeZone: TimeZone(identifier: "UTC") ?? .current, formatOptions: [.withInternetDateTime, .withFractionalSeconds]

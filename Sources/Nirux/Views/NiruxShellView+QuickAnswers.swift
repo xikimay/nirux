@@ -9,13 +9,14 @@ extension NiruxShellView {
     /// .acceptsQuickAnswer`). False, and nothing typed, otherwise.
     @discardableResult
     func answerTurnQuestion(agentUUID: String, turnEndedAt: TimeInterval, answer: String) -> Bool {
-        guard let terminalInput = TypedPromptSanitizer.terminalInput(for: answer) else { return false }
+        guard TypedPromptSanitizer.sanitize(answer) != nil else { return false }
         // A hook still in the queue may say the agent moved on.
         guard AgentHookCenter.shared.drain(), let place = liveColumn(where: { $0.agentUUID == agentUUID }), let pty = place.column.pty,
-              pty.typeQuickAnswer(
-                  terminalInput, words: answer, to: turnEndedAt, foreground: pty.foregroundProcess(snapshot: ProcessSnapshot())
-              )
+              let front = pty.foregroundProcess(snapshot: ProcessSnapshot()), !pty.isPasting,
+              pty.acceptsQuickAnswer(to: turnEndedAt, foreground: front)
         else { return false }
+        pty.notePromptFromClick(words: answer)
+        typeLine(answer, into: pty, of: front, what: "your answer", for: place.workspace.title)
         if let index = workspaces.firstIndex(where: { $0 === place.workspace }) { noteCatchUpTaskAnswered(workspaceIndex: index) }
         return true
     }

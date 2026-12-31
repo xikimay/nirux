@@ -381,7 +381,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             try harness.withApp {
                 harness.press("x", keyCode: 0x07, [])
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-                XCTAssertEqual(standIn.input, "", "the cover took it")
+                XCTAssertEqual(standIn.typed, "", "the cover took it")
                 column.showCloud(nil, onAction: {}, onOpenPage: {})
                 harness.press("y", keyCode: 0x10, [])
                 harness.waitUntil("a key once the cover is down") { standIn.input == "y" }

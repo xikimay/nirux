@@ -348,13 +348,14 @@ extension NiruxShellView {
             )
             if recipient.id == seenAtPrompt, onSight == nil { onSight = .refused(refusal) }
             // Typed inside a paste still being written, it would garble both.
-            guard refusal == nil, !pty.isPasting, let delivery = MissionStore.shared.pendingPromptDelivery(delivery) else { continue }
+            guard refusal == nil, !pty.isPasting, let front = pty.foregroundProcess(snapshot: snapshot),
+                  let delivery = MissionStore.shared.pendingPromptDelivery(delivery) else { continue }
             // A Lead's grouped results, in one prompt: one wake for them all.
             let together = results.together(with: delivery).enumerated().compactMap { index, item -> (MissionStore.AcceptedEvent, String)? in
                 // A joined result the hook has, or may have claimed, isn't typed again.
                 guard index == 0 || (!missionWaits.typing.contains(item.event.id) && missionWaits.handedToHooks[item.event.id] == nil
                           && !(agent == .claude && leaveToHook(
-                              item, in: recipient, foreground: pty.foregroundProcess(snapshot: snapshot), places: places, now: now,
+                              item, in: recipient, foreground: front, places: places, now: now,
                               enabled: hooksOn,
                               text: {
                                   MissionStore.shared.pendingPromptDelivery(item).flatMap { missionText(for: $0, byHook: true) }
@@ -368,7 +369,7 @@ extension NiruxShellView {
             // What one paste holds; the rest waits for the next pass.
             let fitting = Array(together.prefix(MissionResultBatch.fittingCount(together.map(\.1))))
             guard fitting.first?.0.event.id == delivery.event.id,
-                  let paste = TypedPromptSanitizer.bracketedPaste(for: fitting.map(\.1).joined(separator: MissionResultBatch.separator))
+                  let text = TypedPromptSanitizer.sanitize(fitting.map(\.1).joined(separator: MissionResultBatch.separator))
             else { continue }
             let typedItems = fitting.map(\.0)
             // Those left out wait for the next pass, after this prompt's turn:
@@ -383,23 +384,15 @@ extension NiruxShellView {
                 : nil
             let recipientTitle = MissionPromptText.quoted((toChild ? childWorkspace : parentWorkspace)?.title ?? mission.branch)
             missionWaits.typing.formUnion(together.map(\.0.event.id))
-            let front = pty.foregroundProcess(snapshot: snapshot)?.instance
-            typeMissionPrompt(paste, into: pty, keepingInFront: front, typedByNirux: !byUser) { [weak self] typed in
+            let what = byUser ? "your answer" : typedItems.count > 1 ? "\(typedItems.count) task results" : "a Mission message"
+            typeMissionPrompt(text, into: pty, of: front, typedByNirux: !byUser) { [weak self] typed in
                 guard let self else { return }
                 // Cut, only the first's start surely went in: the rest go again.
                 for (index, item) in typedItems.enumerated() { self.finishTyping(item, typed == .cut && index > 0 ? .left : typed, at: now) }
                 for item in leftOut { self.finishTyping(item, .left, at: now) }
-                let what = byUser ? "your answer" : typedItems.count > 1 ? "\(typedItems.count) task results" : "a Mission message"
                 self.reportUnsent(typed, what: what, for: recipientTitle, telling: sender)
-                // agy says when it takes a prompt (OSC 7501 working).
-                guard typed == .sent, agent == .agy, let front else { return }
-                self.checkStarted(front, in: pty, since: now) { shell in
-                    if let sender {
-                        shell.tellProposer(sender, "Your message to “\(recipientTitle)” was typed into its prompt, but Antigravity hasn't "
-                            + "started it: it may still sit there. Look at “\(recipientTitle)” before sending it again.")
-                    }
-                    shell.showToast("Antigravity in “\(recipientTitle)” hasn't started the Mission message typed into it.")
-                }
+            } unanswered: { [weak self] in
+                self?.reportUnanswered(what, by: recipientTitle, telling: sender)
             }
             missionWaits.noteTyped(into: recipient, at: now)
             if recipient.id == seenAtPrompt { onSight = .typed }
@@ -571,9 +564,8 @@ extension NiruxShellView {
         return true
     }
 
-    /// Runs `notice` when `process`, an agent that says its state (Codex,
-    /// Antigravity), started no turn `MissionWaitState.startWait` after
-    /// `sentAt`, when Nirux handed it a message.
+    /// Runs `notice` when `process`, a Codex, started no turn
+    /// `MissionWaitState.startWait` after `sentAt`, when Nirux handed it a message.
     func checkStarted(
         _ process: ProcessInstance, in pty: PtySession, since sentAt: TimeInterval, notice: @escaping @MainActor (NiruxShellView) -> Void
     ) {
@@ -642,6 +634,16 @@ extension NiruxShellView {
         showToast(user)
     }
 
+    /// Tells them that nothing says the agent of `recipient` took `what`, its
+    /// Enter pressed.
+    func reportUnanswered(_ what: String, by recipient: String, telling sender: NewTask.MissionParent?) {
+        if let sender {
+            tellProposer(sender, "Your message to “\(recipient)” was typed into its prompt, but nothing says its agent took it: "
+                + "it may still sit there. Look at “\(recipient)” before sending it again.")
+        }
+        showToast("Nothing says that “\(recipient)” took \(what): it may still be in its prompt, unsent.")
+    }
+
     /// What became of a Mission message Nirux typed.
     enum TypedMessage: Equatable, Sendable {
         /// All of it, and its Enter.
@@ -659,69 +661,68 @@ extension NiruxShellView {
         case endedBeforeEnter
     }
 
-    /// `paste` (a bracketed paste) and Enter into `pty`: in one write when
-    /// the terminal's input queue holds it with its Enter, else as the agent
-    /// reads it (`PtySession.pasteInBackground`), Enter once it is all in,
-    /// for the agent it went to, with no key since and no dialog. `done`
-    /// says what became of it.
+    /// Pastes `text` at the prompt of `front`, then sends it (`submitPaste`).
+    /// `done` says what became of it, at its Enter if it had one; then
+    /// `unanswered`, if nothing tells that the agent took it.
     /// `typedByNirux` false: the user's own words (an answer from the
     /// popover), their prompt.
     func typeMissionPrompt(
-        _ paste: String, into pty: PtySession, keepingInFront process: ProcessInstance?, typedByNirux: Bool = true,
-        done: @escaping @MainActor @Sendable (TypedMessage) -> Void
+        _ text: String, into pty: PtySession, of front: ForegroundProcess, typedByNirux: Bool = true, isMidTurn: Bool = false,
+        done: @escaping @MainActor @Sendable (TypedMessage) -> Void, unanswered: @escaping @MainActor @Sendable () -> Void
     ) {
-        guard paste.utf8.count + 1 > PtySession.inputQueueBytes else {
-            pty.sendRaw(paste + "\r", typedByNirux: typedByNirux)
-            return done(.sent)
-        }
-        pty.pasteInBackground(paste, keepingInFront: process, cancelled: { false }) { [weak self] result, typedAt in
+        guard let text = TypedPromptSanitizer.sanitize(text),
+              let paste = TypedPromptSanitizer.bracketedPaste(for: text, to: front.interactiveAgent) else { return done(.left) }
+        let process = front.instance
+        pty.pasteInBackground(paste, keepingInFront: process, typedByNirux: typedByNirux, cancelled: { false }) { [weak self] result, typedAt in
             guard result.outcome == .pasted else { return done(result.written > 0 ? .cut : .left) }
-            // After the keys ghostty routed meanwhile, noted the same way.
-            DispatchQueue.main.async {
-                guard let self else { return done(.inPrompt(why: "Nirux is closing")) }
-                self.pressEnter(after: typedAt, into: pty, for: process, typedByNirux: typedByNirux, done: done)
+            guard let self else { return done(.inPrompt(why: "Nirux is closing")) }
+            Task {
+                var isSent = false
+                let end = await self.submitPaste(
+                    of: text, typedAt: typedAt, to: front, in: pty, isMidTurn: isMidTurn,
+                    while: { _ in
+                        self.sideEffects.willPressEnter(pty)
+                        return self.isOpen(pty)
+                    },
+                    press: { isAgain in
+                        guard pty.pressEnter(keepingInFront: process, typedByNirux: typedByNirux, isAgain: isAgain) else { return false }
+                        if !isAgain {
+                            isSent = true
+                            done(.sent)
+                        }
+                        return true
+                    }
+                )
+                switch end {
+                case .taken: if !isSent { done(.sent) }
+                case .unconfirmed: unanswered()
+                case .left where isSent: break
+                case .left:
+                    let typed = self.unsent(in: pty, of: front)
+                    // An Enter of the user's may have sent it.
+                    guard case .inPrompt = typed, pty.lastEnter(since: typedAt) != nil else { return done(typed) }
+                    done(.sent)
+                    unanswered()
+                }
             }
         }
     }
 
-    /// Enter after a long paste typed at `typedAt`, if nothing since makes
-    /// it someone else's prompt. An empty process snapshot is read again.
-    /// A session record that shows its `claude` waiting on a screen is
-    /// read again this many times, `recordRereadDelay` apart, before Enter
-    /// is given up: Claude Code writes it after the change, so it may still
-    /// show a dialog the hooks saw close.
-    nonisolated static let recordRereads = 4
-    nonisolated static let recordRereadDelay: TimeInterval = 0.5
+    func isOpen(_ pty: PtySession) -> Bool {
+        workspaces.contains { !$0.isClosing && $0.columns.contains { $0.pty === pty } }
+    }
 
-    private func pressEnter(
-        after typedAt: TimeInterval, into pty: PtySession, for process: ProcessInstance?, typedByNirux: Bool, tries: Int = 3,
-        rereads: Int = recordRereads, done: @escaping @MainActor @Sendable (TypedMessage) -> Void
-    ) {
-        guard workspaces.contains(where: { !$0.isClosing && $0.columns.contains { $0.pty === pty } }) else { return done(.left) }
-        sideEffects.willPressEnter(pty)
-        let snapshot = ProcessSnapshot()
-        func again(after delay: TimeInterval, tries: Int, rereads: Int) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self else { return done(.inPrompt(why: "Nirux is closing")) }
-                self.pressEnter(
-                    after: typedAt, into: pty, for: process, typedByNirux: typedByNirux, tries: tries, rereads: rereads, done: done
-                )
-            }
+    /// Why a message all pasted at the prompt of `front` got no Enter.
+    private func unsent(in pty: PtySession, of front: ForegroundProcess) -> TypedMessage {
+        guard isOpen(pty) else { return .left }
+        let snapshot = readsProcesses()
+        if snapshot.isEmpty { return .inPrompt(why: "Nirux couldn't read the running processes") }
+        if !snapshot.contains(front.instance) { return .endedBeforeEnter }
+        if pty.showsClaudeOffer(of: pty.foregroundProcess(snapshot: snapshot)) { return .beforeOffer }
+        if PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) {
+            return .inPrompt(why: "Claude Code shows a screen of its own")
         }
-        if snapshot.isEmpty, tries > 1 { return again(after: 0.5, tries: tries - 1, rereads: rereads) }
-        guard !snapshot.isEmpty else { return done(.inPrompt(why: "Nirux couldn't read the running processes")) }
-        // Its agent ended after the paste, its exit maybe not read yet.
-        if let process, !snapshot.contains(process) { return done(.endedBeforeEnter) }
-        guard !pty.showsClaudeOffer(of: pty.foregroundProcess(snapshot: snapshot)) else { return done(.beforeOffer) }
-        // The paste's own keys are the last: anything since is someone's.
-        guard pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot)
-        else { return done(.inPrompt(why: "someone typed meanwhile or a dialog opened")) }
-        if let process, PtySession.sessionRecord(of: process).showsWait(of: process) {
-            guard rereads > 0 else { return done(.inPrompt(why: "Claude Code shows a screen of its own")) }
-            return again(after: Self.recordRereadDelay, tries: tries, rereads: rereads - 1)
-        }
-        pty.sendRaw("\r", typedByNirux: typedByNirux)
-        done(.sent)
+        return .inPrompt(why: "someone typed meanwhile or a dialog opened")
     }
 
     /// The column a Mission message is typed into: the parent's for a
@@ -844,13 +845,14 @@ extension NiruxShellView {
             }
             let refusal = pty.missionPromptRefusal(runningSince: now, snapshot: snapshot, seenByUser: column.id == seenAtPrompt, agent: agent)
             if column.id == seenAtPrompt, onSight == nil { onSight = .refused(refusal) }
-            guard refusal == nil, let paste = TypedPromptSanitizer.bracketedPaste(for: notice.text) else {
+            guard refusal == nil, let text = TypedPromptSanitizer.sanitize(notice.text) else {
                 pendingLeadNotices.append(notice)
                 continue
             }
             let lead = MissionPromptText.quoted(workspace.title)
             missionWaits.typing.insert(notice.id)
-            typeMissionPrompt(paste, into: pty, keepingInFront: process.instance, typedByNirux: !notice.isFromUser) { [weak self] typed in
+            let what = notice.isFromUser ? "your message" : "a message"
+            typeMissionPrompt(text, into: pty, of: process, typedByNirux: !notice.isFromUser) { [weak self] typed in
                 guard let self else { return }
                 self.missionWaits.typing.remove(notice.id)
                 if notice.isFromUser, [.cut, .endedBeforeEnter].contains(typed) {
@@ -860,12 +862,9 @@ extension NiruxShellView {
                     self.noteTaken(notice)
                     self.letterTyped(notice.waitID)
                 }
-                self.reportUnsent(typed, what: notice.isFromUser ? "your message" : "a message", for: lead, telling: nil)
-                if typed == .sent, agent == .agy {
-                    self.checkStarted(process.instance, in: pty, since: now) { shell in
-                        shell.showToast("Antigravity in “\(lead)” hasn't started the notice typed into it.")
-                    }
-                }
+                self.reportUnsent(typed, what: what, for: lead, telling: nil)
+            } unanswered: { [weak self] in
+                self?.reportUnanswered(what, by: lead, telling: nil)
             }
             missionWaits.noteTyped(into: column, at: now)
             if column.id == seenAtPrompt { onSight = .typed }

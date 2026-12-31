@@ -167,6 +167,8 @@ final class UIFlowHarness {
         windowsBefore = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
         shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()
+        // Most stand-in agents draw no prompt box to wait for.
+        shell.missionWaits.enterPatience = 0
         shell.mergeQueueLockFolder = URL(fileURLWithPath: root).appendingPathComponent("locks")
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
@@ -190,6 +192,8 @@ final class UIFlowHarness {
     /// Dismisses what the test left open and closes the windows it created.
     private func closeWindows() {
         modalWatchdog?.invalidate()
+        // What watches a line typed there ends, and lets go of the shell.
+        shell.workspaces.flatMap(\.columns).forEach { $0.pty?.markClosed() }
         shell.stopHeartbeat()
         shell.commandPalette?.dismiss()
         shell.searchPanel?.dismiss()
@@ -749,6 +753,14 @@ private struct IsolatedEnvironment {
             if let value { setenv(name, value, 1) } else { unsetenv(name) }
         }
         try? FileManager.default.removeItem(atPath: root)
+    }
+}
+
+extension PtySession {
+    /// A prompt the user's click sends, its Enter with it.
+    func typePromptFromUser(_ input: String) {
+        notePromptFromClick()
+        sendRaw(input)
     }
 }
 

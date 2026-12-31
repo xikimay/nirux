@@ -123,7 +123,7 @@ final class ProductRegisterTests: XCTestCase {
             view.select(other)
             XCTAssertTrue(view.prompt.isHidden)
             view.sendPrompt()
-            XCTAssertTrue(agent.input.isEmpty)
+            XCTAssertTrue(agent.typed.isEmpty)
             view.select(first)
             XCTAssertEqual(view.prompt.stringValue, "Summarize the result")
             view.sendPrompt()

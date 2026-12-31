@@ -106,7 +106,7 @@ extension NiruxShellView {
             guard let foreground = target.foreground else { break }
             switch wake.cli {
             case .claude, .agy:
-                type(wake, saying: prompt(), into: target.column, of: task, keepingInFront: foreground.instance, now: now, telling: merged?.number)
+                type(wake, saying: prompt(), into: target.column, of: task, to: foreground, now: now, telling: merged?.number)
             case .codex:
                 guard queue(wake, saying: prompt(), into: target.column, of: task, snapshot: snapshot, now: now, telling: merged?.number) else { return .wait }
             }
@@ -396,10 +396,10 @@ extension NiruxShellView {
     /// none of it went in, else counted in its day: its Enter went, the
     /// turn it starts is the wake's; held back, its row says that it woke.
     func type(
-        _ wake: AgentWake, saying prompt: String, into column: ColumnState, of task: WorkspaceState, keepingInFront process: ProcessInstance,
+        _ wake: AgentWake, saying prompt: String, into column: ColumnState, of task: WorkspaceState, to front: ForegroundProcess,
         now: TimeInterval, telling merged: Int? = nil
     ) {
-        guard let pty = column.pty, let paste = TypedPromptSanitizer.bracketedPaste(for: prompt) else { return }
+        guard let pty = column.pty, let text = TypedPromptSanitizer.sanitize(prompt) else { return }
         let next = wake.again(after: now, timeZone: .current)
         if wake.talk != nil {
             task.isTypingMessage = true
@@ -410,7 +410,10 @@ extension NiruxShellView {
         updateSidebar()
         let context = noteContext(for: wake)
         let thread = wake.cli == .agy ? column.wakeThread(snapshot: ProcessSnapshot()) : nil
-        typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
+        let what = if let talk = wake.talk {
+            if case .question = talk { "the question of “\(otherAgent(of: talk))”" } else { "what came of its question" }
+        } else { "its wake" }
+        typeMissionPrompt(text, into: pty, of: front) { [weak self, weak task, weak column] typed in
             guard let self, let task else { return }
             // Another agent's message its agent can't have read whole goes again.
             let again = typed == .left || (wake.talk != nil && [.cut, .endedBeforeEnter].contains(typed))
@@ -426,15 +429,9 @@ extension NiruxShellView {
                 if typed == .sent { self.noteTalkTurn(wake, of: task, in: column, at: now, inputAt: column?.pty?.lastUserInputAt) }
                 if typed == .sent {
                     column?.noteTurn = context.map {
-                        .init(prompt, context: $0, at: now, delivery: .typed(process, inputAt: pty.lastInputAt))
+                        .init(prompt, context: $0, at: now, delivery: .typed(front.instance, inputAt: pty.lastInputAt))
                     }
                     column?.wakeWent(at: now)
-                    if wake.cli == .agy {
-                        self.checkStarted(process, in: pty, since: now) { [weak column, weak task] shell in
-                            guard let task, task.isResident, !task.isClosing, column?.wakeTurn?.wokeAt == now else { return }
-                            shell.showToast("Antigravity in “\(task.title)” hasn’t started the wake typed into its prompt.")
-                        }
-                    }
                 } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             }
@@ -443,13 +440,15 @@ extension NiruxShellView {
                 self.saveState()
                 self.updateSidebar()
             }
-            guard let talk = wake.talk else { return self.reportUnsent(typed, what: "its wake", for: task.title, telling: nil) }
-            let what = if case .question = talk { "The question of “\(self.otherAgent(of: talk))”" } else { "What came of its question" }
+            let said = what.prefix(1).uppercased() + what.dropFirst()
             switch typed {
-            case .cut: self.showToast("\(what) was cut off in the prompt of “\(task.title)”: clear it there, and Nirux types it again.")
-            case .endedBeforeEnter: self.showToast("\(what) went into the prompt of “\(task.title)”, but its \(wake.cli.name) ended before Enter: it goes again once \(wake.cli.name) runs there, or on Wake Now.")
-            default: self.reportUnsent(typed, what: what.prefix(1).lowercased() + what.dropFirst(), for: task.title, telling: nil)
+            case .cut where wake.talk != nil: self.showToast("\(said) was cut off in the prompt of “\(task.title)”: clear it there, and Nirux types it again.")
+            case .endedBeforeEnter where wake.talk != nil: self.showToast("\(said) went into the prompt of “\(task.title)”, but its \(wake.cli.name) ended before Enter: it goes again once \(wake.cli.name) runs there, or on Wake Now.")
+            default: self.reportUnsent(typed, what: what, for: task.title, telling: nil)
             }
+        } unanswered: { [weak self, weak task, weak column] in
+            guard let task, task.isResident, !task.isClosing, column?.wakeTurn?.wokeAt == now else { return }
+            self?.reportUnanswered(what, by: task.title, telling: nil)
         }
         missionWaits.noteTyped(into: column, at: now)
     }

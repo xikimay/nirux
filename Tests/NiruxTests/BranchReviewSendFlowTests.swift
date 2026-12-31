@@ -105,9 +105,9 @@ final class BranchReviewSendFlowTests: XCTestCase {
             }
             panel.sendButton?.performClick(nil)
 
-            harness.waitUntil("the paste") { shell.reviewSendPanel == nil && agents[0].input.contains("Say why, please.") }
-            XCTAssertFalse(agents[1].input.contains("Say why"))
-            XCTAssertFalse(agents[2].input.contains("Say why"))
+            harness.waitUntil("the paste") { shell.reviewSendPanel == nil && agents[0].typed.contains("Say why, please.") }
+            XCTAssertFalse(agents[1].typed.contains("Say why"))
+            XCTAssertFalse(agents[2].typed.contains("Say why"))
             XCTAssertTrue(workspace.columns[workspace.focusedIndex].pty === claudes[0], "the user reads it there")
             RunLoop.main.run(until: Date().addingTimeInterval(0.5))
             XCTAssertNil(review.review?.record.comment(id: "c1")?.sent, "not before Claude takes it")

@@ -171,7 +171,7 @@ final class LeadRestartFlowTests: XCTestCase {
                 let delivery = MissionStore.AcceptedEvent(mission: mission, event: question)
                 XCTAssertEqual(NiruxShellView.recipientAgent(of: delivery, foreground: front), agent)
                 shell.typeMissionMessages()
-                XCTAssertTrue(queued.isEmpty && standIn.input.isEmpty)
+                XCTAssertTrue(queued.isEmpty && standIn.typed.isEmpty)
                 let now = Date().timeIntervalSince1970
                 @MainActor func handOff(_ at: TimeInterval) -> SidebarMissionQuestion.HandOff? {
                     shell.missionQuestions(foreground: foreground, now: at)[ObjectIdentifier(child)]?.handOff
@@ -207,7 +207,7 @@ final class LeadRestartFlowTests: XCTestCase {
                 report(.done)
                 shell.tellProposer(NewTask.MissionParent(workspaceID: lead.workspace.id, agentUUID: lead.agentUUID), "Notice for the Lead.")
                 harness.waitUntil("the Lead's notice") { received("Notice for the Lead.") }
-                if agent == .codex { XCTAssertEqual(standIn.input, "") }
+                if agent == .codex { XCTAssertEqual(standIn.typed, "") }
             }
         }
     }
@@ -444,7 +444,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertTrue(lead.workspace.runsRestartedLead(relaunched))
             shell.typeMissionMessages()
             XCTAssertTrue(MissionStore.shared.pendingPromptDeliveries().contains { $0.event.id == question.id })
-            XCTAssertFalse(resumed.input.contains(question.message))
+            XCTAssertFalse(resumed.typed.contains(question.message))
             try reportFirstTurnEnded(in: pty, agentUUID: lead.agentUUID, sessionID: sessionID)
             shell.typeMissionMessages()
             harness.waitUntil("the Mission question in the resumed conversation") { resumed.input.contains(question.message) }
@@ -625,7 +625,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertEqual(try String(contentsOfFile: variables, encoding: .utf8), "new\nunset\n1\n\(lead.agentUUID)\n")
             shell.typeMissionMessages()
             XCTAssertTrue(MissionStore.shared.pendingPromptDeliveries().contains { $0.event.id == question.id })
-            XCTAssertFalse(fresh.input.contains(question.message))
+            XCTAssertFalse(fresh.typed.contains(question.message))
             try reportFirstTurnEnded(in: pty, agentUUID: lead.agentUUID)
             shell.typeMissionMessages()
             harness.waitUntil("the waiting question in the fresh Lead's prompt") { fresh.input.contains(question.message) }
@@ -811,7 +811,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertEqual(column.pty?.hasExited, true, "its terminal stays ended")
             XCTAssertTrue(column.isShowingShellExit)
             XCTAssertEqual(harness.terminalRestarts.count, 1)
-            XCTAssertEqual(fresh.input, "", "no Claude started")
+            XCTAssertEqual(fresh.typed, "", "no Claude started")
 
             harness.alertResponses = [.alertSecondButtonReturn]
             harness.shell.requestRestartLead(spaceID: lead.space)
@@ -1072,7 +1072,7 @@ final class LeadRestartFlowTests: XCTestCase {
             try reportFirstTurnEnded(in: leadPty, agentUUID: lead.agentUUID, sessionID: sessionID)
             shell.typeMissionMessages()
             harness.waitUntil("the Lead's question in the promoted conversation") { promoted.input.contains(question.message) }
-            XCTAssertFalse(promoted.input.contains(ownQuestion.message))
+            XCTAssertFalse(promoted.typed.contains(ownQuestion.message))
             XCTAssertEqual(leadColumn.persistedClaudeRestore(foregroundProcess: relaunched), .resume(sessionID))
         }
     }

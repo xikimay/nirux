@@ -13,8 +13,10 @@
 \* mailbox while a waiter hook is armed, takes it back and types it when none
 \* is, and settles a hook's claim once the session's transcript shows the
 \* model read it (checkClaim, settle; a failed record keeps the claim and
-\* tries again, recordLater). The waiter claims and prints it; the
-\* session can end and be resumed; Nirux can quit or crash, which ends the
+\* tries again, recordLater). Claude can drop the Enter of a typed message
+\* (while it reads a picture in it): the message is recorded all the same, and
+\* Nirux presses Enter again while the prompt shows it, or tells its sender
+\* (submitPaste). The waiter claims and prints it; the session can end and be resumed; Nirux can quit or crash, which ends the
 \* session (its terminals go), and settles the mailbox at launch. The Lead can
 \* withdraw a tell (withdraw_tell), or replace an answer, a withdrawal and a new
 \* message in one save (reply): taken out of the waiter's reach first, then
@@ -84,7 +86,9 @@ CONSTANTS
     SweepDropsOldClaims, \* before #963: the launch sweep drops a day-old claim
     ForgetsUnrecorded,   \* before #963: settle forgets a claim whose record failed
     CanWithdraw,         \* the message is a tell its Lead may withdraw, or an answer it may replace
-    WithdrawLeavesLetter \* never shipped: a withdrawal recorded, its letter left to the waiter
+    WithdrawLeavesLetter, \* never shipped: a withdrawal recorded, its letter left to the waiter
+    Unwatched,           \* before submitPaste typed messages: nobody looks after Enter
+    CrashInWatchWindow   \* a crash between an Enter claude dropped and the next one
 
 VARIABLES
     place,      \* "none", "waiting", "claimed", "owed"
@@ -104,11 +108,12 @@ VARIABLES
     printed,    \* the waiter printed it: claude gives it to the model
     transcript, \* the model read it from the hook
     seen,       \* times the model got it
-    told,       \* typed but its agent ended before Enter: its sender is told
+    told,       \* typed but its agent ended before Enter, or nothing says it took it: its sender is told
+    dropped,    \* the watched Enter claude dropped: "no", "shown" at its prompt, or "gone" with its session
     retrying    \* a read claim whose record failed waits for recordLater
 
 vars == <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
-          session, epoch, ends, crashes, waiter, printed, transcript, seen, told, retrying>>
+          session, epoch, ends, crashes, waiter, printed, transcript, seen, told, dropped, retrying>>
 
 MaxEpoch == MaxSessionEnds + MaxCrashes
 
@@ -131,6 +136,7 @@ TypeOK ==
     /\ transcript \in BOOLEAN
     /\ seen \in 0..3
     /\ told \in BOOLEAN
+    /\ dropped \in {"no", "shown", "gone"}
     /\ retrying \in BOOLEAN
 
 Init ==
@@ -152,6 +158,7 @@ Init ==
     /\ transcript = FALSE
     /\ seen = 0
     /\ told = FALSE
+    /\ dropped = "no"
     /\ retrying = FALSE
 
 \* No claude started before the claim runs its session (claudeRuns).
@@ -163,7 +170,7 @@ Recipient == session = "running"
 Record(fails) ==
     store' = IF fails \/ store = "withdrawn" THEN store ELSE "delivered"
 
-claude == <<session, epoch, ends, waiter, printed, transcript, seen>>
+claude == <<session, epoch, ends, waiter, printed, transcript, seen, dropped>>
 
 -----------------------------------------------------------------------------
 \* Nirux: a pass for the message (typeMissionMessages, leaveToHook)
@@ -222,23 +229,27 @@ TypeStart ==
     /\ UNCHANGED <<place, claimEpoch, store, app, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
     /\ UNCHANGED retrying
 
-\* Its Enter went in (.sent), or its agent ended first (.endedBeforeEnter:
-\* recorded, its sender told), or none of it got in (.left).
+\* Its Enter went in (.sent), taken or dropped, or its agent ended first
+\* (.endedBeforeEnter: recorded, its sender told), or none of it got in (.left).
 TypeEnter ==
     /\ app = "up"
     /\ step = "typing"
     /\ \/ /\ Recipient
           /\ seen' = seen + 1
           /\ step' = "typed"
-          /\ UNCHANGED <<held, told>>
+          /\ UNCHANGED <<held, told, dropped>>
+       \/ /\ Recipient
+          /\ dropped' = IF Unwatched THEN "no" ELSE "shown"
+          /\ step' = "typed"
+          /\ UNCHANGED <<held, told, seen>>
        \/ /\ ~Recipient
           /\ told' = TRUE
           /\ step' = "typed"
-          /\ UNCHANGED <<held, seen>>
+          /\ UNCHANGED <<held, seen, dropped>>
        \/ /\ ~Recipient
           /\ step' = "idle"
           /\ held' = FALSE
-          /\ UNCHANGED <<seen, told>>
+          /\ UNCHANGED <<seen, told, dropped>>
     /\ UNCHANGED <<place, claimEpoch, store, app, check, checkRead, checkEnded, crashes>>
     /\ UNCHANGED <<session, epoch, ends, waiter, printed, transcript>>
     /\ UNCHANGED retrying
@@ -254,6 +265,26 @@ TypeRecord ==
           /\ place' = IF ~fails /\ place = "owed" THEN "none" ELSE place
     /\ step' = "idle"
     /\ UNCHANGED <<claimEpoch, app, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
+
+\* The prompt still shows it at rest: its Enter again.
+PressAgain ==
+    /\ app = "up"
+    /\ dropped = "shown"
+    /\ dropped' = "no"
+    /\ seen' = seen + 1
+    /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded, crashes, told>>
+    /\ UNCHANGED <<session, epoch, ends, waiter, printed, transcript>>
+    /\ UNCHANGED retrying
+
+\* Its time is up, or its claude ended (reportUnanswered).
+Unanswered ==
+    /\ app = "up"
+    /\ dropped # "no"
+    /\ dropped' = "no"
+    /\ told' = TRUE
+    /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded, crashes>>
+    /\ UNCHANGED <<session, epoch, ends, waiter, printed, transcript, seen>>
     /\ UNCHANGED retrying
 
 -----------------------------------------------------------------------------
@@ -337,6 +368,7 @@ Crash ==
     /\ app = "up"
     /\ crashes < MaxCrashes
     /\ CrashInTypingWindow \/ step # "typed"
+    /\ CrashInWatchWindow \/ dropped = "no"
     /\ app' = "launching"
     /\ crashes' = crashes + 1
     /\ step' = "idle"
@@ -345,6 +377,7 @@ Crash ==
     /\ session' = "ended"
     /\ waiter' = "none"
     /\ printed' = FALSE
+    /\ dropped' = "no"
     /\ retrying' = FALSE
     /\ UNCHANGED <<place, claimEpoch, store, checkRead, checkEnded, epoch, ends, transcript, seen, told>>
 
@@ -369,7 +402,7 @@ Arm ==
     /\ waiter = "none"
     /\ waiter' = "armed"
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
-                   session, epoch, ends, crashes, printed, transcript, seen, told>>
+                   session, epoch, ends, crashes, printed, transcript, seen, told, dropped>>
     /\ UNCHANGED retrying
 
 \* It times out, or its session moved on (/clear): never while it holds a
@@ -378,7 +411,7 @@ WaiterLeaves ==
     /\ waiter = "armed"
     /\ waiter' = "none"
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
-                   session, epoch, ends, crashes, printed, transcript, seen, told>>
+                   session, epoch, ends, crashes, printed, transcript, seen, told, dropped>>
     /\ UNCHANGED retrying
 
 Claim ==
@@ -388,7 +421,7 @@ Claim ==
     /\ claimEpoch' = epoch
     /\ waiter' = "holding"
     /\ UNCHANGED <<store, app, step, held, check, checkRead, checkEnded,
-                   session, epoch, ends, crashes, printed, transcript, seen, told>>
+                   session, epoch, ends, crashes, printed, transcript, seen, told, dropped>>
     /\ UNCHANGED retrying
 
 Print ==
@@ -396,7 +429,7 @@ Print ==
     /\ waiter' = "none"
     /\ printed' = TRUE
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
-                   session, epoch, ends, crashes, transcript, seen, told>>
+                   session, epoch, ends, crashes, transcript, seen, told, dropped>>
     /\ UNCHANGED retrying
 
 ModelReads ==
@@ -407,7 +440,7 @@ ModelReads ==
     /\ transcript' = TRUE
     /\ seen' = seen + 1
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
-                   session, epoch, ends, crashes, waiter, told>>
+                   session, epoch, ends, crashes, waiter, told, dropped>>
     /\ UNCHANGED retrying
 
 \* /exit, a kill, or its terminal closed: what claude held goes with it. Nirux
@@ -419,6 +452,7 @@ SessionEnd ==
     /\ ends' = ends + 1
     /\ waiter' = "none"
     /\ printed' = FALSE
+    /\ dropped' = IF dropped = "no" THEN "no" ELSE "gone"
     /\ checkEnded' = IF app = "up" /\ check = "reading" THEN TRUE ELSE checkEnded
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead,
                    epoch, crashes, transcript, seen, told>>
@@ -432,7 +466,7 @@ Resume ==
     /\ session' = "running"
     /\ epoch' = epoch + 1
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
-                   ends, crashes, waiter, printed, transcript, seen, told>>
+                   ends, crashes, waiter, printed, transcript, seen, told, dropped>>
     /\ UNCHANGED retrying
 
 -----------------------------------------------------------------------------
@@ -441,10 +475,11 @@ Done ==
     /\ store # "pending"
     /\ step = "idle"
     /\ check = "none"
+    /\ dropped = "no"
     /\ UNCHANGED vars
 
 Nirux ==
-    \/ Decide \/ Post \/ Retract \/ TypeStart \/ TypeEnter \/ TypeRecord \/ WithdrawRecord
+    \/ Decide \/ Post \/ Retract \/ TypeStart \/ TypeEnter \/ TypeRecord \/ PressAgain \/ Unanswered \/ WithdrawRecord
     \/ CheckStart \/ CheckEnd \/ RecordRetry \/ Launch
 Hook == Arm \/ Claim \/ Print
 
@@ -458,8 +493,9 @@ Spec ==
 \* The model gets the message once at most.
 AtMostOnce == seen <= 1
 
-\* Recorded only once the model got it, or its sender was told it may not have.
-NoFalseRecord == store = "delivered" => seen >= 1 \/ told
+\* Recorded only once the model got it, or its sender was told it may not have,
+\* or while Nirux still looks whether it did.
+NoFalseRecord == store = "delivered" => seen >= 1 \/ told \/ dropped # "no"
 
 \* Its Lead told it is withdrawn, the model never gets it.
 WithdrawnUnseen == store = "withdrawn" => seen = 0 /\ ~told

@@ -1881,8 +1881,8 @@ struct AgentStatusMachine {
         return said.at
     }
 
-    /// Its thread shows the prompt sent with the Enter of `time`: what was typed before went with it.
-    mutating func noteCodexRead(enteredAt time: TimeInterval) {
+    /// The agent took what was sent with the Enter of `time`: what was typed before went with it.
+    mutating func noteBoxEmptied(byEnterOf time: TimeInterval) {
         boxEmptiedAt = max(boxEmptiedAt ?? 0, time)
     }
 

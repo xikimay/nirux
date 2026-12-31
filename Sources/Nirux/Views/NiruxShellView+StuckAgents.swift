@@ -167,9 +167,10 @@ extension NiruxShellView {
         defer { updateSidebar(snapshot: snapshot) }
         guard let (_, pty) = stuckAgentTerminal(workspaceIndex: workspaceIndex, columnIndex: columnIndex) else { return }
         let refusal = pty.agentTurnFailure?.failedAt == failedAt
-            ? pty.resumeFailedTurn(snapshot: snapshot, now: Date().timeIntervalSince1970)
+            ? pty.startResume(snapshot: snapshot, now: Date().timeIntervalSince1970)
             : .notStopped
-        if let refusal { showToast(Self.resumeRefusalText(refusal)) }
+        if let refusal { return showToast(Self.resumeRefusalText(refusal)) }
+        typeContinue(into: pty, snapshot: snapshot, byItself: false, for: workspaces[workspaceIndex].title)
     }
 
     /// Start again clicked under an agent that didn't start: its launch runs

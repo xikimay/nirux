@@ -35,7 +35,7 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertEqual(pastes, [TypedPromptSanitizer.bracketedPaste(for: "Please check again")!])
             XCTAssertEqual(shell.toast?.message, "Part of the message from your iPhone stayed in the prompt of “\(task.title)”, unsent")
-            XCTAssertFalse(worker.input.contains("Please check again"))
+            XCTAssertFalse(worker.typed.contains("Please check again"))
             XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] != nil })
             XCTAssertEqual(task.cloudJournal?.line.key, key)
             try show(task, false)
@@ -66,7 +66,7 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.directText = "Stay private"
             sync(harness, seeing: cloud, until: "the claim was refused and retired") { cloud.outcomes == ["refused"] && cloud.offered == nil }
             XCTAssertEqual(cloud.takes, 1)
-            XCTAssertFalse(worker.input.contains("Stay private"))
+            XCTAssertFalse(worker.typed.contains("Stay private"))
         }
     }
 
@@ -223,7 +223,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, seeing: cloud, until: "CLI delivery") { cloud.outcomes == ["delivered"] }
             XCTAssertEqual(requests.map(\.thread), [thread])
             XCTAssertEqual(requests.map(\.message), ["Try once"])
-            XCTAssertFalse(worker.input.contains("Try once"))
+            XCTAssertFalse(worker.typed.contains("Try once"))
             cloud.directText = "Then this"
             let polls = cloud.polls
             sync(harness, until: "a poll before its turn starts") { cloud.polls > polls + 1 }
@@ -759,7 +759,7 @@ private extension XCTestCase {
             column.launch("exec /bin/zsh -fic " + "(\(command)); source /dev/stdin".shellQuoted, agent: agent)
             harness.waitUntil("Lead prompt") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
             let pty = try XCTUnwrap(column.pty)
-            (pty.enterPatience, pty.promptPatience) = (0.02, 60)
+            (shell.missionWaits.enterPatience, pty.promptPatience) = (0.02, 60)
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
             AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words, conversation in
                 shell?.cloudJournalSaid(words, of: conversation, by: resolution.column, in: resolution.workspace)
@@ -853,7 +853,7 @@ extension CloudJournalFlowTests {
             try hook(.userPromptSubmit, of: column, in: shell)
             try hook(.stop, of: column, in: shell, saying: "Ready.")
             let pty = try XCTUnwrap(column.pty)
-            pty.enterPatience = 0
+            shell.missionWaits.enterPatience = 0
             cloud.onTake = { pty.promptPatience = 0.2 }
             defer { cloud.onTake = nil }
             let transport = shell.sideEffects.cloudTransport
@@ -987,7 +987,7 @@ extension CloudJournalFlowTests {
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertEqual(cloud.deletes, 0)
             XCTAssertNotNil(shell.leadShare(lead, journal: journal))
-            XCTAssertFalse(worker.input.contains("Expired"))
+            XCTAssertFalse(worker.typed.contains("Expired"))
         }
     }
 
@@ -1008,7 +1008,7 @@ extension CloudJournalFlowTests {
             XCTAssertNil(shell.cloudJournalCenter.mail[old.line.key])
             XCTAssertEqual(cloud.deletes, 0)
             XCTAssertTrue(cloud.outcomes.isEmpty)
-            XCTAssertFalse(worker.input.contains("Never pasted"))
+            XCTAssertFalse(worker.typed.contains("Never pasted"))
             XCTAssertEqual(cloud.takes, 1)
             let restored = LeadConversations()
             restored.restore([:])
@@ -1030,7 +1030,7 @@ extension CloudJournalFlowTests {
             XCTAssertEqual(cloud.deletes, 1)
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertTrue(cloud.outcomes.isEmpty)
-            XCTAssertFalse(worker.input.contains("Never pasted"))
+            XCTAssertFalse(worker.typed.contains("Never pasted"))
         }
     }
 
@@ -1080,7 +1080,7 @@ extension CloudJournalFlowTests {
             sync(harness, until: "question withdrawn") { cloud.entries.contains { $0.type == "wait.closed" } }
             XCTAssertEqual(cloud.checkedAnswers, [seq])
             XCTAssertFalse(cloud.entries.contains { $0.fields["by"] as? Int == seq })
-            XCTAssertFalse(worker.input.contains("Withdrawn answer"))
+            XCTAssertFalse(worker.typed.contains("Withdrawn answer"))
             XCTAssertNil(lead.cloudJournal?.line.runner?.toGive.first)
         }
     }
@@ -1195,8 +1195,8 @@ extension CloudJournalFlowTests {
             XCTAssertTrue(harness.alerts.isEmpty)
             XCTAssertNil(shell.leadSharePause(in: space))
             XCTAssertEqual(back.claude.input.components(separatedBy: "Check my notebook").count, 2)
-            XCTAssertFalse(back.claude.input.contains("Pack the tent"))
-            XCTAssertFalse(worker.input.contains("Check my notebook"))
+            XCTAssertFalse(back.claude.typed.contains("Pack the tent"))
+            XCTAssertFalse(worker.typed.contains("Check my notebook"))
             XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.compactMap { $0.fields["text"] as? String }, ["On it.", "Reported."])
         }
     }
@@ -1223,7 +1223,7 @@ extension CloudJournalFlowTests {
             try takes("For this one", third, in: lead, harness)
             sync(harness, seeing: cloud, until: "the new message delivered") { cloud.outcomes == ["refused", "delivered"] }
             XCTAssertTrue(third.input.contains("For this one"))
-            for input in [worker.input, second.input, third.input] { XCTAssertFalse(input.contains("For the last conversation")) }
+            for input in [worker.typed, second.typed, third.typed] { XCTAssertFalse(input.contains("For the last conversation")) }
             XCTAssertEqual(cloud.generation, generation)
             XCTAssertEqual(cloud.deletes, 0)
         }
@@ -1246,7 +1246,7 @@ extension CloudJournalFlowTests {
             sync(harness, seeing: cloud, until: "a free message") { cloud.outcomes == ["delivered"] }
             XCTAssertTrue(cloud.checkedAnswers.isEmpty)
             XCTAssertTrue(worker.input.contains("Go on"))
-            XCTAssertFalse(worker.input.contains("Send it"))
+            XCTAssertFalse(worker.typed.contains("Send it"))
         }
     }
 
@@ -1415,7 +1415,7 @@ extension CloudJournalFlowTests {
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertEqual(submitted, ["Check that"])
             XCTAssertEqual(cloud.outcomes, ["delivered"])
-            XCTAssertFalse(worker.input.contains("Check that"))
+            XCTAssertFalse(worker.typed.contains("Check that"))
             let front = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
             let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
                 "type": "agent-turn-complete", "thread-id": session, "input-messages": ["Review"] + submitted, "last-assistant-message": "Checked."
@@ -1536,7 +1536,7 @@ extension CloudJournalFlowTests {
             cloud.directText = "Queue me"
             sync(harness, until: "dequeue rechecks approval") { denied }
             XCTAssertEqual(cloud.takes, 1)
-            XCTAssertFalse(worker.input.contains("Queue me"))
+            XCTAssertFalse(worker.typed.contains("Queue me"))
             XCTAssertFalse(cloud.outcomes.contains("delivered"))
         }
     }
@@ -2055,7 +2055,7 @@ extension CloudJournalFlowTests {
             NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
             harness.waitUntil("a read on its way, before the answer and the away watch", timeout: 15) { center.performing.contains(key) }
             cloud.answer("Yes, renew it", to: wait)
-            harness.waitUntil("the answer typed at its prompt, before the away watch", timeout: 25) { worker.input.contains("Yes, renew it") }
+            harness.waitUntil("the answer typed at its prompt, before the away watch", timeout: 25) { worker.typed.contains("Yes, renew it") }
             harness.waitUntil("its paste ending, no read on its way") { held.end != nil && center.performing.isEmpty }
             shell.stopCloudJournalsAway()
             shell.stopStuckWatch()
@@ -2179,7 +2179,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             }
             XCTAssertFalse(cloud.requests.contains { $0.contains("/images/") })
             XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
-            XCTAssertFalse(worker.input.contains("🌕"))
+            XCTAssertFalse(worker.typed.contains("🌕"))
             let correction = cloud.answer("Use the corrected answer", to: wait)
             try takes("Use the corrected answer", worker, in: task, harness)
             sync(harness, until: "only the corrected answer reaches the agent") {
@@ -2203,7 +2203,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             cloud.answer("/clear", to: wait, images: [id])
             let answer = cloud.answer("", to: wait, images: [id])
             sync(harness, until: "the photo is requested") { cloud.requests.contains("GET \(path)") }
-            XCTAssertFalse(worker.input.contains(id.uuidString))
+            XCTAssertFalse(worker.typed.contains(id.uuidString))
             XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
             let shell = harness.shell
             let key = try XCTUnwrap(task.cloudJournal?.line.key)
@@ -2223,7 +2223,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             sync(harness, until: "the missing attachment is requested again") {
                 cloud.requests.dropFirst(requests).contains("GET \(path)")
             }
-            XCTAssertFalse(worker.input.contains(id.uuidString))
+            XCTAssertFalse(worker.typed.contains(id.uuidString))
             XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
             cloud.pictures[path] = image
             try takes("\(id.uuidString).png", worker, in: task, harness)
@@ -2231,7 +2231,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
                     && worker.input.contains("\(id.uuidString).png")
             }
-            XCTAssertFalse(worker.input.contains("/clear"))
+            XCTAssertFalse(worker.typed.contains("/clear"))
             let file = try XCTUnwrap(worker.input.components(separatedBy: .newlines)
                 .first(where: { $0.contains(id.uuidString) })?.components(separatedBy: "\u{1B}").first)
             let url = URL(fileURLWithPath: file)
@@ -2265,7 +2265,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             cloud.answer("＃ remember this", to: wait)
             let answer = cloud.answer("Yes, renew it", to: wait)
             try takes("Yes, renew it", worker, in: task, harness)
-            XCTAssertFalse(["/clear", "rm -rf", "fix the tests", "remember this"].contains(where: worker.input.contains), "commands never typed: \(worker.input)")
+            XCTAssertFalse(["/clear", "rm -rf", "fix the tests", "remember this"].contains(where: worker.typed.contains), "commands never typed: \(worker.typed)")
             sync(harness, until: "its wait closed by that answer") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] as? Int == answer }
             }
@@ -3628,7 +3628,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertNil(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.answer, "nothing to click")
             XCTAssertEqual(handed.map(\.thread), Array(repeating: thread, count: 4))
             XCTAssertEqual(handed.map(\.message), ["Yes, deploy", "Deploy to staging", "eu-west", queued], "each once")
-            XCTAssertFalse(worker.input.contains("deploy"), "never typed")
+            XCTAssertFalse(worker.typed.contains("deploy"), "never typed")
 
             XCTAssertEqual(kill(codex.instance.pid, SIGKILL), 0)
             @MainActor func status() -> String? { cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String }
@@ -3653,13 +3653,13 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             let answer = cloud.answer("Yes, renew it", to: wait)
             sync(harness, until: "the answer read") { task.cloudJournal?.line.runner?.toGive.map(\.seq) == [answer] }
             sync(harness, until: "a heartbeat with the answer read") { true }
-            XCTAssertFalse(worker.input.contains("Yes, renew it"), worker.input)
+            XCTAssertFalse(worker.typed.contains("Yes, renew it"), worker.typed)
 
             try hook(.userPromptSubmit, of: column, in: harness.shell)
             sync(harness, until: "its wait closed, nothing delivered") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
             }
-            XCTAssertFalse(worker.input.contains("Yes, renew it"), worker.input)
+            XCTAssertFalse(worker.typed.contains("Yes, renew it"), worker.typed)
         }
     }
 
@@ -3916,7 +3916,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             shell.pasteCloudAnswer(link)
             XCTAssertTrue(shell.activeWorkspace === task, "the click shows the offer first")
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
-            XCTAssertEqual(worker.input, "")
+            XCTAssertEqual(worker.typed, "")
 
             try RecordedClaudeScreen.named("narrow 28").show(on: pty)
             try takes("Renew it", worker, in: task, harness)
@@ -3946,7 +3946,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 }
                 @MainActor func row() throws -> SidebarCloudLine { try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())) }
                 shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
-                harness.waitUntil("the paste over") { worker.input.contains("Renew it") && shell.cloudJournalCenter.pasting.isEmpty }
+                harness.waitUntil("the paste over") { worker.typed.contains("Renew it") && shell.cloudJournalCenter.pasting.isEmpty }
                 XCTAssertEqual(try row().text, goesOn ? "Claude’s offer holds an answer from Nirux Cloud · Paste it" : "Answer from Nirux Cloud waits · Paste it")
                 XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
 
@@ -3960,7 +3960,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                     sync(harness, until: "the answer given") {
                         cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
                     }
-                    harness.waitUntil("pasted again") { worker.input.components(separatedBy: "Renew it").count == 3 }
+                    harness.waitUntil("pasted again") { worker.typed.components(separatedBy: "Renew it").count == 3 }
                 }
             }
         }
@@ -3995,7 +3995,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 offer.show(on: pty)
             }
             sync(harness, until: "pasted by itself, the offer drawn") {
-                worker.input.contains("\u{1B}[201~") && shell.cloudJournalCenter.pasting.isEmpty
+                worker.typed.contains("\u{1B}[201~") && shell.cloudJournalCenter.pasting.isEmpty
             }
             XCTAssertEqual(worker.input.hasSuffix("\n"), isEntered)
             let notice = isEntered ? "may be unsent: check the prompt" : "unsent: answer Claude’s offer there, then press Enter"
@@ -4076,8 +4076,8 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             shell.pasteCloudAnswer(CloudAnswerLink(journal: journal, sequence: first))
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, second)
             shell.pasteCloudAnswer(CloudAnswerLink(journal: journal, sequence: second))
-            harness.waitUntil("the clicked answer typed") { worker.input.contains("New answer") && shell.cloudJournalCenter.pasting.isEmpty }
-            XCTAssertFalse(worker.input.contains("Old answer"))
+            harness.waitUntil("the clicked answer typed") { worker.typed.contains("New answer") && shell.cloudJournalCenter.pasting.isEmpty }
+            XCTAssertFalse(worker.typed.contains("Old answer"))
             XCTAssertNil(shell.toast, "a click leaves Enter to the user")
         }
     }
@@ -4107,7 +4107,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             shell.syncCloudJournals(snapshot: harness.shownReading())
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
             shell.pasteCloudAnswer(CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer))
-            harness.waitUntil("the click typed the answer") { worker.input.contains("Explicit answer") }
+            harness.waitUntil("the click typed the answer") { worker.typed.contains("Explicit answer") }
             pty.sendRaw("\r")
             try hook(.userPromptSubmit, of: column, in: shell)
             let nextEnd = Date().timeIntervalSince1970
@@ -4220,7 +4220,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             }
             shell.syncCloudJournals(snapshot: harness.shownReading())
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
-            XCTAssertFalse(worker.input.contains("Renew it"))
+            XCTAssertFalse(worker.typed.contains("Renew it"))
             let sidebar = shell.sidebar
             @MainActor func linkArea() -> SidebarHitArea? {
                 sidebar.hitAreas.first { area in
@@ -4247,7 +4247,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             shell.pasteCloudAnswer(link)
             pty.sendRaw("!")
             harness.waitUntil("the worker saw the key following the paste") { worker.input.hasSuffix("!") }
-            XCTAssertTrue(worker.input.hasSuffix("\u{1B}[200~Renew it\u{1B}[201~!"))
+            XCTAssertTrue(worker.typed.hasSuffix("\u{1B}[200~Renew it\u{1B}[201~!"))
             XCTAssertEqual(worker.input.components(separatedBy: "Renew it").count, 2)
         }
     }
@@ -4368,7 +4368,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             sync(harness, until: "A's answer closes A's wait") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
             }
-            XCTAssertFalse(standIn.input.contains("Renew it"))
+            XCTAssertFalse(standIn.typed.contains("Renew it"))
             XCTAssertFalse(cloud.entries.contains { $0.type == "task.status" && $0.fields["status"] as? String == "stopped" })
         }
     }
@@ -4403,14 +4403,14 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
             pty.sendRaw("first marker")
             harness.waitUntil("the worker read past the refused click") { worker.input.hasSuffix("first marker") }
-            XCTAssertFalse(worker.input.contains("For the first Claude"))
+            XCTAssertFalse(worker.typed.contains("For the first Claude"))
             shell.readsProcesses = { ProcessSnapshot() }
             let returned = harness.shownReading()
             shell.syncCloudJournals(snapshot: returned)
             XCTAssertEqual(shell.cloudAnswerWait(task, snapshot: returned)?.answer, link)
             shell.pasteCloudAnswer(link)
             harness.waitUntil("the original Claude received its answer after fg without a new Stop") {
-                worker.input.contains("first marker\u{1B}[200~For the first Claude\u{1B}[201~")
+                worker.typed.contains("first marker\u{1B}[200~For the first Claude\u{1B}[201~")
                     && task.cloudJournal?.line.runner?.waits == []
             }
             try hook(.stop, of: column, in: shell, saying: "A later turn")
@@ -4551,7 +4551,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertEqual(cloud.entries.filter { $0.type.hasPrefix("wait.") }.map(\.type), ["wait.opened"])
             XCTAssertTrue(cloud.started.isEmpty)
             XCTAssertEqual(cloud.polls, 0)
-            XCTAssertTrue(worker.input.isEmpty)
+            XCTAssertTrue(worker.typed.isEmpty)
         }
     }
 
@@ -4667,7 +4667,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertEqual(task.cloudJournal?.line.step, .resume)
             XCTAssertNil(task.cloudJournal?.line.runner)
             XCTAssertEqual(task.cloudJournal?.questionOwner, owner)
-            XCTAssertFalse(worker.input.contains("Original terminal only"))
+            XCTAssertFalse(worker.typed.contains("Original terminal only"))
 
             try show(task, false)
             task.isResident = true
@@ -4904,7 +4904,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             sync(harness, until: "the explicit retry closes its wait") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == seq }
             }
-            harness.waitUntil("the worker reads its retry") { worker.input.contains("After relaunch") }
+            harness.waitUntil("the worker reads its retry") { worker.typed.contains("After relaunch") }
             harness.waitUntil("the server accepted the close") { shell.cloudJournalCenter.performing.isEmpty }
             task.cloudJournal = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal).relaunched
             sync(harness, until: "the completed paste is read back at the same prompt") { task.cloudJournal?.line.runner != nil }
@@ -4988,7 +4988,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertNil(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal?.pendingPaste)
             pty.sendRaw("!")
             harness.waitUntil("the worker read past the refused paste") { worker.input.hasSuffix("!") }
-            XCTAssertFalse(worker.input.contains("After the editor"))
+            XCTAssertFalse(worker.typed.contains("After the editor"))
             shell.sideEffects.sharesTerminalInput = { $0.sharesTerminalInput($1) }
             let writer = shell.sideEffects.pasteCloudAnswer
             var refused = false
@@ -5001,7 +5001,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertNil(task.cloudJournal?.pendingPaste, "the terminal accepted zero bytes")
             shell.sideEffects.pasteCloudAnswer = writer
             shell.pasteCloudAnswer(link)
-            harness.waitUntil("the zero-byte refusal can be retried") { worker.input.contains("After the editor") }
+            harness.waitUntil("the zero-byte refusal can be retried") { worker.typed.contains("After the editor") }
         }
     }
 
@@ -5149,7 +5149,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
 /// A stand-in Claude Code in the middle of a turn: it says it works, as 2.1.353
 /// does, and draws its prompt box.
 @MainActor
-private struct WorkingClaude {
+struct WorkingClaude {
     let printer: AgentPrinter
     var transcript: URL { printer.folder.appending(path: "transcript.jsonl") }
 
@@ -6080,7 +6080,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         for tookTheFirst in [false, true] { // told of only after the second
             try withClaudeAtWork { turn in
                 try rest(turn)
-                turn.pty.enterPatience = 0.5
+                turn.shell.missionWaits.enterPatience = 0.5
                 var told = 0
                 let tell = turn.pty.onUserMessage
                 turn.pty.onUserMessage = {
@@ -6139,7 +6139,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
     func testAMessageClaudeIsSlowToClearIsDelivered() throws {
         try withClaudeAtWork { turn in
             try rest(turn)
-            turn.pty.enterPatience = 60
+            turn.shell.missionWaits.enterPatience = 60
             try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
             turn.cloud.directText = Self.text
             enters(turn)
@@ -6149,7 +6149,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 looks.withLock { $0 += 1 }
                 return read()
             }
-            turn.pty.enterPatience = 0
+            turn.shell.missionWaits.enterPatience = 0
             turn.harness.waitUntil("looks at its old box") { looks.withLock { $0 } > 1 }
             try say(WorkingClaude.working + WorkingClaude.screen(), turn)
             poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
@@ -6205,7 +6205,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         for (why, isMidTurn, box, patience, reason, presses) in cases {
             try withClaudeAtWork { turn in
                 if !isMidTurn { try rest(turn) }
-                (turn.pty.enterPatience, turn.pty.promptPatience) = (patience, 0.5)
+                (turn.shell.missionWaits.enterPatience, turn.pty.promptPatience) = (patience, 0.5)
                 try turn.printer.answer(paste: WorkingClaude.screen(box))
                 turn.cloud.directText = Self.text
                 if isMidTurn {
@@ -6229,7 +6229,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         for (box, isMidTurn) in [(Self.text, true), ("", false)] {
             try withClaudeAtWork { turn in
                 if !isMidTurn { try rest(turn) }
-                (turn.pty.enterPatience, turn.pty.promptPatience) = (0.02, 0.5)
+                (turn.shell.missionWaits.enterPatience, turn.pty.promptPatience) = (0.02, 0.5)
                 try turn.printer.answer(paste: WorkingClaude.screen(box), enter: isMidTurn ? "\u{1B}[2J" : nil)
                 turn.cloud.directText = Self.text
                 enters(turn)
@@ -6247,7 +6247,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         for words in [nil, "Run the tests"] {
             try withClaudeAtWork { turn in
                 try rest(turn)
-                (turn.pty.enterPatience, turn.pty.promptPatience) = (60, 2)
+                (turn.shell.missionWaits.enterPatience, turn.pty.promptPatience) = (60, 2)
                 try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
                 turn.cloud.directText = Self.text
                 enters(turn)
@@ -6649,7 +6649,7 @@ private extension XCTestCase {
             let script = "(\(beforeWorker)\n\(workerCommand(worker))); source /dev/stdin"
             column.launch("exec /bin/zsh -fic " + script.shellQuoted, agent: agent)
             harness.waitUntil(agent.name) { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
-            (pty.enterPatience, pty.promptPatience) = (0.02, 60)
+            (harness.shell.missionWaits.enterPatience, pty.promptPatience) = (0.02, 60)
             try body(harness, task, cloud, worker)
         }
     }
