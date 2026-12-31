@@ -175,6 +175,15 @@ extension MergeQueue {
         /// One pull request's, while its queue goes on.
         static let takenBack = StopReason(kind: .user, message: "The user took back their yes to it.")
 
+        private static let onTakenBack = ", whose yes the user took back: merging it would merge both."
+
+        /// `number` holds the commits of `taken`.
+        static func holdsTakenBack(_ number: Int, _ taken: Int, url: String?) -> StopReason {
+            StopReason(kind: .dependency, message: "#\(number) holds the commits of #\(taken)" + onTakenBack, url: url)
+        }
+
+        var isOnTakenBack: Bool { kind == .dependency && message.contains(Self.onTakenBack) }
+
         let kind: Kind
         let message: String
         private let checksTimedOut: Bool?

@@ -1099,8 +1099,7 @@ extension MergeQueue {
                     return mergeChecks(head: head, index: index)
                 }
                 guard isIn?.behindBy != 0 || isLanded?.behindBy == 0 else {
-                    return stop(StopReason(kind: .dependency, message: "#\(number) holds the commits of #\(taken.number), whose yes the user took "
-                        + "back: merging it would merge both.", url: pullRequest.url))
+                    return stop(.holdsTakenBack(number, taken.number, url: pullRequest.url))
                 }
             }
             guard let comparison else { return cannotCompare(head) }

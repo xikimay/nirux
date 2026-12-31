@@ -78,7 +78,18 @@ extension NiruxShellView {
                 + "merge queue leaves \(isOne ? "it" : "them") out. Don’t merge or queue \(isOne ? "it" : "them") unless they bring it up; a new head "
                 + "may be asked about."
         }
-        showToast("You took back your yes to \(versions.map { "#\($0.number)" }.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))))")
+        if !warnsOfMergeElsewhere(versions, in: queue) { showToast("You took back your yes to \(Self.listed(versions))") }
+    }
+
+    /// Only a Stop there reaches a queue another Nirux runs.
+    private func warnsOfMergeElsewhere(_ versions: [MergeVersion], in queue: MergeQueueController?) -> Bool {
+        let elsewhere = versions.filter { queue?.mergesElsewhere($0.number) == true }
+        if !elsewhere.isEmpty { showToast("Another Nirux merges \(Self.listed(elsewhere)): press Stop there") }
+        return !elsewhere.isEmpty
+    }
+
+    private static func listed(_ versions: [MergeVersion]) -> String {
+        versions.map { "#\($0.number)" }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
     }
 
     /// At each heartbeat: a yes to one merged or closed is over, and one
@@ -165,8 +176,9 @@ extension NiruxShellView {
     /// Not Now for the card's lines it named, an Undo for the yes they had. A
     /// merge GitHub was asked for already goes on.
     private func refuseToMerge(_ asked: [Agreement.Version], saidTo reader: Ask.Asker, in key: MergeQueueKey) {
-        // After a relaunch, a train left to resume may hold it.
+        // After a relaunch, a train left to resume may hold it, or another Nirux goes on with it.
         let queue = mergeBoard(of: key) == nil ? mergeQueues[key] : mergeQueue(projectID: key.projectID, repository: key.repository)
+        queue?.refreshSavedForLead()
         let yeses = mergeAsks.yeses[key], onCard = Self.versions(openMergeAsk(in: key)?.lines)
         let versions = asked.compactMap { asked -> MergeVersion? in
             let number = asked.pullRequest.number, canLeave = queue?.canLeave(number) == true
@@ -178,6 +190,7 @@ extension NiruxShellView {
         }
         guard !versions.isEmpty else { return }
         noteMergeNo(to: versions, in: key, saidTo: reader)
+        _ = warnsOfMergeElsewhere(versions, in: queue)
     }
 
     /// "Stop", or "don't merge" to no question that names any: the yeses of

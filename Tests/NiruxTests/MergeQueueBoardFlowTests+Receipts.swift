@@ -284,6 +284,33 @@ extension MergeQueueBoardFlowTests {
         }
     }
 
+    /// It is out of reach here: the toast says where.
+    @MainActor
+    func testATypedNoSaysThatAnotherNiruxMergesIt() throws {
+        try withReady { shell, _, queue, _ in
+            guard shell.mergeQueueLockFolder.path.hasPrefix(root + "/") else { return XCTFail("the Mac's own locks") }
+            let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
+            defer { lock.release() }
+            var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(14, head: Self.b)], cadence: .train)
+            _ = engine.handle(.start, now: 0)
+            MergeQueueController.waitForFiles()
+            MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date()).save(to: try XCTUnwrap(queue.files?.state))
+            try say("no", to: "widgets", asked: "Shall I merge #14?", onceRead: ["login": (14, Self.b)], in: shell)
+            XCTAssertEqual(shell.toast?.message, "Another Nirux merges #14: press Stop there")
+        }
+    }
+
+    /// A queue that takes the new head goes on without that yes: its row says nothing.
+    func testAYesEndsOnceAQueueHasAnotherHead() {
+        let agreed = MergeVersion(number: 14, head: Self.b), key = MergeQueueKey(projectID: "space", repository: MQ.widgets)
+        var yeses = MergeYeses()
+        yeses.note([agreed], on: nil, by: nil, answer: "a", at: 1, as: .standing, in: key)
+        yeses.lend([agreed], to: key)
+        XCTAssertEqual(yeses[key][14]?.stage, .lent)
+        yeses.lend([MergeVersion(number: 14, head: MQ.sha("c"))], to: key)
+        XCTAssertNil(yeses[key][14])
+    }
+
     /// Said again in words after a click: what its card warned of is agreed to still.
     func testAYesSaidAgainStillCoversWhatItsCardShowed() throws {
         let version = MergeVersion(number: 14, head: Self.b), key = MergeQueueKey(projectID: "space", repository: MQ.widgets)

@@ -1158,12 +1158,13 @@ extension NiruxShellView {
             }
             let waiting: [MergeQueue.Entry] = controller.saved?.entries.filter { $0.step == .waiting } ?? []
             let behind: [Int] = waiting.map(\.number).filter(controller.selection.contains)
+            let takenBack: [Int] = controller.saved?.entries.filter { $0.isTakenBack && numbers.contains($0.number) }.map(\.number) ?? []
             if let refusal = controller.resume(settings: settings, byLead: true) {
                 return answer("\(chosen.name)'s \(train.name) can't be resumed: \(refusal.message)", true)
             }
             dismissedMergeQueueNotices.remove(controller.key)
             mergeQueueDidChange(projectID: space.id)
-            let others: [Int] = numbers.filter { !riding.contains($0) && !behind.contains($0) }
+            let others: [Int] = numbers.filter { !(riding + behind + takenBack).contains($0) }
             let resumed: String = riding.count == train.parts.count
                 ? "Resumed \(chosen.name)'s \(train.name) with \(named(riding)) on its commit: its checks are read again, "
                     + "nothing is composed anew."
@@ -1173,7 +1174,9 @@ extension NiruxShellView {
             let again: String = others.isEmpty ? ""
                 : others.count == 1 ? " \(named(others)) isn't in this queue: queue it again now, for the train after."
                 : " \(named(others)) aren't in this queue: queue them again now, for the train after."
-            return answer(resumed + after + again, false)
+            let out: String = takenBack.isEmpty ? ""
+                : " The user took back their yes to \(named(takenBack)): leave \(takenBack.count == 1 ? "it" : "them") out unless they bring it up."
+            return answer(resumed + after + again + out, false)
         }
         if controller.takesAdditions, cadence == .train, let engine = controller.engine {
             // What rides or landed is the queue's own. One that waits for a later train, or left one, is read again:

@@ -119,6 +119,9 @@ final class MergeQueueEngineTests: XCTestCase {
         built.send(.takeBack([52]))
         XCTAssertNil(built.run(world))
         XCTAssertEqual(built.stopReason?.message, "#53 holds the commits of #52, whose yes the user took back: merging it would merge both.")
+        let notice = MergeQueue.leadEndNotice(repository: "acme/widgets", phase: built.engine.phase, isLeads: true, merged: [], current: 53)
+        XCTAssertEqual(notice, "The merge queue of acme/widgets stopped on #53 (dependency). It holds the commits of a pull request whose yes the "
+            + "user took back: leave that one out, and queue this one again once it doesn't hold them.")
 
         var apart = world
         apart.compares[.compare(base: a, head: b)] = .some(lacking)

@@ -97,9 +97,16 @@ struct MergeYeses {
         move(to: .standing, in: key) { $1.answer == answer && $1.stage == .answering }
     }
 
-    /// A queue starts or goes on with these.
+    /// A queue starts or goes on with these; a yes to another head is over.
     mutating func lend(_ versions: [MergeVersion], to key: MergeQueueKey) {
-        move(to: .lent, in: key) { number, yes in versions.contains { $0.number == number && yes.heads.contains($0.head) } }
+        for version in versions {
+            guard let yes = yeses[key]?[version.number] else { continue }
+            if yes.heads.contains(version.head) {
+                yeses[key]?[version.number]?.stage = .lent
+            } else if yes.stage != .answering {
+                yeses[key]?[version.number] = nil
+            }
+        }
     }
 
     /// GitHub is asked to merge these, their heads with the queue's own

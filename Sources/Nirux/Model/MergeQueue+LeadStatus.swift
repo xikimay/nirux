@@ -85,6 +85,8 @@ extension MergeQueue {
             }
             let next = switch reason.kind {
             case .agentBusy: " Its agent stayed busy: queue it again only once that agent is back at its prompt."
+            case .dependency where reason.isOnTakenBack: " It holds the commits of a pull request whose yes the user took back: leave that one "
+                + "out, and queue this one again once it doesn't hold them."
             case .dependency: " It holds another open pull request's commits: queue the two together, or it once that one landed."
             case .github: " GitHub didn't answer:" + (resume ?? " nothing to fix, merge_queue_status has the journal.")
             case .runner: " GitHub gave its jobs no runner and nothing failed:"

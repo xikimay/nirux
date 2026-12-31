@@ -490,6 +490,8 @@ extension MergeQueue.Engine {
         case .conflicts(let others, let paths):
             return MergeQueue.StopReason(kind: .conflict, message: "#\(left.number) conflicts with \(Self.numbers(others)), merged in "
                 + "this train\(files(paths)): it merges on \(base) alone.", url: url)
+        case .needs(let other) where isTakenBack(other):
+            return .holdsTakenBack(left.number, other, url: url)
         case .needs(let other):
             return MergeQueue.StopReason(kind: .dependency, message: "#\(left.number) holds the head of #\(other), which isn’t in this "
                 + "train: landing it would land #\(other) unchecked. It rides with #\(other), or once #\(other) landed.", url: url)

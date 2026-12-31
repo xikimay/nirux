@@ -247,6 +247,11 @@ final class MergeQueueController {
         isRunning ? engine?.canLeave(number) == true : !runsElsewhere && saved?.resumes(number) == true
     }
 
+    /// Another Nirux runs it, and may still merge it.
+    func mergesElsewhere(_ number: Int) -> Bool {
+        runsElsewhere && saved?.entries.contains { $0.number == number && $0.step != .done && !$0.isTakenBack } == true
+    }
+
     /// It rides the queue that runs here, or landed with it.
     func holds(_ number: Int) -> Bool { isRunning && engine?.holds(number) == true }
 

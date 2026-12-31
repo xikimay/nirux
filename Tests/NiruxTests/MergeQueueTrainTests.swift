@@ -199,6 +199,14 @@ final class MergeQueueTrainTests: XCTestCase {
         // Both queued: the one that is held merges first, whatever the confirmed order, and the train says so.
         var stacked = TrainGitHub(world: self.world())
         stacked.holds = [a: b]
+        var without = self.queue()
+        var taken = stacked
+        without.run(&taken) { $0.engine.train?.step == .waitingForChecks }
+        without.send(.takeBack([14]))
+        without.drive(&taken)
+        XCTAssertEqual(without.stopReason?.isOnTakenBack, true, String(describing: without.stopReason))
+        XCTAssertEqual(taken.world.pullRequests[12]?.state, .open)
+
         var second = self.queue()
         second.drive(&stacked)
         XCTAssertEqual(second.phase, .finished, String(describing: second.stopReason))
