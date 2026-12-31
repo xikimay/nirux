@@ -5,7 +5,7 @@ final class SetupReportTests: XCTestCase {
     private func report(
         in spaceID: String = "acme", agents: AgentCLIAvailability = .init(claudePath: "/bin/claude"), tools: InstallTools = InstallTools(),
         settings: PersistedSettings = PersistedSettings(), queues: [SetupReport.Queue] = [.init(repository: "widgets", problem: nil)],
-        defaultsProblem: String? = nil, boardProblem: String? = nil, _ change: (inout SpaceDefaults) -> Void = { _ in }
+        defaultsProblem: String? = nil, boardProblem: String? = nil, phone: PhoneSetup = .waits(.server), _ change: (inout SpaceDefaults) -> Void = { _ in }
     ) -> SetupReport {
         var defaults = SpaceDefaults()
         change(&defaults)
@@ -14,7 +14,8 @@ final class SetupReportTests: XCTestCase {
             checklist: OnboardingChecklist(
                 agents: agents, skills: .installed, hooks: AgentHooksStatus(claude: true, codex: true, installsHooks: true), tools: tools
             ),
-            settings: settings, defaults: defaults, defaultsProblem: defaultsProblem, boardProblem: boardProblem, hasLead: true, keptAgents: [], queues: queues, hasRules: false
+            settings: settings, defaults: defaults, defaultsProblem: defaultsProblem, boardProblem: boardProblem, hasLead: true, phone: phone,
+            shares: CloudShare.all(.init(space: defaults, app: settings), isLeadCardOn: false, isLeadThreadOn: true), keptAgents: [], queues: queues, hasRules: false
         )
     }
 
@@ -80,8 +81,29 @@ final class SetupReportTests: XCTestCase {
     func testItKeepsTheServersAddressAndTheVariablesToItself() {
         var settings = PersistedSettings()
         settings.cloudServer = "https://cloud.example.com"
-        let text = report(settings: settings) { $0.environment = [.init(name: "API_KEY", value: "hunter2")] }.text
+        let text = report(settings: settings, phone: .waits(.pairing)) { $0.environment = [.init(name: "API_KEY", value: "hunter2")] }.text
         XCTAssertTrue(text.contains("a server is set"), text)
         for hidden in ["cloud.example.com", "API_KEY", "hunter2"] { XCTAssertFalse(text.contains(hidden), hidden) }
+    }
+
+    /// Each share says what it sends, on or off, and counts for the server it was turned on for only.
+    func testWhatLeavesTheMacIsSaid() throws {
+        let name = "What leaves this Mac for their server"
+        XCTAssertFalse(report().features.contains { $0.name == name }, "no server")
+        var settings = PersistedSettings()
+        settings.cloudServer = "https://cloud.example.com"
+        (settings.phonesStartOn, settings.copiesLeftOn) = ("https://cloud.example.com", "https://old.example.com")
+        let state = try feature(name, in: report(settings: settings) { $0.cloudAgentProfiles = true }).state
+        for line in [
+            "“Show tasks in Nirux Cloud” (off): \(SpaceDefaults.cloudSharing)", "“Show agent profiles on iPhone” (off): Promoted agents’ names",
+            "“Show Lead card on iPhone” (off): ", "“Share Lead thread…” (on): The Lead’s new replies",
+            "In Settings › Nirux Cloud: “Let paired iPhones start sessions” (on): ",
+            "“Leave a copy of each session on the server” (off): Whole conversations, secrets the agent read included",
+            "“Share live agent text from this Mac” (off): ",
+        ] { XCTAssertTrue(state.contains(line), "\(line) in \(state)") }
+        settings.showsAllSpacesInCloud = true
+        let shared = report(settings: settings, phone: .init(isPaired: true)) { $0.cloudAgentProfiles = true }
+        XCTAssertTrue(try feature(name, in: shared).state.contains("“Show agent profiles on iPhone” (on)"))
+        XCTAssertNil(try feature("iPhone and Nirux Cloud", in: shared).step)
     }
 }

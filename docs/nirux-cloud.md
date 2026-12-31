@@ -27,11 +27,24 @@ The address must start with `https://`. Plain `http://` is accepted only for a s
 
 To replace the token, type the new Client ID and Client Secret and click Connect again. To use another address with the same token, change the address and leave the token fields empty: the token moves to the new address.
 
+### Set it up with an agent
+
+Ask the agent in a Nirux terminal to get your tasks on your iPhone. It reads where you stand, and a card under **Needs you** takes you through what is left, one step at a time:
+
+1. The server's address. [Install the server](https://github.com/xikimay/nirux-cloud/blob/main/deploy/README.md) first: Nirux doesn't.
+2. This Mac's token, as above.
+3. A server that pairs iPhones: a recent nirux-cloud that knows the phones' token.
+4. The phones' token, under **Devices**.
+5. The pairing: scan the code, compare the digits, choose **Allow**.
+6. **Show tasks in Nirux Cloud** for the space, which the card asks with what it sends.
+
+The agent hears when each one is done. It never sees the server's address, a token or a pairing code. When Nirux can't reach the server, the agent is told that instead of a step.
+
 ## What leaves your Mac
 
 - The Client ID and the Client Secret stay in your login Keychain, under "Nirux Cloud service token". Nirux never writes them to its settings, its logs, or an agent's environment. The fields never show them again; empty, Connect keeps the saved ones.
 - They go only to the server you set, with each request. Nirux doesn't follow redirects, so a token that Access refuses never reaches Access's sign-in page. It keeps no cookie or cache from an earlier answer either: each request gets in on its own token.
-- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space, or Show all my spaces, or Let paired iPhones start sessions, or Leave a copy of each session on the server (below).
+- Connecting and testing send one request each, for the list of tasks. When an agent reads the setup, and while the card waits for your iPhone, Nirux asks the server whether it pairs iPhones, which ones are paired, and whether it takes the phones' token. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space, or Show all my spaces, or Let paired iPhones start sessions, or Leave a copy of each session on the server (below).
 
 ## Show the tasks of a space
 

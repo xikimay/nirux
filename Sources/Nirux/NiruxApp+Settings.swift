@@ -22,10 +22,14 @@ extension NiruxApp {
         settingsController?.show()
     }
 
-    /// ⌘P › Pair iPhone…: Settings › Nirux Cloud, with the pairing sheet over it.
-    @objc func showAddDevice(_ sender: Any?) {
+    @objc func showCloudSettings(_ sender: Any?) {
         showSettings(nil)
         settingsController?.show(.app("cloud"))
+    }
+
+    /// ⌘P › Pair iPhone…: Settings › Nirux Cloud, with the pairing sheet over it.
+    @objc func showAddDevice(_ sender: Any?) {
+        showCloudSettings(nil)
         settingsCloudPane?.devices?.addDevice()
     }
 
@@ -572,7 +576,8 @@ extension NiruxApp {
             )
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
-        pane.onTokenSaved = { [weak self] in self?.shell?.setupPhone = SetupPhone() }
+        pane.onTokenSaved = { [weak self] in self?.shell?.forgetSetupPhone() }
+        pane.devices?.onPhonesChanged = { [weak self] in self?.shell?.readSetupPhoneSoon() }
         pane.devices?.screens = shell?.screenAccess
         pane.devices?.canShareScreen = { [weak self] in self?.shell?.liveScreenEnabled == true }
         pane.devices?.screenServer = { [weak self] in self?.shell?.prepareScreenLinks($0) }
@@ -586,7 +591,7 @@ extension NiruxApp {
             $0.liveScreenConsent = nil
             $0.leadShares = nil
         }) else { return false }
-        shell?.setupPhone = SetupPhone()
+        shell?.forgetSetupPhone()
         if let center = shell?.cloudJournalCenter {
             shell?.screenAccess.select(nil)
             shell?.liveScreens.installation = nil
@@ -653,6 +658,7 @@ extension NiruxApp {
     func noteCloudCheck(_ check: CloudCheck) {
         cloudCheck = check
         shell?.cloudJournalCenter.recheck(check.server)
+        shell?.readSetupPhoneSoon()
     }
 
     // MARK: - Applying a change
