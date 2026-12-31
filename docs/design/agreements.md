@@ -85,7 +85,7 @@ A yes that stands serves the next `queue_merge` or `queue_pull_request` for the 
 
 ## The receipt
 
-After a yes to a merge, the row of the agent that got it reads "You agreed to merge #12", with **Undo**. The words are Nirux's, not the agent's, and nothing else is new: it is one more thing a row offers (`SidebarRowOffer`), after what is urgent there. It shows for a click on the card, a Start in the sheet that answers one, and a yes typed to an agent. It shows for merges only, never for words Nirux didn't recognise, a dry run, or a queue no agent asked for: the Board has that one's Stop.
+After a yes to a merge, the row of the agent that got it reads "You agreed to merge #12", with **Undo**. The words are Nirux's, not the agent's, and nothing else is new: it is one more thing a row offers (`SidebarRowOffer`), after what is urgent there and before what can wait (the Lead's older options, its proposals to review). It shows for a click on the card, a Start in the sheet that answers one, and a yes typed to an agent. It shows for merges only, never for words Nirux didn't recognise, a dry run, or a queue no agent asked for: the Board has that one's Stop.
 
 **Undo lasts as long as it can be kept**, not a number of seconds: until GitHub is asked for that merge, or the pull request is merged or closed. With several pull requests in one yes, the row names those left. A yes GitHub refused can be taken back again. A receipt doesn't survive a relaunch, since no yes does.
 

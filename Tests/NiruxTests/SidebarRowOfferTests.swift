@@ -133,6 +133,19 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(layout(info).corner?.hidesUntilHover, false)
     }
 
+    /// What the Lead's row can say for days gives way to an Undo that won't last; a Lead that doesn't work keeps its button.
+    func testTheReceiptComesBeforeWhatCanWait() {
+        var lead = task([column()])
+        lead.isLead = true
+        lead.mergeReceipts = [SidebarMergeReceipt(id: "one", repository: "acme/widgets", numbers: [9], titles: [])]
+        lead.leadLaunchIssue = .olderOptions
+        lead.leadReview = LeadReview(rules: 2)
+        XCTAssertEqual(layout(lead).corner?.action, .undoMerge(answer: "one"))
+        XCTAssertEqual(layout(lead).sentence?.whole, "You agreed to merge #9")
+        lead.leadLaunchIssue = .missingTools
+        XCTAssertEqual(layout(lead).corner?.action, .recoverLead(.missingTools))
+    }
+
     func testWhatAnAgentSetUpIsSaidWithItsUndo() {
         var info = task([column(0, .working)])
         info.setupChange = SidebarSetupChange(id: "c-1", title: "Merge queue of widgets", explanation: "", others: 1)
