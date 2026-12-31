@@ -207,26 +207,41 @@ extension NiruxShellView {
         let board = projectBoardLocation(projectID: spaceID)?.board
         let repositories = Set(mergeQueues.keys.filter { $0.projectID == spaceID }.map(\.repository)
             + (board?.sections.compactMap { board?.repository(of: $0)?.gitHub } ?? []))
-        for key in repositories.map({ MergeQueueKey(projectID: spaceID, repository: $0) }) {
-            refuseOpenMerges(in: key, near: note, saidTo: reader)
-            // The list may be old, or not read yet. A task's agent has its own pull request alone.
-            guard note.place?.isLead == true, let (board, section) = mergeBoard(of: key) else { continue }
+        let keys = repositories.map { MergeQueueKey(projectID: spaceID, repository: $0) }
+        let refused = keys.compactMap { refuseOpenMerges(in: $0, near: note, saidTo: reader).names }
+        // A task's agent has its own pull request alone; without a right, what is missed is still asked about.
+        let misses = note.place?.isLead == true && !mergeRights(inSpace: spaceID).isEmpty
+        tellOpenMergesRefused(refused, missing: misses && board == nil
+            ? "Nirux can’t read the open pull requests while the Board is closed: name any other it shouldn’t merge" : nil)
+        // The lists may be old, or not read yet.
+        for key in keys where note.place?.isLead == true {
+            guard let (board, section) = mergeBoard(of: key) else { continue }
             board.readOpenPullRequests(section: section.id) { [weak self] in
-                self?.refuseOpenMerges(in: key, near: note, saidTo: reader)
-                guard board.reads[section.id]?.errors[.openPullRequests] != nil else { return }
-                self?.showToast("Nirux couldn’t read every open pull request of \(key.repository.ownerAndName): name those it shouldn’t merge")
+                guard let self else { return }
+                let (names, isNew) = refuseOpenMerges(in: key, near: note, saidTo: reader), reads = board.reads[section.id]
+                let isWhole = reads?.errors[.openPullRequests] == nil && reads?.completeOpenNumbers != nil
+                let missing = isWhole || !misses ? nil
+                    : "Nirux couldn’t read every open pull request of \(key.repository.ownerAndName): name any other it shouldn’t merge"
+                if isNew || missing != nil { tellOpenMergesRefused([names].compactMap { $0 }, missing: missing) }
             }
         }
     }
 
-    /// Those not refused since, nor agreed to.
-    private func refuseOpenMerges(in key: MergeQueueKey, near note: Agreement.Note, saidTo reader: Ask.Asker) {
+    private func tellOpenMergesRefused(_ names: [String], missing: String?) {
+        let refused = names.isEmpty ? nil : "Nirux won’t merge \(names.joined(separator: ", ")) unless you agree again"
+        let said = [refused, missing].compactMap { $0 }
+        if !said.isEmpty { showToast(said.joined(separator: ". ")) }
+    }
+
+    /// All those refused there, whose names a toast says, and whether these words refused one more.
+    private func refuseOpenMerges(in key: MergeQueueKey, near note: Agreement.Note, saidTo reader: Ask.Asker) -> (names: String?, isNew: Bool) {
         let near = openVersions(in: key).filter { note.isNear($0.pullRequest) && mergeAsks.yeses[key][$0.pullRequest.number]?.at ?? 0 <= note.at }
         let new = near.filter { ((try? mergeRefusedAt($0.pullRequest.number, in: key)) ?? nil) ?? 0 < note.at }
-        guard !new.isEmpty, !refuseToMerge(new, saidTo: reader, in: key) else { return }
+        // Another Nirux that merges them has its own toast.
+        if !new.isEmpty, refuseToMerge(new, saidTo: reader, in: key) { return (nil, false) }
         let refused = Set(near.map(\.pullRequest.number)).filter { isMergeRefused($0, in: key) }.sorted()
         let names = refused.count > 3 ? "\(refused.count) open pull requests" : refused.map { "#\($0)" }.joined(separator: ", ")
-        if !refused.isEmpty { showToast("Nirux won’t merge \(names) unless you agree again") }
+        return (refused.isEmpty ? nil : names, !new.isEmpty)
     }
 
     /// The open pull requests Nirux knows of there, at each head it read, asks about or was asked for.

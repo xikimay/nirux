@@ -266,10 +266,27 @@ extension MergeQueueBoardFlowTests {
             XCTAssertFalse(trains.queue.isRunning)
 
             try answer(.yes, in: shell)
+            XCTAssertEqual(try shell.askBook(ofSpace: trains.board.projectID).asks.flatMap { $0.no ?? [] }, [], "no earlier no outlives it")
             waitUntil("the yes read") { trains.queue.isRunning }
             trains.toTheEnd()
             XCTAssertEqual(trains.merged, [12, 14])
             XCTAssertEqual(trains.bySetting, [12: true, 14: false])
+        }
+    }
+
+    /// The others leave even when no card can ask about it.
+    @MainActor
+    func testTheOthersMergeWithoutACardForTheRefusedOne() throws {
+        try withTrains { trains in
+            try trains.refuse(14, head: Self.b)
+            trains.allow()
+            let folder = try XCTUnwrap(AskStore(spaceID: trains.board.projectID)).fileURL.deletingLastPathComponent().path
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+            let queued = try callQueueTool(#"{"prs":[12,14],"cadence":"train","ask_again":true}"#, shell: trains.shell)
+            XCTAssertTrue(queued.text.hasSuffix("The user said no to #14, and no card can ask them again now: tell them."), queued.text)
+            trains.toTheEnd()
+            XCTAssertEqual(trains.merged, [12])
         }
     }
 
@@ -392,13 +409,31 @@ extension MergeQueueBoardFlowTests {
             trains.allow()
             try say("stop merging", to: "widgets", asked: "Anything else?", in: shell)
             XCTAssertFalse(shell.isMergeRefused(12, in: key), "it may mean this queue alone")
-            gitHub.openPullRequests = Self.boardPullRequests.dropLast() + "," + opened.dropFirst()
+            gitHub.openPullRequests = Self.boardPullRequests.dropLast() + ",{" + (opened.components(separatedBy: "},\n  {").last ?? "")
             try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
             waitUntil("the list read again") { shell.isMergeRefused(16, in: key) }
             XCTAssertEqual(shell.toast?.message, "Nirux won’t merge #12, #14, #16 unless you agree again")
             gitHub.failures = ["acme/widgets": .noAnswer("gh took longer than 30 s")]
             try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
-            waitUntil("it says the list wasn't read") { shell.toast?.message.hasPrefix("Nirux couldn’t read every open pull request of acme/widgets") == true }
+            let missed = "Nirux won’t merge #12, #14, #16 unless you agree again. Nirux couldn’t read every open pull request of acme/widgets: "
+                + "name any other it shouldn’t merge"
+            waitUntil("it says the list wasn't read") { shell.toast?.message == missed }
+
+            // A list with a row Nirux can't read isn't whole either.
+            gitHub.failures = [:]
+            gitHub.openPullRequests = Self.boardPullRequests.dropLast() + #",{"number": 18}]"#
+            shell.showToast("")
+            try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
+            waitUntil("it says a row is missing") { shell.toast?.message == missed.replacingOccurrences(of: ", #16", with: "") }
+
+            shell.closeBoard(try XCTUnwrap(shell.projectBoardLocation(projectID: trains.board.projectID)))
+            try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
+            XCTAssertEqual(shell.toast?.message.hasSuffix("Nirux can’t read the open pull requests while the Board is closed: name any other it "
+                + "shouldn’t merge"), true)
+            trains.allow(false)
+            shell.showToast("")
+            try say("don't merge", to: "widgets", asked: "Anything else?", in: shell)
+            XCTAssertEqual(shell.toast?.message.contains("Board is closed"), false, "with no right, a missed one is asked about")
         }
     }
 

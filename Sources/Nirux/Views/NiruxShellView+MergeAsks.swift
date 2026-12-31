@@ -317,6 +317,7 @@ extension NiruxShellView {
             return
         }
         mergeAsks.yeses.note(yes, on: card, by: ask.asker, answer: ask.id, at: ask.endedAt ?? ask.openedAt, as: .answering, in: key)
+        forgetMergeRefusals(of: Set(yes.map(\.number)), in: key.repository)
         mergeAgreed(ask, card, in: key)
     }
 

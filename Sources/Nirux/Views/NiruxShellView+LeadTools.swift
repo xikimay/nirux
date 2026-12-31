@@ -1196,17 +1196,18 @@ extension NiruxShellView {
         // What the user said no to is asked on a card, and the others leave at once: `ask_again` brings back the card only.
         if !refused.isEmpty {
             let others = numbers.filter { !refused.contains($0) }
-            return askToMerge(refused, cadence: cadence, at: place, for: parent, again: asksAgain, orSheet: {
-                answer("The user said no to \(refused.map { "#\($0)" }.joined(separator: ", ")), and no card can ask them again now: tell them.", true)
-            }, answer: { [self] asked, isError in
+            let queueOthers: LeadAnswer = { [self] asked, isError in
                 guard !others.isEmpty else { return answer(asked, isError) }
                 var rest = arguments
                 rest["prs"] = others
-                let queueOthers = { [self] in
+                let queue = { [self] in
                     leadQueueMerge(rest, in: space, parent: parent, afterRead: true) { answer($0 + " " + asked, $1) }
                 }
-                pendingQueuePreflights.contains(place.key) ? mergeAsks.afterRead[place.key, default: []].append(queueOthers) : queueOthers()
-            })
+                pendingQueuePreflights.contains(place.key) ? mergeAsks.afterRead[place.key, default: []].append(queue) : queue()
+            }
+            return askToMerge(refused, cadence: cadence, at: place, for: parent, again: asksAgain, orSheet: {
+                queueOthers("The user said no to \(refused.map { "#\($0)" }.joined(separator: ", ")), and no card can ask them again now: tell them.", true)
+            }, answer: queueOthers)
         }
         if controller.takesAdditions, cadence == .train, let engine = controller.engine {
             // What rides or landed is the queue's own. One that waits for a later train, or left one, is read again:
