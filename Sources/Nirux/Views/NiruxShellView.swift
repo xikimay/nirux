@@ -13,6 +13,8 @@ final class NiruxShellView: NSView {
     let rightsStore: GivenRights.Store
     /// Nil while the record can't be read.
     var givenRights: GivenRights?
+    /// The record as last read or written.
+    var storedRights: GivenRights?
     var mergeAsks = MergeAsks()
     var inspectingFinishedTasks = false
     /// The user's choice and the window's width (see `SidebarFold`).
@@ -524,6 +526,7 @@ final class NiruxShellView: NSView {
         screenAccess = LiveScreenAccess(store: screenStore)
         self.rightsStore = rightsStore
         givenRights = try? rightsStore.take()
+        storedRights = givenRights
         // How Nirux looks, from one read of the settings.
         let settings = Persistence.load()?.settings
         animatesInterface = settings?.animatesInterface ?? true

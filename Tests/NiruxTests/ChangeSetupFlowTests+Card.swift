@@ -512,6 +512,10 @@ extension ChangeSetupFlowTests {
             let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
             _ = try store.save(SpaceDefaults(leadStartsMergeQueue: true), replacing: store.load()).get()
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rights)
+            shell.showSpaceSettings(profileID: lead.space, tab: .lead)
+            XCTAssertEqual(try shell.rightsStore.load()?.has(.leadStartsQueue, inSpace: lead.space), false, "written once it can be")
         }
     }
 

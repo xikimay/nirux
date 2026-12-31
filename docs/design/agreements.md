@@ -95,7 +95,7 @@ A yes that stands serves the Lead's next `queue_merge` for the same versions, wi
 
 **One card for a space.** The same agent's next call replaces it, and it hears what is no longer asked. Another agent's call is refused while the first one lives, and takes the card over once it is gone.
 
-**A no** to what is for all of Nirux (Settings, the two steps) holds in every space, for the next call: a card that waits already stays. **Not Now** is a no to the whole card, its steps included. Their buttons work before the answer.
+**A no** to what is for all of Nirux (Settings, the two steps) holds in every space, for the next call: a card that waits already stays, and deleting the space where it was said forgets it. **Not Now** is a no to the whole card, its steps included. Their buttons work before the answer.
 
 **The click** sets what is ticked through the functions Settings and Space Settings use, starts the Lead as its menu does, and shows on the agent's row with Undo. The steps left keep a card of their own. What can't be saved is said to the user and to the agent. A setting that does nothing without another one is only asked with it, and only set with it. Once the task that asked is closed, the Lead's row has the card and the Undo.
 
@@ -117,7 +117,7 @@ The record is one Keychain item (`com.xikimay.nirux.rights`, this Mac only), rea
 | a right set by another Mac's copy of the file, or by an older Nirux run since | one that clicks in Nirux, or changes the app itself |
 | the right of a deleted space whose folder comes back | the other settings of the file: modes, budgets, what goes to Nirux Cloud |
 
-When the record can't be read, or the first one written, no right counts until Nirux can: it tries again at the next launch, when Space Settings opens, and when a setting of a space changes. A right that can't be recorded isn't given, and Nirux says why. One taken back stops counting as soon as the record or the file takes it. A copy of Nirux with a state folder of its own (a debug build, a test) keeps the record in a file beside its state, which protects nothing.
+When the record can't be read, or the first one written, no right counts until Nirux can: it tries again at the next launch, when Space Settings opens, and when a setting of a space changes. A right that can't be recorded isn't given, and Nirux says why. One taken back stops counting as soon as the record or the file takes it. When the record refused it, Nirux writes it again once Space Settings opens or a setting changes, before it quits. A copy of Nirux with a state folder of its own (a debug build, a test) keeps the record in a file beside its state, which protects nothing.
 
 ## Task starts and cleanups
 

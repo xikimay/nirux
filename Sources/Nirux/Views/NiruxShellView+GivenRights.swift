@@ -35,26 +35,24 @@ extension NiruxShellView {
         try? keepRights(rights.setting(rights.counted(defaults, inSpace: spaceID).mergeRights, inSpace: spaceID))
     }
 
-    /// The record, read again while it, or a space's file it is to trust, couldn't be.
+    /// The record, read or written again while it, or a space's file it is to trust, couldn't be.
     func rightsRecord() throws -> GivenRights {
         guard let known = givenRights else {
             let rights = try rightsStore.take()
-            givenRights = rights
+            (givenRights, storedRights) = (rights, rights)
             return rights
         }
-        guard !known.unread.isEmpty, let files = try? SpaceDefaultsStore.all() else { return known }
-        let rights = known.keeping(files)
-        guard rights != known, (try? rightsStore.save(rights)) != nil else { return known }
-        givenRights = rights
+        let files = known.unread.isEmpty ? nil : try? SpaceDefaultsStore.all()
+        let rights = files.map(known.keeping) ?? known
+        guard rights != storedRights, (try? rightsStore.save(rights)) != nil else { return known }
+        (givenRights, storedRights) = (rights, rights)
         return rights
     }
 
     /// A right taken back is out for this run even when that can't be written.
     func keepRights(_ next: GivenRights) throws {
-        let rights = try rightsRecord()
-        guard next != rights else { return }
-        if next.isWithin(rights) { givenRights = next }
-        try rightsStore.save(next)
-        givenRights = next
+        if try next.isWithin(rightsRecord()) { givenRights = next }
+        if next != storedRights { try rightsStore.save(next) }
+        (givenRights, storedRights) = (next, next)
     }
 }
