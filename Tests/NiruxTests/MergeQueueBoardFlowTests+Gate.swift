@@ -68,12 +68,13 @@ extension MergeQueueBoardFlowTests {
     }
 
     @MainActor
-    func withTrains(_ body: (Trains) throws -> Void) throws {
+    func withTrains(open: String = boardPullRequests, _ body: (Trains) throws -> Void) throws {
         var world = MQ.World()
         Self.addReady([12: Self.a, 14: Self.b], to: &world)
         world.defaultChecks = MQ.checks(MQ.checkRun(id: 9))
         let client = TrainClient(TrainGitHub(world: world))
-        try withBoard(queueClient: client) { shell, board in
+        let boardClient = ProjectBoardFlowTests.FakeGitHub(openPullRequests: open, runs: ProjectBoardGitHubTests.postMergeRuns)
+        try withBoard(queueClient: client, boardClient: boardClient) { shell, board in
             let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
             let trains = Trains(shell: shell, board: board, queue: queue, client: client)
             queue.clock = trains.waits.clock(trains.time)
@@ -327,7 +328,9 @@ extension MergeQueueBoardFlowTests {
     /// "Don't merge" to the Lead is a no to each pull request it could have merged, right or not; "stop" isn't.
     @MainActor
     func testDontMergeHoldsUnderTheRight() throws {
-        try withTrains { trains in
+        let train = Self.boardPullRequests.replacingOccurrences(of: "\"number\": 14", with: "\"number\": 15")
+            .replacingOccurrences(of: "feat/api", with: MergeTrain.branchPrefix + "2027-01-04-090000")
+        try withTrains(open: Self.boardPullRequests.dropLast() + "," + train.dropFirst()) { trains in
             let shell = trains.shell
             shell.workspaces.first { $0.title == "widgets" }?.isLead = true
             trains.allow()

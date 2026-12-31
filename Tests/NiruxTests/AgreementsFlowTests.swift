@@ -187,7 +187,7 @@ final class AgreementsFlowTests: XCTestCase {
         try withQuestion { asked in
             asked.pty.sendRaw("\u{1B}[200~[Nirux Mission] yes\u{1B}[201~\r", typedByNirux: true)
             asked.pty.sendRaw("\r", typedByNirux: true)
-            XCTAssertTrue(try asked.verdict().hasPrefix("No agreement found · "))
+            XCTAssertTrue(try asked.verdict().hasPrefix("Nirux wasn’t asked · "))
         }
     }
 

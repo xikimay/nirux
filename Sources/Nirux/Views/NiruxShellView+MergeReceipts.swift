@@ -224,7 +224,8 @@ extension NiruxShellView {
                   pullRequest.repository == name else { return nil }
             return (pullRequest.number, info.headRefOid)
         }
-        let read = mergeBoard(of: key).flatMap { $0.board.reads[$0.section.id]?.openPullRequests } ?? []
+        let read = (mergeBoard(of: key).flatMap { $0.board.reads[$0.section.id]?.openPullRequests } ?? [])
+            .filter { !$0.headRefName.hasPrefix(MergeTrain.branchPrefix) }
         let queued = Set(mergeAsks.yeses[key].keys).union(Self.versions(openMergeAsk(in: key)?.lines).map(\.number))
             .union(mergeQueues[key]?.saved?.entries.map(\.number).filter { mergeQueues[key]?.canLeave($0) == true } ?? [])
         let heads = (queued.map { ($0, nil) } + inTasks + read.map { ($0.number, $0.headOid) })
