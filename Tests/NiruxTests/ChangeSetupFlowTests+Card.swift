@@ -269,6 +269,15 @@ extension ChangeSetupFlowTests {
             shell.followAsks()
             harness.waitUntil("the server out of reach") { shell.setupPhone.readAt != nil }
             XCTAssertEqual(reads.withLock { $0 }, known, "offline, the token is still the one")
+            shell.sideEffects.cloudTransport = { request in
+                (Data(), try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 403, httpVersion: nil, headerFields: nil)))
+            }
+            shell.setupPhone.readAt = nil
+            shell.followAsks()
+            harness.waitUntil("the token turned down") { shell.setupPhone.readAt != nil }
+            shell.setupPhone.readAt = Date().timeIntervalSince1970 - 60
+            shell.followAsks()
+            XCTAssertFalse(shell.setupPhone.isReading, "it isn't sent again and again")
             shell.sideEffects.cloudTransport = paired
             shell.setupPhone.readAt = nil
             harness.waitUntil("the phone read on the server") {
@@ -287,12 +296,29 @@ extension ChangeSetupFlowTests {
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = "https://cloud.example.com" })
             shell.sideEffects.cloudToken = { _ in reads.withLock { $0 += 1 }; throw CocoaError(.fileReadNoPermission) }
             for round in 1...2 {
-                let calls = [shell.readSetupPhone(), shell.readSetupPhone()]
-                var ended = 0
-                for call in calls { Task { await call.value; ended += 1 } }
-                harness.waitUntil("both") { ended == calls.count }
+                shell.readSetupPhone()
+                let reading = shell.setupPhone.reading
+                shell.readSetupPhone()
+                XCTAssertEqual(shell.setupPhone.reading, reading)
+                harness.waitUntil("read") { !shell.setupPhone.isReading }
                 XCTAssertEqual(reads.withLock { $0 }, round)
             }
+        }
+    }
+
+    /// macOS asks a user who is away for the token: the agent's settings don't wait for them.
+    func testAnUnansweredKeychainHoldsNoOtherSetting() throws {
+        try withTask { harness, _, task in
+            let shell = harness.shell, answer = DispatchSemaphore(value: 0)
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = "https://cloud.example.com" })
+            shell.sideEffects.cloudToken = { _ in answer.wait(); return nil }
+            shell.setupPhonePatience = .zero
+            let said = try change(["settings": ["showCatchUp": false], "user_steps": ["iphone"]], from: task, harness)
+            XCTAssertTrue(said.text.contains("hasn’t answered yet"), said.text)
+            XCTAssertFalse(shell.catchUpEnabled)
+            XCTAssertTrue(shell.setupPhone.isReading)
+            answer.signal()
+            harness.waitUntil("their answer") { !shell.setupPhone.isReading }
         }
     }
 
@@ -312,8 +338,10 @@ extension ChangeSetupFlowTests {
                 return (Data(phones.utf8), try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)))
             }
             var isOver = false
+            shell.readSetupPhone()
+            let reading = try XCTUnwrap(shell.setupPhone.reading)
             Task {
-                await shell.readSetupPhone().value
+                await reading.value
                 isOver = true
             }
             harness.waitUntil("the first server asked") { gate.withLock { $0.isAsked } }
@@ -657,6 +685,12 @@ extension ChangeSetupFlowTests {
             shell.givenRights = nil
             XCTAssertNil(shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueueWithoutLocalReview = true })
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), Set(MergeRight.allCases), "read at the click, the others stay")
+
+            shell.givenRights = nil
+            let known = reads.withLock { $0 }
+            XCTAssertFalse(try change(["settings": ["leadStartsMergeQueue": false]], from: task, harness).isError)
+            XCTAssertEqual(reads.withLock { $0 }, known, "nor does an agent that takes a right back")
+            XCTAssertEqual(try shell.rightsRecord().given(inSpace: lead.space).contains(.leadStartsQueue), false)
         }
     }
 

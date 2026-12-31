@@ -35,7 +35,9 @@ extension NiruxShellView {
         case .failure(let problem): answer(problem.message, true)
         case .success(.settings(let asked)) where asked.steps.contains(.iPhone):
             Task { [weak self] in
-                await self?.readSetupPhone().value
+                self?.readSetupPhone()
+                let end = ContinuousClock.now + (self?.setupPhonePatience ?? .zero)
+                while self?.setupPhone.isReading == true, .now < end { try? await Task.sleep(for: .milliseconds(50)) }
                 guard let self, let (caller, space) = setupCaller(request, answer: answer) else { return }
                 changeSettings(asked, for: request, by: caller, in: space, answer: answer)
             }
@@ -69,13 +71,17 @@ extension NiruxShellView {
         let isAsked = (try? askBook(ofSpace: space.id))?.shown.contains { $0.ask.lines.contains(SetupAsk.Step.iPhone.line) } == true
         let steps = asked.steps.filter { !isUnread || isAsked || $0 != .iPhone }
         let said: [(text: String, isError: Bool)] = [
-            isUnread ? ("Nirux can’t see whether an iPhone is paired. \(setupPhone.problem ?? "Its server changed just now.") "
+            isUnread ? ("Nirux can’t see whether an iPhone is paired. \(unreadPhone) "
                 + (isAsked ? "The card still asks for it." : "So it isn’t asked for: call again once that is over."), !isAsked) : nil,
             change.already.isEmpty ? nil : ("Set so already: \(change.already.map { $0.line(before) }.joined(separator: "; ")).", false),
             change.changed.isEmpty ? nil : setNow(change, from: before, by: caller, in: space),
             openSetupAsk(SetupAsk(settings: change.asks, steps: steps), for: request, inSpace: space.id, again: asked.asksAgain),
         ].compactMap(\.self)
         answer(said.map(\.text).joined(separator: "\n\n"), said.contains(where: \.isError))
+    }
+
+    private var unreadPhone: String {
+        setupPhone.isReading ? "The Keychain or their server hasn’t answered yet." : setupPhone.problem ?? "Its server changed just now."
     }
 
     private func setNow(

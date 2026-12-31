@@ -9,7 +9,7 @@ struct SetupPhone {
     var problem: String?
     var reading: Task<Void, Never>?
     var isReading: Bool { reading != nil }
-    /// The Keychain gave no token, and may ask the user for it: read less often.
+    /// No token that works, and the Keychain may ask the user for one: read less often.
     var isLocked = false
     /// What the last reading used.
     var access: (server: URL, token: NiruxCloud.ServiceToken)?
@@ -90,12 +90,9 @@ extension NiruxShellView {
 
     /// `again`: while its card waits, with the same token. The Keychain may ask the user for one: off the main
     /// thread, and one reading for all who want it meanwhile.
-    @discardableResult
-    func readSetupPhone(again: Bool = false) -> Task<Void, Never> {
-        if let reading = setupPhone.reading { return reading }
-        let reading = Task { await takeSetupPhone(again: again) }
-        setupPhone.reading = reading
-        return reading
+    func readSetupPhone(again: Bool = false) {
+        guard !setupPhone.isReading else { return }
+        setupPhone.reading = Task { await takeSetupPhone(again: again) }
     }
 
     private func takeSetupPhone(again: Bool) async {
@@ -124,7 +121,8 @@ extension NiruxShellView {
         } catch {
             phone.isPaired = nil
             // Turned down, the token is read again: the user may have saved another.
-            if !noteTurnedDown(error, sentWith: token, to: server) { phone.access = (server, token) }
+            phone.isLocked = noteTurnedDown(error, sentWith: token, to: server)
+            if !phone.isLocked { phone.access = (server, token) }
             phone.problem = cloudProblem(on: server, token: .success(token)) ?? "Nirux couldn’t reach their Nirux Cloud server."
             NiruxDebugLog.log("Setup: could not read the paired phones: \(error)")
         }
