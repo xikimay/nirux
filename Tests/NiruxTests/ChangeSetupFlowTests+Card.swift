@@ -167,7 +167,10 @@ extension ChangeSetupFlowTests {
             let server = "https://cloud.example.com"
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = server })
             let devices = OSAllocatedUnfairLock(initialState: "[]")
-            shell.sideEffects.cloudToken = { _ in .init(clientID: "test", clientSecret: "test") }
+            shell.sideEffects.cloudToken = { _ in
+                XCTAssertFalse(Thread.isMainThread, "the Keychain may ask the user first")
+                return .init(clientID: "test", clientSecret: "test")
+            }
             shell.sideEffects.cloudTransport = { request in
                 let answer = try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil))
                 return (Data(devices.withLock { $0 }.utf8), answer)
@@ -204,6 +207,31 @@ extension ChangeSetupFlowTests {
             XCTAssertTrue(shell.spaceDefaults(lead.space).plansTheDay)
             let heard = try XCTUnwrap(news(shell).last)
             XCTAssertTrue(heard.contains("“Allow without local code review” does nothing without “Allow Lead to start the merge queue”."), heard)
+        }
+    }
+
+    /// The Keychain refuses the right: the rest of the card is set all the same.
+    func testARefusedRightStopsNothingElse() throws {
+        try withTask { harness, lead, task in
+            let shell = harness.shell
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) {
+                ($0.showTurnStatus, $0.turnReadingOfferDue) = (false, 0)
+            })
+            _ = try change(["settings": ["leadStartsMergeQueue": true, "dayPlan": true, "showTurnStatus": true]], from: task, harness)
+            let view = try harness.openAskCard()
+            view.askLines.boxes["leadStartsMergeQueue=true"]?.performClick(nil)
+            let rights = harness.root + "/rights"
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: rights)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rights) }
+            view.answerButtons[.ask(.yes)]?.performClick(nil)
+            XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).mergeRights, [])
+            XCTAssertTrue(shell.spaceDefaults(lead.space).plansTheDay)
+            let settings = try XCTUnwrap(Persistence.load()?.settings)
+            XCTAssertEqual(settings.showTurnStatus, true)
+            XCTAssertNil(settings.turnReadingOfferDue, "answered, as in Settings")
+            let heard = try XCTUnwrap(news(shell).last)
+            XCTAssertTrue(heard.contains("Nirux set: Day plan (preview): on; "), heard)
+            XCTAssertTrue(heard.contains("isn’t set: ") && heard.contains("the Keychain refused the right you gave"), heard)
         }
     }
 
@@ -250,7 +278,11 @@ extension ChangeSetupFlowTests {
             let task = (workspace, try XCTUnwrap(workspace.columns.first?.agentUUID))
             _ = try change(["settings": ["lead": true]], from: task, harness)
             XCTAssertNil(shell.leadWorkspace(inSpace: space))
-            try answer(.yes, shell)
+            _ = try change(["settings": ["lead": true, "team": true]], from: task, harness)
+            let view = try harness.openAskCard()
+            view.askLines.boxes["team=true"]?.performClick(nil)
+            view.answerButtons[.ask(.yes)]?.performClick(nil)
+            XCTAssertFalse(news(shell).last?.contains("They left out") == true, "the Lead brings its team: \(news(shell))")
             XCTAssertNotNil(shell.leadWorkspace(inSpace: space))
             XCTAssertTrue(shell.hasTeam(inSpace: space))
             XCTAssertTrue(news(shell).last?.contains("Nirux set: Lead workspace: on.") == true, "\(news(shell))")

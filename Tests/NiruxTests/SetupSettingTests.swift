@@ -97,6 +97,11 @@ final class SetupSettingTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(change.changed.first).isSame(change.values, values { $0.app.claudeNoFlicker = true }))
     }
 
+    func testNoCardDeletesWhatUndoCantBringBack() throws {
+        let refused = try XCTUnwrap(refusal(["keepsConversations": false], to: values()))
+        XCTAssertTrue(refused.contains("is the user's click: “Keep conversations” in Space Settings › General"), refused)
+    }
+
     func testASwitchAnotherOneDecidesForNamesIt() throws {
         let refused = try XCTUnwrap(refusal(["cloudJournal": false], to: values { $0.app.showsAllSpacesInCloud = true }))
         XCTAssertTrue(refused.contains("“Show all my spaces” in Settings › Nirux Cloud"), refused)

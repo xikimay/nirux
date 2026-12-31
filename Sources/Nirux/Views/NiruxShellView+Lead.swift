@@ -353,18 +353,19 @@ extension NiruxShellView {
         let changed = MergeRight.allCases.filter { defaults[keyPath: $0.key] != before[keyPath: $0.key] }
         // A right this change leaves alone stays as the file has it.
         for right in MergeRight.allCases where !changed.contains(right) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
+        var problem: SpaceDefaultsStore.SaveError?
         if loaded.isWritable, givenRights != nil || !changed.isEmpty {
             do {
                 try recordRights(given, inSpace: spaceID)
             } catch where !given.isSubset(of: before.mergeRights) {
-                let error = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
-                showToast(error.message, tone: .error)
-                return error
+                let refused = SpaceDefaultsStore.SaveError.couldNotWrite("the Keychain refused the right you gave: \(error.localizedDescription)")
+                showToast(refused.message, tone: .error)
+                problem = refused
+                for right in given.subtracting(before.mergeRights) { defaults[keyPath: right.key] = loaded.defaults[keyPath: right.key] }
             } catch {
                 showToast("The right to merge is off, but the Keychain still has it: \(error.localizedDescription)", tone: .error)
             }
         }
-        var problem: SpaceDefaultsStore.SaveError?
         if defaults != loaded.defaults || loaded.status == .unreadable,
            case .failure(let error) = store.save(defaults, replacing: loaded) {
             showToast(error.message, tone: .error)

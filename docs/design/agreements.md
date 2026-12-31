@@ -99,7 +99,7 @@ A yes that stands serves the Lead's next `queue_merge` for the same versions, wi
 
 **While it waits**, Nirux compares it with the settings at each heartbeat. What is set or done leaves the card, and the agent hears it once. GitHub is done when `gh` has an account. The iPhone is done when the user's server lists a paired phone, which Nirux reads every 30 seconds while that line waits. A server it can't reach isn't asked about. After a relaunch the card is worded again from the catalogue: a line written into `asks.json` that isn't in it shows nowhere.
 
-**Where there is no card.** Turning the team off, which closes the Lead and the Board and asks for itself; setup scripts, environment variables, the Nirux Cloud server and its token.
+**Where there is no card.** Turning the team off, which closes the Lead and the Board and asks for itself; keeping no conversation, which deletes some; setup scripts, environment variables, the Nirux Cloud server and its token.
 
 ## The mark on a right
 

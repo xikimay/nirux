@@ -111,6 +111,7 @@ extension NiruxShellView {
     ) -> (saved: [SetupSetting], problem: String?) {
         let old = setupValues(ofSpace: spaceID), staffing = settings.filter(\.isStaffing)
         let (spaces, apps) = (settings.filter { $0.place.isSpaces && !$0.isStaffing }, settings.filter { !$0.place.isSpaces })
+        var (missed, problems) = ([SetupSetting](), [String]())
         defer { updateSidebar() }
         if !spaces.isEmpty {
             let problem = changeSpaceDefaults(spaceID: spaceID) { defaults in
@@ -118,21 +119,31 @@ extension NiruxShellView {
                 spaces.forEach { $0.copy(from: values, to: &now) }
                 defaults = now.space
             }
-            if let problem { return ([], problem.message) }
-            let new = spaceDefaults(spaceID)
-            followSpaceDefaults(new, replacing: old.space, spaceID: spaceID)
-            if old.space.groupsResults, !new.groupsResults { typeMissionMessages() }
+            let new = setupValues(ofSpace: spaceID)
+            if let problem {
+                problems.append(problem.message)
+                missed += spaces.filter { !$0.isSame(new, values) }
+            }
+            followSpaceDefaults(new.space, replacing: old.space, spaceID: spaceID)
+            if old.space.groupsResults, !new.space.groupsResults { typeMissionMessages() }
             refreshSpaceSettingsLead()
             refreshSpaceSettingsSafety()
+            refreshSpaceSettingsGeneral()
         }
         if !apps.isEmpty {
             let isSaved = Persistence.updateSettings(liveLayout: persistedState()) { app in
                 var now = SetupSetting.Values(space: old.space, app: app)
                 apps.forEach { $0.copy(from: values, to: &now) }
                 app = now.app
+                // Choosing answers the offer, as in Settings.
+                if apps.contains(where: \.readsTurns) { app.turnReadingOfferDue = nil }
             }
-            guard isSaved else { return (spaces, "Nirux couldn’t write its settings file.") }
-            follow(setupValues(ofSpace: spaceID).app, replacing: old.app)
+            if isSaved {
+                follow(setupValues(ofSpace: spaceID).app, replacing: old.app)
+            } else {
+                problems.append("Nirux couldn’t write its settings file.")
+                missed += apps
+            }
         }
         if !staffing.isEmpty {
             var wanted = old
@@ -140,13 +151,11 @@ extension NiruxShellView {
             if wanted.space.hasTeam != old.space.hasTeam { setTeam(wanted.space.hasTeam, spaceID: spaceID) }
             // Without a team, its Lead closed with it, or the user kept both.
             if wanted.hasLead != old.hasLead, wanted.space.hasTeam { wanted.hasLead ? startLead(spaceID: spaceID) : stopLead(spaceID: spaceID) }
-            let now = setupValues(ofSpace: spaceID)
-            let kept = staffing.filter { !$0.isSame(now, wanted) }
-            guard kept.isEmpty else {
-                return (settings.filter { setting in !kept.contains { $0.name == setting.name } }, "“\(kept[0].line(now))” stays.")
-            }
+            let now = setupValues(ofSpace: spaceID), kept = staffing.filter { !$0.isSame(now, wanted) }
+            problems += kept.prefix(1).map { "“\($0.line(now))” stays." }
+            missed += kept
         }
-        return (settings, nil)
+        return (settings.filter { setting in !missed.contains { $0.name == setting.name } }, problems.isEmpty ? nil : problems.joined(separator: " "))
     }
 
     private func follow(_ settings: PersistedSettings, replacing old: PersistedSettings) {

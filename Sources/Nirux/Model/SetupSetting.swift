@@ -297,6 +297,8 @@ extension SetupSetting {
     /// The Lead at work, which no file holds.
     static let leadName = "lead"
 
+    var readsTurns: Bool { ["alertOnlyWhenClaudeAsks", "showTurnStatus"].contains(name) }
+
     /// The team and its Lead open and close workspaces.
     var isStaffing: Bool { [SpaceDefaults.CodingKeys.team.rawValue, Self.leadName].contains(name) }
 

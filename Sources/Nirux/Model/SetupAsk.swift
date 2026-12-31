@@ -142,8 +142,11 @@ extension SetupAsk.Step {
 // MARK: - What a yes gives
 
 extension SetupSetting {
-    /// Whether a click on a card sets it. Turning the team off closes the Lead and the Board, which ask first themselves.
-    func isAskable(_ value: Value) -> Bool { !(name == Key.team.rawValue && value == .flag(false)) }
+    /// Whether a click on a card sets it. Turning the team off closes the Lead and the Board, which ask first themselves;
+    /// keeping no conversation deletes some, which no Undo brings back.
+    func isAskable(_ value: Value) -> Bool {
+        value != .flag(false) || ![Key.team.rawValue, Key.keepsConversations.rawValue].contains(name)
+    }
 
     /// Agents then act with nobody asked: the user ticks it, whoever asked for it.
     func isNeverTicked(_ value: Value) -> Bool {
@@ -163,7 +166,7 @@ extension SetupSetting {
     func gives(_ value: Value, _ values: Values) -> String {
         if let agent = Self.modes[name] { return "New \(agent) sessions here start in \(label(value))." }
         return switch (name, value) {
-        case ("alertOnlyWhenClaudeAsks", .flag(true)), ("showTurnStatus", .flag(true)): PersistedSettings.turnReadingText
+        case (_, .flag(true)) where readsTurns: PersistedSettings.turnReadingText
         case ("triageCIFailures", .flag(true)): "When a test outside the change fails, Sonnet reads the errors and the test’s source."
         case ("generateTaskNames", .flag(true)): "Haiku reads each new task’s description, for its title and goal."
         case (Key.team.rawValue, _): "This space gets a Lead, a Board and a merge queue."
@@ -207,7 +210,6 @@ extension SetupSetting {
         case (Key.claudeSandbox.rawValue, _): "Commands reach the network and your files as Claude Code’s permissions allow."
         case (Key.keepsConversations.rawValue, .flag(true)):
             "Nirux keeps a copy of each conversation started here for a year, on this Mac. Claude Code deletes them after 30 days."
-        case (Key.keepsConversations.rawValue, _): "No new copies. Those kept stay until you remove them in \(place.rawValue)."
         case (Key.taskBudget.rawValue, .number(0)): "A task no longer warns, whatever it spends."
         case (Key.taskBudget.rawValue, _): "What a task may spend in 7 days before its row warns and its pull request’s follow-ups wait."
         default: ""

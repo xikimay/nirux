@@ -5,6 +5,7 @@ import AppKit
 /// Whether the user's server lists a paired iPhone, as last read. Nil: it couldn't be.
 struct SetupPhone {
     var isPaired: Bool?
+    var isReading = false
     var readAt: TimeInterval?
 }
 
@@ -69,9 +70,14 @@ extension NiruxShellView {
     }
 
     func readSetupPhone() async {
-        setupPhone.readAt = Date().timeIntervalSince1970
+        setupPhone.isReading = true
+        defer { (setupPhone.isReading, setupPhone.readAt) = (false, Date().timeIntervalSince1970) }
         do {
-            guard let client = try Self.currentCloudServer().flatMap({ try cloudClient(for: $0) }) else { return setupPhone.isPaired = false }
+            // The Keychain may ask the user first: never on the main thread.
+            guard let server = Self.currentCloudServer(),
+                  let token = try await Task.detached(operation: { [read = sideEffects.cloudToken] in try read(server) }).value
+            else { return setupPhone.isPaired = false }
+            let client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
             setupPhone.isPaired = !Self.leadPhones(try await client.devices()).isEmpty
         } catch {
             setupPhone.isPaired = nil
@@ -85,7 +91,7 @@ extension NiruxShellView {
     private func followSetupAsk(_ ask: Ask, _ card: AskCard?) {
         guard let spaceID = asks.space(of: ask.id) else { return }
         let asked = SetupAsk(ask, ask.lines.filter { ask.no?.contains($0) != true }, inSpace: spaceID)
-        if asked.steps.contains(.iPhone), Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval {
+        if asked.steps.contains(.iPhone), !setupPhone.isReading, Date().timeIntervalSince1970 - (setupPhone.readAt ?? 0) >= Self.setupPhoneReadInterval {
             Task { await readSetupPhone() }
         }
         let state = setupState(ofSpace: spaceID, for: asked.steps), left = asked.left(in: state, ofSpace: spaceID)
@@ -138,12 +144,16 @@ extension NiruxShellView {
         if !problem.isEmpty { showToast("Not everything was set: \(problem)", tone: .error) }
 
         let steps = SetupAsk(steps: all.steps), stepTitles = steps.titles(inSpace: spaceID).joined(separator: "; ")
-        let unticked = SetupAsk(settings: all.settings).subtracting(ticked).titles(inSpace: spaceID)
+        // The Lead brings its team, unticked or not.
+        let unticked = SetupAsk(settings: all.settings).subtracting(ticked)
+        let leftOut = unticked.left(in: SetupAsk.State(values: setupValues(ofSpace: spaceID)), ofSpace: spaceID)
+        let brought = unticked.subtracting(leftOut).settings.map(\.line)
+        if !brought.isEmpty { forgetRefusals(of: brought, in: ask.subject, inSpace: spaceID) }
         func news(stepsWait: Bool) -> String {
             [
                 saved.isEmpty ? nil : "The user agreed on the card, and Nirux set: \(saved.map { $0.line(after) }.joined(separator: "; ")).",
                 problem.isEmpty ? nil : "The rest of what they agreed to isn’t set: \(problem)",
-                unticked.isEmpty ? nil : "They left out: \(unticked.joined(separator: "; ")). Don’t bring it up again unless they do.",
+                leftOut.isEmpty ? nil : "They left out: \(leftOut.titles(inSpace: spaceID).joined(separator: "; ")). Don’t bring it up again unless they do.",
                 steps.isEmpty ? nil : stepsWait ? "Still theirs to do, on a card: \(stepTitles). A line comes once it is done."
                     : "Still theirs to do, but Nirux couldn’t keep a card for it: \(stepTitles).",
             ].compactMap(\.self).joined(separator: " ")
