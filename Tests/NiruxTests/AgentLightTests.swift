@@ -375,15 +375,16 @@ final class AgentLightShellTests: XCTestCase {
             shell.clickBegan(onColumn: 1)
             XCTAssertEqual(workspace.focusedIndex, 1)
             XCTAssertEqual(strip.frame.minX, left, "the strip where the click found it")
-            RunLoop.main.run(until: Date().addingTimeInterval(NSEvent.doubleClickInterval + 0.2))
+            let firstCheck = try XCTUnwrap(shell.cameraReleaseTimer)
+            firstCheck.fire()
             XCTAssertEqual(strip.frame.minX, left, "a double-click's interval counts from the mouse-up")
 
+            let nextCheck = try XCTUnwrap(shell.cameraReleaseTimer)
+            XCTAssertTrue(nextCheck.isValid)
             shell.sideEffects.secondsSinceMouseUp = { .infinity }
-
-            let middle = workspace.containerView.bounds.width / 2
-            waitUntil("in the middle once the click is over", timeout: NSEvent.doubleClickInterval + 3) {
-                abs(workspace.columns[1].view.frame.midX + strip.frame.minX - middle) <= 1
-            }
+            nextCheck.fire()
+            XCTAssertNil(workspace.heldCamera)
+            XCTAssertEqual(workspace.columns[1].view.frame.midX + strip.frame.minX, workspace.containerView.bounds.midX, accuracy: 1)
         }
     }
 
