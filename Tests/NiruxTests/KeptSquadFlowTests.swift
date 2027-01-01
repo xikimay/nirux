@@ -10,7 +10,9 @@ final class KeptSquadFlowTests: XCTestCase {
         let uuid: String
         let agent: CodingAgent
         let prompt: AgentStandIn
-        var id: String { "\(task.id)/\(uuid)" }
+        var id: String {
+            SquadCandidate.id(space: task.profileID, task: task.id, agent: uuid, conversation: agent.wakeCLI.map { .init(cli: $0, id: uuid) })
+        }
         var seat: [String: String] { ["name": task.title, "role": "checks \(task.title)", "kept_id": id] }
 
         var server: NiruxMCPServer.Context {
@@ -27,7 +29,9 @@ final class KeptSquadFlowTests: XCTestCase {
         }
     }
 
-    private func resident(_ name: String, _ agent: CodingAgent, in space: String, _ harness: UIFlowHarness) throws -> Resident {
+    private func resident(
+        _ name: String, _ agent: CodingAgent, in space: String, _ harness: UIFlowHarness, bare: Bool = false
+    ) throws -> Resident {
         let shell = harness.shell, folder = harness.home + "/" + name
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let id = UUID().uuidString, uuid = UUID().uuidString
@@ -39,7 +43,7 @@ final class KeptSquadFlowTests: XCTestCase {
         let prompt = AgentStandIn()
         addTeardownBlock { prompt.remove() }
         column.onAgentAttention = { _ in }
-        let args = agent == .agy ? ["--conversation", uuid] : agent == .codex ? ["resume", uuid] : []
+        let args = agent == .agy ? ["--conversation", uuid] : agent == .codex && !bare ? ["resume", uuid] : []
         prompt.launch(in: column, as: agent, arguments: args)
         harness.waitUntil("running \(name)") { pty.runningAgent(snapshot: harness.shownReading()) == agent }
         if agent == .claude {
@@ -110,7 +114,7 @@ final class KeptSquadFlowTests: XCTestCase {
             XCTAssertNotNil(thread.field.currentEditor())
             XCTAssertGreaterThan(thread.frame.width, 300)
             for (person, server) in zip(people, servers) {
-                XCTAssertTrue(server.listing.squadRole?.contains(person.task.title) == true)
+                XCTAssertTrue(server.listing.squadRole?.contains(person.task.title) == true, person.agent.rawValue)
                 XCTAssertTrue(try person.say("Checking.", to: "everyone", harness))
             }
             harness.waitUntil("all six introductions") {
@@ -123,6 +127,11 @@ final class KeptSquadFlowTests: XCTestCase {
             XCTAssertEqual(queue.count, 2)
             XCTAssertEqual(owner.squad?.messages.count, 6)
             let chosen = people[4]
+            let wrongThread = try harness.callResidentMCPTool(
+                SquadTools.say, ["text": "Other thread", "to": "everyone"], from: chosen.task,
+                agentUUID: chosen.uuid, thread: people[1].uuid, by: .codex
+            )
+            XCTAssertTrue(wrongThread.isError)
             thread.onOpen(chosen.uuid)
             XCTAssertIdentical(shell.activeWorkspace, chosen.task)
             XCTAssertIdentical(shell.columnOnScreen, chosen.column)
@@ -369,6 +378,168 @@ final class KeptSquadFlowTests: XCTestCase {
             harness.waitUntil("Codex checked membership") { allowed != nil }
             XCTAssertEqual(allowed, false)
             XCTAssertFalse(shell.pendingLeadNotices.contains { $0.agentUUID == b.uuid })
+        }
+    }
+
+    func testOnlyTheJoinedConversationCanSpeakAndReceiveItsPendingMail() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, lead = try harness.makeLead()
+            let a = try resident("One", .claude, in: lead.space, harness)
+            let b = try resident("Two", .claude, in: lead.space, harness)
+            let result = try harness.callLeadTool(SquadTools.createSquad, arguments([a, b]), lead: lead)
+            XCTAssertFalse(result.isError, result.text)
+            let owner = try XCTUnwrap(shell.workspaces.first { $0.squad != nil })
+            harness.waitUntil("both introductions") {
+                shell.typeMissionMessages()
+                return a.prompt.input.contains("You are One") && b.prompt.input.contains("You are Two")
+            }
+            try a.column.takeTurn([.userPromptSubmit, .stop])
+            try b.column.takeTurn([.userPromptSubmit])
+            XCTAssertTrue(try a.say("For the original", to: "Two", harness))
+            let mail = try XCTUnwrap(owner.squad?.member(b.uuid)?.mail)
+            XCTAssertEqual(shell.pendingLeadNotices.first { $0.id == mail.id }?.forSessionID, b.uuid)
+            let snapshot = ProcessSnapshot(), front = try XCTUnwrap(b.column.pty?.foregroundProcess(snapshot: snapshot))
+            let other = UUID().uuidString
+            @MainActor func switchTo(_ session: String) {
+                let event = AgentHookEvent(kind: .claude, name: .sessionStart, agentUUID: b.uuid, sessionID: session,
+                                           emitterProcess: front.instance, source: "resume", timestamp: Date().timeIntervalSince1970)
+                _ = b.column.admitClaudeHook(event, foregroundProcess: front, snapshot: snapshot)
+                XCTAssertEqual(b.column.confirmedClaudeSessionID(foregroundProcess: front), session)
+                shell.saveState()
+                shell.updateSidebar()
+            }
+            XCTAssertTrue(try b.say("Question?", to: "user", harness))
+            switchTo(other)
+            try b.column.takeTurn([.stop])
+            shell.typeMissionMessages()
+            XCTAssertNil(b.server.listing.squadRole)
+            XCTAssertEqual(owner.thread?.missing, ["Two (Claude)"])
+            XCTAssertFalse(try b.say("Stale caller", to: "everyone", harness))
+            let wrong = try harness.callResidentMCPTool(SquadTools.say, ["text": "Other", "to": "everyone"],
+                                                         from: b.task, agentUUID: b.uuid, thread: other, by: .claude)
+            XCTAssertTrue(wrong.isError)
+            b.task.onUserPrompt?(b.column, Date().timeIntervalSince1970 + 1)
+            XCTAssertNotNil(owner.squad?.openQuestion)
+            XCTAssertEqual(owner.squad?.member(b.uuid)?.mail, mail)
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.id == mail.id })
+            XCTAssertFalse(b.prompt.typed.contains("For the original"))
+            switchTo(b.uuid)
+            let stale = try harness.callResidentMCPTool(SquadTools.say, ["text": "Other", "to": "everyone"],
+                                                         from: b.task, agentUUID: b.uuid, thread: other, by: .claude)
+            XCTAssertTrue(stale.isError)
+            harness.waitUntil("held mail reaches its own conversation") {
+                shell.typeMissionMessages()
+                return b.prompt.input.contains("For the original") && owner.squad?.member(b.uuid)?.mail == nil
+            }
+            try b.column.takeTurn([.userPromptSubmit, .stop])
+            shell.typeMissionMessages()
+            XCTAssertEqual(b.prompt.input.components(separatedBy: "For the original").count, 2)
+            XCTAssertTrue(try b.say("Received", to: "everyone", harness))
+            XCTAssertEqual(owner.squad?.messages.map(\.text), ["For the original", "Question?", "Received"])
+        }
+    }
+
+    func testAgyRootConversationAndMetadataFreeCallsFollowTheLiveProcess() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, lead = try harness.makeLead()
+            let a = try resident("One", .agy, in: lead.space, harness)
+            let b = try resident("Two", .claude, in: lead.space, harness)
+            let result = try harness.callLeadTool(SquadTools.createSquad, arguments([a, b]), lead: lead)
+            XCTAssertFalse(result.isError, result.text)
+            harness.waitUntil("both introductions") {
+                shell.typeMissionMessages()
+                return a.prompt.input.contains("You are One") && b.prompt.input.contains("You are Two")
+            }
+            let snapshot = ProcessSnapshot(), front = try XCTUnwrap(a.column.pty?.foregroundProcess(snapshot: snapshot))
+            let another = try XCTUnwrap(b.column.pty?.foregroundProcess(snapshot: snapshot))
+            @MainActor func withoutMetadata(_ process: ProcessInstance?) -> Bool {
+                let request = LeadChannel.Request(
+                    id: UUID().uuidString, tool: SquadTools.say, arguments: #"{"text":"Hello","to":"everyone"}"#,
+                    workspaceID: a.task.id, agentUUID: a.uuid, createdAt: Date().timeIntervalSince1970, callerProcess: process
+                )
+                var sent = false
+                shell.handleLeadRequest(request) { _, failed in sent = !failed }
+                return sent
+            }
+            XCTAssertFalse(withoutMetadata(nil))
+            XCTAssertFalse(withoutMetadata(another.instance))
+            XCTAssertTrue(withoutMetadata(front.instance))
+            let other = UUID().uuidString
+            let wrong = try harness.callResidentMCPTool(SquadTools.say, ["text": "Other", "to": "everyone"],
+                                                         from: a.task, agentUUID: a.uuid, thread: other, by: .agy)
+            XCTAssertTrue(wrong.isError)
+            try harness.endAgyTurn(of: a.column, in: other)
+            XCTAssertFalse(withoutMetadata(front.instance))
+            XCTAssertFalse(try a.say("Old root", to: "everyone", harness))
+            try harness.endAgyTurn(of: a.column, in: a.uuid)
+            XCTAssertTrue(try a.say("Original root", to: "everyone", harness))
+        }
+    }
+
+    func testOnlyProvenCodexThreadsAreSelectableAndProposalsGoStale() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, lead = try harness.makeLead()
+            let a = try resident("Bare", .codex, in: lead.space, harness, bare: true)
+            let b = try resident("Resumed", .codex, in: lead.space, harness)
+            let c = try resident("Other", .claude, in: lead.space, harness)
+            let list = try harness.callLeadTool(SquadTools.listAgents, lead: lead)
+            XCTAssertTrue(list.text.contains("start with a prompt"))
+            XCTAssertFalse(list.text.contains(a.id))
+            XCTAssertTrue(list.text.contains(b.id))
+            XCTAssertTrue(try harness.callLeadTool(SquadTools.createSquad, arguments([a, c]), lead: lead).isError)
+            shell.setLeadStartsTasks(false, spaceID: lead.space)
+            XCTAssertFalse(try harness.callLeadTool(SquadTools.createSquad, arguments([b, c]), lead: lead).isError)
+            let sheet = try XCTUnwrap(harness.window.attachedSheet as? NewSquadSheet)
+            let deferred = DeferredAgentLaunch(launch: .codex(resume: .session(b.uuid), mode: .default),
+                                               title: nil, lastStatus: .idle, asked: nil, goesOn: false)
+            b.task.addColumn(deferredAgent: deferred, agentUUID: b.uuid, cwd: b.task.cwd)
+            b.task.closeColumn(at: try XCTUnwrap(b.task.columns.firstIndex { $0 === b.column }))
+            XCTAssertTrue(shell.squadCandidates(inSpace: lead.space).contains { $0.id == b.id })
+            let resumed = try XCTUnwrap(b.task.columns.first)
+            let bare = AgentStandIn()
+            defer { bare.remove() }
+            b.task.addColumn(agentUUID: b.uuid)
+            b.task.closeColumn(at: try XCTUnwrap(b.task.columns.firstIndex { $0 === resumed }))
+            let column = try XCTUnwrap(b.task.columns.first)
+            bare.launch(in: column, as: .codex)
+            harness.waitUntil("bare Codex") { column.runsUnprovableCodex(snapshot: harness.shownReading()) }
+            sheet.createPressed()
+            XCTAssertFalse(sheet.problem.isHidden)
+            XCTAssertFalse(shell.workspaces.contains { $0.squad != nil })
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+        }
+    }
+
+    func testTaskMustProposeEvenWhenLeadStartsWithoutAsking() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, lead = try harness.makeLead()
+            let a = try resident("Requester", .claude, in: lead.space, harness)
+            let b = try resident("Other", .claude, in: lead.space, harness)
+            shell.setLeadStartsTasks(true, spaceID: lead.space)
+            @MainActor func propose() throws -> NewSquadSheet {
+                let result = try harness.callLeadTool(SquadTools.createSquad, arguments([a, b]), from: a.task, agentUUID: a.uuid)
+                XCTAssertFalse(result.isError, result.text)
+                XCTAssertTrue(result.text.contains("user must approve"))
+                let sheet = try XCTUnwrap(harness.window.attachedSheet as? NewSquadSheet)
+                XCTAssertTrue(sheet.proposed.stringValue.contains(a.task.title))
+                XCTAssertEqual(sheet.choice?.seats.compactMap(\.keptID), [a.id, b.id])
+                XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+                XCTAssertFalse(shell.workspaces.contains { $0.squad != nil })
+                XCTAssertTrue(a.prompt.typed.isEmpty && b.prompt.typed.isEmpty)
+                return sheet
+            }
+            let cancelled = try propose()
+            cancelled.cancelOperation(nil)
+            harness.waitUntil("proposal closes") { harness.window.attachedSheet == nil }
+            XCTAssertFalse(try a.say("No consent", to: "everyone", harness))
+            let accepted = try propose()
+            accepted.createPressed()
+            let owner = try XCTUnwrap(shell.workspaces.first { $0.squad != nil })
+            XCTAssertEqual(owner.squad?.present.map(\.agentUUID), [a.uuid, b.uuid])
+            harness.waitUntil("approved introductions") {
+                shell.typeMissionMessages()
+                return a.prompt.input.contains("You are Requester") && b.prompt.input.contains("You are Other")
+            }
         }
     }
 

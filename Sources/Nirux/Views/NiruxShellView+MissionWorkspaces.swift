@@ -679,7 +679,7 @@ extension NiruxShellView {
     /// popover), their prompt.
     func typeMissionPrompt(
         _ text: String, into pty: PtySession, of front: ForegroundProcess, typedByNirux: Bool = true, isMidTurn: Bool = false,
-        maySubmit: @escaping @MainActor @Sendable () -> Bool = { true },
+        maySubmit: @escaping @MainActor @Sendable (ProcessSnapshot) -> Bool = { _ in true },
         done: @escaping @MainActor @Sendable (TypedMessage) -> Void, unanswered: @escaping @MainActor @Sendable () -> Void
     ) {
         guard let text = TypedPromptSanitizer.sanitize(text),
@@ -692,9 +692,9 @@ extension NiruxShellView {
                 var isSent = false
                 let end = await self.submitPaste(
                     of: text, typedAt: typedAt, to: front, in: pty, isMidTurn: isMidTurn,
-                    while: { _ in
+                    while: { snapshot in
                         self.sideEffects.willPressEnter(pty)
-                        return self.isOpen(pty) && (isSent || maySubmit())
+                        return self.isOpen(pty) && (isSent || maySubmit(snapshot))
                     },
                     press: { isAgain in
                         guard pty.pressEnter(keepingInFront: process, typedByNirux: typedByNirux, isAgain: isAgain) else { return false }
@@ -777,6 +777,14 @@ extension NiruxShellView {
         AgyLaunch.resumedConversation(in: arguments)
     }
 
+    private func mayDeliverSquadMail(
+        _ notice: LeadNotice, in workspace: WorkspaceState, _ column: ColumnState, to process: ForegroundProcess, snapshot: ProcessSnapshot
+    ) -> Bool {
+        guard !column.isClosing, workspace.columns.contains(where: { $0 === column }),
+              let current = column.pty?.foregroundProcess(snapshot: snapshot), current.instance == process.instance else { return false }
+        return !holds(notice, in: workspace, column, foreground: current)
+    }
+
     /// Hands each Lead notice to its Lead's waiter hook, as Mission
     /// messages go (a draft at the prompt holds none), or types it if the
     /// prompt is free; the others wait for its next turn end, an hour at
@@ -811,7 +819,7 @@ extension NiruxShellView {
                 withdrawLetter(notice.waitID, at: places[notice.waitID])
                 continue
             }
-            if let session = notice.forSessionID {
+            if notice.squadID == nil, let session = notice.forSessionID {
                 // The conversation its hooks name, else the one its launch
                 // line resumed: a fresh claude after a failed resume drops it.
                 let current = column.persistedClaudeRestore(foregroundProcess: process)?.sessionID
@@ -841,8 +849,8 @@ extension NiruxShellView {
                 let authorize: (@MainActor @Sendable () async -> Bool)?
                 if notice.squadID != nil {
                     authorize = { [weak self] in
-                        guard let self, self.isCurrentSquadMail(notice) else { return false }
-                        return !self.holds(notice, in: workspace, column, foreground: process)
+                        guard let self, self.hooksReadBeforeTyping() else { return false }
+                        return self.mayDeliverSquadMail(notice, in: workspace, column, to: process, snapshot: ProcessSnapshot())
                     }
                 } else { authorize = nil }
                 queueForCodex(notice.text, id: notice.waitID, in: column, runningSince: now, snapshot: snapshot,
@@ -864,16 +872,17 @@ extension NiruxShellView {
             let lead = MissionPromptText.quoted(workspace.title)
             missionWaits.typing.insert(notice.id)
             let what = notice.isFromUser ? "your message" : "a message"
-            typeMissionPrompt(text, into: pty, of: process, typedByNirux: !notice.isFromUser, maySubmit: { [weak self] in
-                guard let self, notice.squadID != nil else { return true }
-                return !self.holds(notice, in: workspace, column, foreground: process)
+            typeMissionPrompt(text, into: pty, of: process, typedByNirux: !notice.isFromUser, maySubmit: { [weak self] snapshot in
+                notice.squadID == nil || self?.mayDeliverSquadMail(notice, in: workspace, column, to: process, snapshot: snapshot) == true
             }) { [weak self] typed in
                 guard let self else { return }
                 self.missionWaits.typing.remove(notice.id)
                 if notice.isFromUser, [.cut, .endedBeforeEnter].contains(typed) {
                     self.giveBackWords(of: workspace) { $0.id == notice.id }
                 }
-                if typed == .left {
+                let changed = notice.squadID != nil && !typed.isEntered
+                    && !self.mayDeliverSquadMail(notice, in: workspace, column, to: process, snapshot: ProcessSnapshot())
+                if typed == .left || changed {
                     if self.isCurrentSquadMail(notice) { self.pendingLeadNotices.append(notice) }
                 } else {
                     self.noteTaken(notice)

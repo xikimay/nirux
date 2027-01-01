@@ -163,15 +163,21 @@ final class NiruxMCPServerTests: XCTestCase {
         let role = String(repeating: "R", count: SquadTools.maxRoleLength)
         let shares = String(repeating: "S", count: LeadTools.maxTitleLength)
         let state = """
-            {"workspaces":[{"id":"workspace","profileID":"space","isResident":true,"columns":[{"agentUUID":"column"}]},
+            {"workspaces":[{"id":"workspace","profileID":"space","isResident":true,"columns":[{"agentUUID":"column","claudeSessionID":"original"}]},
             {"id":"thread","profileID":"space","squad":{"shares":"\(shares)","members":[{"name":"\(name)","role":"\(role)",
-            "kept":{"workspaceID":"workspace","spaceID":"space"},"agentUUID":"column"}]}}]}
+            "kept":{"workspaceID":"workspace","spaceID":"space","conversation":{"cli":"claude","id":"original"}},"agentUUID":"column"}]}}]}
             """
         try Data(state.utf8).write(to: task.stateDirectory.appendingPathComponent("state.json"))
         let text = NiruxMCPServer.instructions(for: task)
         XCTAssertTrue(text.contains(NiruxMCPServer.taskSpaceInstructions))
         XCTAssertTrue(text.contains(ResidentTools.instructions))
         XCTAssertTrue(text.contains(SquadTools.instructions(name: name, role: role, shares: shares)))
+        XCTAssertTrue(text.contains("Use say only for squad work"))
+        XCTAssertTrue(text.contains("All members see even targeted replies"))
+        XCTAssertTrue(text.contains("private chats, wakes, personal questions and unrelated replies"))
+        let switched = state.replacingOccurrences(of: "claudeSessionID\":\"original", with: "claudeSessionID\":\"different")
+        try Data(switched.utf8).write(to: task.stateDirectory.appendingPathComponent("state.json"))
+        XCTAssertNil(task.listing.squadRole)
         XCTAssertLessThanOrEqual(text.count, 2048)
     }
 

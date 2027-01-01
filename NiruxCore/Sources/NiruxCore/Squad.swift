@@ -3,13 +3,35 @@ import Foundation
 /// Agents with a role each, around one thing they share, who talk to each
 /// other: what they say is its thread (docs/design/squads.md).
 public struct Squad: Codable, Equatable, Sendable {
+    public struct Conversation: Codable, Equatable, Sendable {
+        public let cli: AgentWake.CLI
+        public let id: String
+
+        public init(cli: AgentWake.CLI, id: String) {
+            self.cli = cli
+            self.id = id
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.cli == rhs.cli && lhs.matches(rhs.id)
+        }
+
+        public func matches(_ session: String?) -> Bool {
+            AgentWake.CallerThread.session(id).matches(session)
+        }
+    }
+
     public struct Kept: Codable, Equatable, Sendable {
         public let spaceID: String
         public let workspaceID: String
 
-        public init(spaceID: String, workspaceID: String) {
+        /// Older references without a conversation must be rejoined explicitly.
+        public let conversation: Conversation?
+
+        public init(spaceID: String, workspaceID: String, conversation: Conversation) {
             self.spaceID = spaceID
             self.workspaceID = workspaceID
+            self.conversation = conversation
         }
     }
 
@@ -95,10 +117,11 @@ public struct Squad: Codable, Equatable, Sendable {
 
     public func canJoin(_ kept: Kept, agentUUID: String, name: String) -> Bool {
         guard present.count < Self.sizes.upperBound, !present.contains(where: {
-            $0.agentUUID == agentUUID || $0.kept == kept
+            $0.agentUUID == agentUUID || $0.kept?.workspaceID == kept.workspaceID
         }), Self.problem(withNames: [name]) == nil else { return false }
         guard let previous = member(named: name) else { return true }
-        return previous.hasLeft && previous.kept == kept && previous.agentUUID == agentUUID && previous.name == name
+        return previous.hasLeft && previous.kept?.spaceID == kept.spaceID && previous.kept?.workspaceID == kept.workspaceID
+            && previous.agentUUID == agentUUID && previous.name == name
     }
 
     @discardableResult
@@ -355,8 +378,9 @@ public struct Squad: Codable, Equatable, Sendable {
     }
 
     static let manners = """
-        For this squad use the nirux MCP say tool only: what you write elsewhere, nobody reads, not even a question to the user at the end of your turn: \
-        say it to user. Talk as in a chat: one or two short sentences, one thing at a time, never your own name first. Say what you find to \
+        While a member, use nirux MCP say only for squad work. All members see every message, even a reply to one person. \
+        Keep private chats, personal wakes, questions and unrelated replies out of say. Ask squad questions with say to user. \
+        Talk as in a chat: one or two short sentences, one thing at a time, never your own name first. Say what you find to \
         the one whose work it changes, so that they act on it or answer; what one of you has said, don't say again. When you disagree, say \
         why, with what you saw. No thanks, no recap, no "OK": when nothing changes for one of them, say nothing. What they say to you comes \
         into your prompt, in quotes after their name: end your turn, never wait. Only what the user types to you, or their own line, never \

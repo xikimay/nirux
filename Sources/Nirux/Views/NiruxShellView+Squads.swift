@@ -18,7 +18,8 @@ extension NiruxShellView {
                   let squad = keptSquad(seats, shares: shares, brief: brief, inSpace: space.id) else {
                 return answer(Self.missingSquadAgent + " Nothing was started.", true)
             }
-            guard leadStartsTasksWithoutAsking(spaceID: space.id) else {
+            guard requestingTerminal(workspaceID: parent.workspaceID, agentUUID: parent.agentUUID)?.workspace.isLead == true,
+                  leadStartsTasksWithoutAsking(spaceID: space.id) else {
                 return leadProposeTask(
                     brief, options: .init(title: shares, squad: seats), selection: nil, repository: nil, withoutRepository: true,
                     templateName: nil, planLine: nil, in: space, parent: parent, answer: answer
@@ -143,10 +144,14 @@ extension NiruxShellView {
         guard let space = profiles.first(where: { $0.id == spaceID ?? activeProfileID }) else { return }
         let repositories = newTaskRepositories(of: space)
         let key = repositoryKey ?? space.anchors.defaultAnchor.map(space.anchors.canonical)?.key
+        let requester = askedBy.flatMap { parent in
+            workspaces.first { $0.id == parent.workspaceID && $0.profileID == space.id }.map { "\($0.title) · \(parent.agentUUID.prefix(8))" }
+        }
         let sheet = NewSquadSheet(
             .init(shares: shares, brief: brief, seats: seats,
                   repository: withoutRepository ? nil : repositories.first { $0.key == key } ?? repositories.first),
-            repositories: repositories, defaultAgent: defaultSquadAgent(forSpace: space.id), candidates: squadCandidates(inSpace: space.id)
+            repositories: repositories, defaultAgent: defaultSquadAgent(forSpace: space.id), candidates: squadCandidates(inSpace: space.id),
+            requestedBy: requester
         )
         sheet.onCreate = { [weak self, weak sheet] choice in
             if choice.seats.first?.keptID != nil {
@@ -154,7 +159,7 @@ extension NiruxShellView {
                 if let parent = askedBy {
                     guard let caller = self.requestingTerminal(workspaceID: parent.workspaceID, agentUUID: parent.agentUUID),
                           caller.workspace.profileID == space.id, !caller.column.isClosing, !caller.workspace.isInactive,
-                          caller.workspace.isLead || (self.hasTeam(inSpace: space.id) && !self.isSubtask(caller.workspace)
+                          !caller.workspace.startedOutsideNirux, caller.workspace.isLead || (self.hasTeam(inSpace: space.id) && !self.isSubtask(caller.workspace)
                               && self.squadOwner(of: caller.workspace, agentUUID: parent.agentUUID) == nil
                               && self.openSquads(askedBy: caller.workspace) < SquadTools.maxPerTask)
                     else { return sheet.refuse("The requesting agent can no longer open this squad.") }
@@ -200,7 +205,7 @@ extension NiruxShellView {
             return showToast("A squad has at most \(Squad.sizes.upperBound) agents")
         }
         let candidates = existing || workspace.isThreadOnly ? squadCandidates(inSpace: workspace.profileID) : nil
-        if candidates?.isEmpty == true { return showToast("No available kept agents. Open their CLI or resume them in this space.") }
+        if candidates?.isEmpty == true { return showToast("No available kept agents. " + SquadTools.unavailable) }
         let sheet = SquadAgentSheet(squad: squad, defaultAgent: defaultSquadAgent(forSpace: workspace.profileID), existing: candidates)
         sheet.onAdd = { [weak self, weak workspace, weak sheet] seat in
             guard let workspace else { return }
@@ -288,7 +293,8 @@ extension NiruxShellView {
         typeMissionMessages()
         let woken = (workspace.squad?.expecting ?? []).reduce(into: [String: RestingRecipient]()) { woken, agentUUID in
             guard let member = workspace.squad?.member(agentUUID), let target = squadRecipient(member, in: workspace),
-                  !cloudHolds(target.workspace) else { return }
+                  !cloudHolds(target.workspace), target.column.deferredAgent != nil,
+                  matchesSquadConversation(member, column: target.column, foreground: nil) else { return }
             woken[agentUUID] = resumeResting(target.column, in: target.workspace)
         }
         saveState()
@@ -325,9 +331,11 @@ extension NiruxShellView {
     }
 
     private static func notice(_ mail: Squad.Mail, _ text: String, to agentUUID: String, in workspace: WorkspaceState) -> LeadNotice {
-        let recipient = workspace.squad?.member(agentUUID)?.kept?.workspaceID ?? workspace.id
-        return LeadNotice(id: mail.id, workspaceID: recipient, agentUUID: agentUUID, text: text,
-                          queuedAt: mail.sentAt, lifetime: .infinity, squadID: workspace.id)
+        let kept = workspace.squad?.member(agentUUID)?.kept
+        let session = kept?.conversation
+        return LeadNotice(id: mail.id, workspaceID: kept?.workspaceID ?? workspace.id, agentUUID: agentUUID, text: text,
+                          queuedAt: mail.sentAt, forSessionID: session?.cli == .claude ? session?.id : nil,
+                          lifetime: .infinity, squadID: workspace.id)
     }
 
     // MARK: The user
@@ -419,13 +427,18 @@ extension NiruxShellView {
     }
 
     /// Who works, on the faces.
-    func showSquadAtWork(in workspace: WorkspaceState) {
+    func showSquadAtWork(in workspace: WorkspaceState, foregrounds: [ObjectIdentifier: ForegroundProcess]) {
         guard let thread = workspace.thread else { return }
         thread.moves = agentLightsMayMove && workspace === activeWorkspace
-        thread.working = Set(thread.squad.present.compactMap { member in
-            guard let target = squadRecipient(member, in: workspace) else { return nil }
-            let status = target.column.pty?.cachedAgentState
-            return status == .working ? member.agentUUID : nil
-        })
+        var working = Set<String>(), missing: [String] = []
+        for member in thread.squad.present {
+            guard let column = squadRecipient(member, in: workspace)?.column else { continue }
+            if !matchesSquadConversation(member, column: column, foreground: foregrounds[ObjectIdentifier(column)]) {
+                let cli = member.kept?.conversation?.cli.name ?? "agent"
+                missing.append("\(member.name) (\(cli))")
+            } else if column.pty?.cachedAgentState == .working { working.insert(member.agentUUID) }
+        }
+        thread.working = working
+        thread.missing = missing
     }
 }

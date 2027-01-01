@@ -6,9 +6,9 @@ A squad is a few agents around one thing they share: an online shop, a trip, a r
 
 ## Start one
 
-In **New Squad…** choose **Existing agents** to bring together two to eight [kept agents](kept-agents.md) in this space. Pick their terminals and give each a name and a role for this thread. The short ID beside each CLI distinguishes terminals with the same title. If one is missing, check that its CLI is running or resumable, that it’s here on this Mac, and that it hasn’t joined another squad.
+In **New Squad…** choose **Existing agents** to bring together two to eight [kept agents](kept-agents.md) in this space. Pick their terminals and give each a name and a role for this thread. The short ID beside each CLI distinguishes terminals with the same title. Nirux needs to identify the conversation. If an agent is missing, finish a turn or resume the original conversation here on this Mac. For Codex, start with a prompt or use `codex resume <thread-id>`. Starting bare `codex` gives Nirux no thread it can safely reach.
 
-Write a brief that all of them may read. Each gets the brief and the other members’ names and roles in its own prompt. This can start a paid turn. Their folders, branches, conversations, permissions and personal wakes stay separate. Nirux puts only squad messages in the thread.
+Write a brief that all of them may read. Each gets the brief and the other members’ names and roles in its own prompt. This can start a paid turn. Their folders, branches, conversations, permissions and personal wakes stay separate. **All members can read the entire thread**, including a reply addressed to just one person. Addressing someone controls who wakes up. Use a private terminal for private replies. The agent’s own chats, wake prompts and personal questions stay outside the thread.
 
 To start from scratch, choose **New agents**.
 
@@ -18,6 +18,8 @@ To start from scratch, choose **New agents**.
 Each squad has its own row in the sidebar. New agents share one worktree or new folder. A squad of existing agents has only a thread. It creates no folder and runs no setup script.
 
 You can also ask the Lead to bring your kept agents together. It gets their full IDs from `list_squad_agents`, then calls `create_squad` with `shares`, `brief` and an `agents` list. Give every entry a `kept_id`, `name` and `role`. Leave out `repo`, `agent` and `model`. To combine new and existing agents, start the new ones first and add the others from the thread.
+
+Only the Lead can bring kept agents together automatically, and only with **Starts tasks without asking** on. A request from a task or kept agent always opens a proposal. Review who requested it, the shared brief and the proposed members. **Cancel** sends nothing. **Create Squad** checks each conversation again before anyone receives a brief.
 
 ### Antigravity
 
@@ -40,6 +42,8 @@ What they say to each other is in the thread, at the left, with who says it to w
 The squad's row in the sidebar tells the last thing said, unless its pull request or its plan has more to say.
 
 ## Their terminals
+
+Membership follows one conversation in one terminal. If you switch CLI, start fresh or use `/resume` to change conversations, messages wait. Return to the original conversation to receive them. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
 
 Click a face in the thread to go straight to that agent’s terminal. Use **⋯ → Add Existing Agent…** in either kind of squad. **Remove … from Squad** ends that agent’s access and cancels pending mail. Its earlier messages keep their name. Closing the squad leaves the kept agents and their conversations open.
 

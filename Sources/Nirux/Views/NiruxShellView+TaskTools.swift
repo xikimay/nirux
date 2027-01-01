@@ -40,8 +40,11 @@ extension NiruxShellView {
         }
         if request.tool == SquadTools.say {
             if let problem = SquadTools.sayProblem(arguments) { return answer(problem, true) }
-            guard let owner = squadOwner(of: caller, agentUUID: request.agentUUID) else {
+            guard hooksReadBeforeTyping(), let owner = squadOwner(of: caller, agentUUID: request.agentUUID) else {
                 return answer("You are in no squad. Nothing was said.", true)
+            }
+            guard squadCaller(request, in: owner) else {
+                return answer("Resume the conversation that joined the squad, or ask the user to remove and re-add this agent. Nothing was said.", true)
             }
             return say(arguments, from: request.agentUUID, in: owner, answer: answer)
         }

@@ -374,7 +374,9 @@ extension NiruxShellView {
         let (sheet, followUp) = options.squad == nil
             ? ("New sheet", "If they start it, it reports to you.") : ("New Squad sheet", "End your turn: the user starts it, or not.")
         if pendingLeadProposals.isEmpty, showLeadProposal(proposal) {
-            return answer("Proposed to the user in the \(sheet) (the space’s setting “Starts tasks without asking” is off). \(followUp)", false)
+            let why = options.squad?.first?.keptID == nil ? "the space’s setting “Starts tasks without asking” is off"
+                : "the user must approve these kept agents"
+            return answer("Proposed to the user in the \(sheet) (\(why)). \(followUp)", false)
         }
         pendingLeadProposals.append(proposal)
         scheduleLeadProposals()

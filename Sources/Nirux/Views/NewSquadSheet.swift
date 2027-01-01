@@ -48,7 +48,10 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
             for candidate in existing {
                 agent.menu?.addItem(withTitle: candidate.label, action: nil, keyEquivalent: "")
             }
-            if let index = existing.firstIndex(where: { $0.id == seat.keptID }) { agent.selectItem(at: index + 1) }
+            if let index = existing.firstIndex(where: { $0.id == seat.keptID }) {
+                agent.selectItem(at: index + 1)
+                agent.toolTip = existing[index].label
+            }
         } else {
             for choice in SquadTools.agents {
                 agent.addItem(withTitle: choice == given.agent ? given.label : choice.productName)
@@ -137,13 +140,19 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
     )
     private lazy var more = NiruxButton(title: "Add an Agent", kind: .secondary, target: self, action: #selector(addRow))
 
-    init(_ choice: Choice, repositories: [NewTaskPanel.Repository], defaultAgent: CodingAgent, candidates: [SquadCandidate] = []) {
+    let proposed = NSTextField(labelWithString: "")
+
+    init(_ choice: Choice, repositories: [NewTaskPanel.Repository], defaultAgent: CodingAgent, candidates: [SquadCandidate] = [], requestedBy: String? = nil) {
         self.candidates = candidates
         (self.repositories, self.defaultAgent) = (repositories, defaultAgent)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 540, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         appearance = Theme.appearance
         backgroundColor = Theme.Color.base
+        proposed.isHidden = requestedBy == nil
+        proposed.stringValue = requestedBy.map { "Requested by \($0)" } ?? ""
+        proposed.toolTip = proposed.stringValue
+        proposed.lineBreakMode = .byTruncatingMiddle
         shares.stringValue = choice.shares
         shares.placeholderString = "Online shop"
         shares.delegate = self
@@ -206,8 +215,8 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         place.isHidden = existing
         more.title = existing ? "Add Existing Agent" : "Add an Agent"
         if existing {
-            note.stringValue = candidates.isEmpty ? "No kept agents available. Open their CLI or resume them in this space."
-                : "Each agent keeps its folder and conversation. Give each a distinct name and role in this thread."
+            note.stringValue = candidates.isEmpty ? "No available kept agents. " + SquadTools.unavailable
+                : "Every member sees all squad messages. Private chats stay separate. Missing an agent? " + SquadTools.unavailable
             if rows.contains(where: { $0.candidate?.agent == .agy }) { note.stringValue += SquadTools.agySetup }
             let picked = rows.compactMap { $0.candidate?.kept.workspaceID }
             if Set(picked).count < picked.count {
@@ -284,7 +293,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         let cancel = NSButton.sheetButton("Cancel", target: self, action: #selector(cancelPressed), key: "\u{1b}")
         let foot = NSStackView(views: [NSView(), cancel, create])
         let stack = NSStackView(views: [
-            heading("What do they share?"), shares, heading("What do they do?"), scroll, source, whereLabel, place,
+            proposed, heading("What do they share?"), shares, heading("What do they do?"), scroll, source, whereLabel, place,
             heading("Who is in it?"), list, more, note, problem, foot,
         ])
         stack.orientation = .vertical
@@ -296,7 +305,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         NSLayoutConstraint.activate([
             stack.widthAnchor.constraint(equalToConstant: 540),
             scroll.heightAnchor.constraint(equalToConstant: 84),
-        ] + [shares, scroll, list, note, problem, foot].map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: width) })
+        ] + [proposed, shares, scroll, list, note, problem, foot].map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: width) })
         return stack
     }
 }

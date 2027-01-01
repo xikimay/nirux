@@ -176,7 +176,11 @@ extension NiruxShellView {
         let waiting = RelaunchResume.waitingAgents(pending).union(prFollowUpCenter.asks.map(\.agentUUID))
         let squadRecipients = Set(workspaces.flatMap { owner in
             (owner.squad?.expecting ?? []).compactMap { uuid in
-                owner.squad?.member(uuid).flatMap { squadRecipient($0, in: owner)?.column.id }
+                owner.squad?.member(uuid).flatMap { member -> UUID? in
+                    guard let target = squadRecipient(member, in: owner),
+                          matchesSquadConversation(member, column: target.column, foreground: nil) else { return nil }
+                    return target.column.id
+                }
             }
         })
         let answered = RelaunchResume.waitingAgents(pending.filter { $0.event.kind == .response })

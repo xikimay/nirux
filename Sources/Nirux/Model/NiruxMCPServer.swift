@@ -373,6 +373,10 @@ enum NiruxMCPServer {
     /// subagent's call (its own `conversation_id`) belongs to that one.
     private static func callerThread(of tool: String, in meta: Any?) -> String? {
         let meta = meta as? [String: Any]
+        if tool == SquadTools.say {
+            let id = meta?["antigravity.google/root_conversation_id"] ?? meta?["antigravity.google/conversation_id"] ?? meta?["threadId"]
+            return id.map { $0 as? String ?? "" }
+        }
         return (meta?["threadId"] ?? (ResidentTools.names.contains(tool) ? meta?["antigravity.google/root_conversation_id"] : nil)) as? String
     }
 
@@ -388,7 +392,7 @@ enum NiruxMCPServer {
         if let problem = LeadTools.problem(tool: name, arguments: arguments, subtask: !context.isLead) {
             return ToolResult(text: problem, isError: true)
         }
-        switch send(name, arguments, context: context, callerThreadID: ([KeepFactTool.name] + ResidentTools.names).contains(name) ? callerThreadID : nil) {
+        switch send(name, arguments, context: context, callerThreadID: ([KeepFactTool.name, SquadTools.say] + ResidentTools.names).contains(name) ? callerThreadID : nil) {
         case nil:
             return ToolResult(text: "This terminal isn't one of Nirux's.", isError: true)
         case .answered(let response):
@@ -424,7 +428,9 @@ enum NiruxMCPServer {
         let request = LeadChannel.Request(
             id: UUID().uuidString, tool: tool, arguments: json,
             workspaceID: workspaceID, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970,
-            callerThreadID: callerThreadID, spaceID: context.workspaceSpaceID
+            callerThreadID: callerThreadID,
+            callerProcess: tool == SquadTools.say && callerThreadID == nil ? ProcessInstance.firstNonShellAncestor(from: getppid()) : nil,
+            spaceID: context.workspaceSpaceID
         )
         return LeadChannel.send(
             request, stateDirectory: context.stateDirectory, takeTimeout: context.leadTimeout ?? LeadTools.takeTimeout,

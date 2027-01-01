@@ -137,7 +137,7 @@ extension NiruxShellView {
             info.planSteps = steps[info.id] ?? []
             return info
         }
-        updateColumnHeaders(infos: infos, blockedWaits: blockedWaits, now: now)
+        updateColumnHeaders(infos: infos, blockedWaits: blockedWaits, foregrounds: foregroundProcesses, now: now)
         let profileInfos = workspaceStore.navigableProfiles.map { profile in
             let profileWorkspaces = workspaces.filter { $0.profileID == profile.id }
             return ProfileInfo(
@@ -423,10 +423,12 @@ extension NiruxShellView {
 
     /// The terminal headers show their agent as the sidebar reads it, and
     /// what blocks it on the user as ⌘J does.
-    private func updateColumnHeaders(infos: [WorkspaceInfo], blockedWaits: [ObjectIdentifier: AgentWait], now: TimeInterval) {
+    private func updateColumnHeaders(
+        infos: [WorkspaceInfo], blockedWaits: [ObjectIdentifier: AgentWait], foregrounds: [ObjectIdentifier: ForegroundProcess], now: TimeInterval
+    ) {
         for info in infos {
             guard let workspace = workspaces[safe: info.index] else { continue }
-            showSquadAtWork(in: workspace)
+            showSquadAtWork(in: workspace, foregrounds: foregrounds)
             for column in info.columns {
                 guard let state = workspace.columns[safe: column.index], state.pty != nil else { continue }
                 state.updateHeaderAgentState(column, wait: blockedWaits[ObjectIdentifier(state)], now: now, station: info.station)

@@ -872,6 +872,8 @@ final class NiruxShellView: NSView {
             guard let self, let workspace else { return }
             self.retireMissionQuestions(of: column, in: workspace, promptedAt: typedAt)
             guard let agentUUID = column.agentUUID, let owner = self.squadOwner(of: workspace, agentUUID: agentUUID) else { return }
+            if let member = owner.squad?.member(agentUUID), member.kept != nil,
+               !self.matchesSquadConversation(member, column: column, foreground: column.pty?.foregroundProcess(snapshot: ProcessSnapshot())) { return }
             owner.squad?.noteUserPrompt(to: agentUUID, at: typedAt)
             DispatchQueue.main.async { [weak self, weak owner] in
                 if let owner { self?.carrySquadMail(in: owner) }

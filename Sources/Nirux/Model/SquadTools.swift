@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A squad's member before it starts.
@@ -17,7 +18,15 @@ struct SquadCandidate: Equatable {
     let character: AgentCharacter
     let agent: CodingAgent
 
-    var id: String { "\(kept.workspaceID)/\(agentUUID)" }
+    var id: String {
+        Self.id(space: kept.spaceID, task: kept.workspaceID, agent: agentUUID, conversation: kept.conversation)
+    }
+
+    static func id(space: String, task: String, agent: String, conversation: Squad.Conversation?) -> String {
+        let identity = [space, task, agent, conversation?.cli.rawValue ?? "", conversation?.id.lowercased() ?? ""].joined(separator: "\0")
+        return SHA256.hash(data: Data(identity.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
     var label: String { "\(title) · \(agent.productName) · \(agentUUID.prefix(8))" }
 }
 
@@ -34,6 +43,7 @@ enum SquadTools {
     static let maxRoleLength = Squad.maxRoleLength
     /// Open at once, for one task.
     static let maxPerTask = 3
+    static let unavailable = "Resume the original conversation or finish a turn so Nirux can identify it. For Codex, start with a prompt or resume a thread."
     static let agySetup = """
 
         Antigravity needs the nirux MCP server. If missing, run in a Nirux terminal, then reconnect before joining:
@@ -106,8 +116,8 @@ enum SquadTools {
     }
 
     static func instructions(name: String, role: String, shares: String) -> String {
-        "You are \(name) (\(role)) in the squad “\(shares)”: you talk to the others and to the user with the say tool only. "
-            + "What they say comes into your prompt as [Nirux Squad] messages: end your turn, never wait."
+        "While in “\(shares)” you are \(name) (\(role)). Use say only for squad work. All members see even targeted replies. "
+            + "Keep private chats, wakes, personal questions and unrelated replies out of say. [Nirux Squad] messages arrive in your prompt."
     }
 
     static var listDefinition: [String: Any] {
@@ -126,7 +136,8 @@ enum SquadTools {
                 Call it when the user asks for one, or for several agents that work together. Propose the roles yourself from what they \
                 share: the fewest that disagree usefully, one who does and one who checks at least; keep every agent the user names. \
                 For existing kept agents, call list_squad_agents first. Give every seat a kept_id, name and role, without repo, agent or model. \
-                They keep their terminals and folders. Otherwise all agents are new. They work in one folder, each in its own terminal, and start at once: a new worktree of the repository, or a new folder \
+                They keep their terminals and folders. Tasks always propose existing agents for user approval. Otherwise all agents are new. \
+                They work in one folder, each in its own terminal, and start at once: a new worktree of the repository, or a new folder \
                 without one. They speak in the squad's thread, which the user reads and writes in: they don't report to you, and you \
                 relay nothing between them. When the user turned "Starts tasks without asking" off, it opens the New Squad sheet filled \
                 in for the user to start instead.
@@ -167,7 +178,8 @@ enum SquadTools {
         LeadTools.definition(
             say, title: "Say something to your squad",
             description: """
-                Only while a squad member. Say something in your squad's thread. To one agent, by name, nearly always: it is woken and answers. To everyone: rare, \
+                Only while a member, for squad work only. All members see every message, even a targeted reply. \
+                Never share private chats, wakes, personal questions or unrelated replies. To one agent, by name, nearly always: it is woken and answers. To everyone: rare, \
                 a fact that changes the work of all; nobody is woken, so nobody answers. To user: only when you need the user's yes, a \
                 choice or an access, and no question to them is open; they answer in the thread. What is said to you comes into your \
                 prompt: after this call go on with your own work, or end your turn.

@@ -107,7 +107,7 @@ enum Persistence {
         var squadRoles: [String: String] = [:]
     }
 
-    static func savedWorkspace(_ workspaceID: String, stateDirectory: URL) -> SavedWorkspace? {
+    static func savedWorkspace(_ workspaceID: String, stateDirectory: URL, conversation: Squad.Conversation? = nil) -> SavedWorkspace? {
         struct Saved: Decodable {
             struct Workspace: Decodable {
                 struct Asking: Decodable {
@@ -116,9 +116,8 @@ enum Persistence {
                 }
                 struct Squad: Decodable {
                     struct Member: Decodable {
-                        struct Kept: Decodable { let spaceID, workspaceID: String }
                         let name, role, agentUUID: String
-                        let kept: Kept?
+                        let kept: NiruxCore.Squad.Kept?
                         let hasLeft: Bool?
                     }
                     let shares: String
@@ -127,7 +126,17 @@ enum Persistence {
                 let id: String?
                 let profileID: String?
                 let isResident: Bool?
-                struct Column: Decodable { let agentUUID: String? }
+                struct Column: Decodable {
+                    let agentUUID, claudeSessionID, codexSessionID, agySessionID: String?
+
+                    func matches(_ conversation: NiruxCore.Squad.Conversation) -> Bool {
+                        switch conversation.cli {
+                        case .claude: conversation.matches(claudeSessionID)
+                        case .codex: conversation.matches(codexSessionID)
+                        case .agy: conversation.matches(agySessionID)
+                        }
+                    }
+                }
                 let columns: [Column]?
                 let isInactive, isLead, startedOutsideNirux: Bool?
                 let asking: Asking?
@@ -144,12 +153,13 @@ enum Persistence {
         for owner in saved.workspaces where owner.isInactive != true && (owner.profileID ?? WorkspaceProfile.defaultID) == spaceID {
             guard let squad = owner.squad else { continue }
             for member in squad.members where member.hasLeft != true {
+                guard let column = workspace.columns?.first(where: { $0.agentUUID == member.agentUUID }) else { continue }
                 if let kept = member.kept {
-                    guard kept.workspaceID == workspaceID, kept.spaceID == spaceID, workspace.isResident == true,
+                    guard let expected = kept.conversation, conversation.map({ $0 == expected }) ?? column.matches(expected),
+                          kept.workspaceID == workspaceID, kept.spaceID == spaceID, workspace.isResident == true,
                           workspace.isLead != true, workspace.isInactive != true, workspace.startedOutsideNirux != true,
                           workspace.squad == nil else { continue }
                 } else if owner.id != workspaceID { continue }
-                guard workspace.columns?.contains(where: { $0.agentUUID == member.agentUUID }) == true else { continue }
                 roles[member.agentUUID] = SquadTools.instructions(name: member.name, role: member.role, shares: squad.shares)
             }
         }

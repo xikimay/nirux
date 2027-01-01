@@ -30,6 +30,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
 
     var squad: Squad { didSet { show() } }
     /// The columns whose agent works.
+    var missing: [String] = [] { didSet { show() } }
     var working: Set<String> = [] { didSet { show() } }
     /// Its faces may move.
     var moves = false { didSet { show() } }
@@ -57,6 +58,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         var asks: Int?
         var isHeld: Bool
         var isPaused: Bool
+        var missing: [String]
         /// Go On under the last message: an answer to a question that asks lets them go on too.
         var offersGoOn: Bool
         var listener: Squad.Party
@@ -88,6 +90,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     private var listed = 100
     private lazy var earlier = NiruxButton(title: "Show Earlier", kind: .quiet, target: self, action: #selector(showEarlier))
     private lazy var lets = NiruxButton(title: "Go On", kind: .secondary, target: self, action: #selector(goOn))
+    private let recovery = NSTextField(wrappingLabelWithString: "")
     private let starting = SquadThreadView.note(), atWork = SquadThreadView.note(), held = SquadThreadView.note()
 
     init(squad: Squad) {
@@ -125,7 +128,9 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         box.layer?.borderWidth = 1
         box.layer?.cornerRadius = Theme.Radius.card
         starting.stringValue = "They start. What they say to each other shows here."
-        [earlier, starting, atWork, held, lets].forEach(document.addSubview)
+        recovery.font = Theme.Font.body
+        recovery.textColor = Theme.Color.textSecondary
+        [earlier, starting, atWork, recovery, held, lets].forEach(document.addSubview)
         field.delegate = self
         field.target = self
         field.action = #selector(send)
@@ -250,7 +255,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         let now = Shown(
             faces: .init(members: squad.present.map(\.name), asker: asker?.from, working: working, moves: moves, width: bounds.width),
             messages: messages, hidesEarlier: squad.messages.count > listed, asks: asker?.number, isHeld: squad.isHeld,
-            isPaused: squad.isPaused, offersGoOn: squad.isHeld && (asker == nil || squad.isQuestionDismissed), listener: squad.listener,
+            isPaused: squad.isPaused, missing: missing, offersGoOn: squad.isHeld && (asker == nil || squad.isQuestionDismissed), listener: squad.listener,
             height: scroll.contentSize.height
         )
         guard now != shown, bounds.width > Self.textX * 2 else { return }
@@ -275,6 +280,13 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         }
         y = put(starting, messages.isEmpty, at: y + 10)
         y = put(atWork, !names.isEmpty, at: y)
+        recovery.isHidden = missing.isEmpty
+        if !missing.isEmpty {
+            recovery.stringValue = "Messages held for \(missing.joined(separator: ", ")). Resume the original conversation, or use ⋯ to remove and add the agent again."
+            recovery.preferredMaxLayoutWidth = bounds.width - Self.textX - 18
+            recovery.frame = NSRect(x: Self.textX, y: y, width: recovery.preferredMaxLayoutWidth, height: recovery.fittingSize.height)
+            y = recovery.frame.maxY + 14
+        }
         y = put(held, now.offersGoOn, at: y)
         y = put(lets, now.offersGoOn, at: y - 6)
         // Few messages sit right above the composer, as in any conversation.

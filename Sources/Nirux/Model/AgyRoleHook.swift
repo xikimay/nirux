@@ -43,7 +43,7 @@ enum AgyRoleHook {
               (try? Data().write(to: told, options: .withoutOverwriting)) != nil,
               payload["rootConversationId"] as? String ?? conversation == conversation else { return answer }
         let role = environment["NIRUX_AGENT_UUID"].flatMap {
-            Persistence.savedWorkspace(task, stateDirectory: stateDirectory)?.squadRoles[$0]
+            Persistence.savedWorkspace(task, stateDirectory: stateDirectory, conversation: .init(cli: .agy, id: conversation))?.squadRoles[$0]
         }
         let instructions = [AgentToolCLI.instructions(for: conversation), role].compactMap(\.self).joined(separator: "\n")
         return AgyMessageHook.adding([["systemMessage": ["systemMessage": instructions]]], to: answer)

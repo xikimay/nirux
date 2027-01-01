@@ -679,8 +679,10 @@ extension NiruxShellView {
             agyLaunchMode: agyMode,
             agentModel: isAgent ? foregroundProcess.flatMap { AgentModels.launchModel(arguments: $0.arguments) } : nil,
             codexSessionID: kind == .codex
-                ? col.persistedCodexSessionID(foregroundProcess: foregroundProcess)
-                : nil,
+                ? col.persistedCodexSessionID(foregroundProcess: foregroundProcess) ?? foregroundProcess.flatMap { front in
+                    guard workspace.isResident, let id = col.provenCodexSessionID(of: front), UUID(uuidString: id) != nil else { return nil }
+                    return id
+                } : nil,
             claudeSessionID: claudeRestore?.sessionID,
             claudeSessionIsUnprompted: claudeRestore == .fresh ? true : nil,
             agySessionID: agySession,

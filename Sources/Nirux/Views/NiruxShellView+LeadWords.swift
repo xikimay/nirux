@@ -63,7 +63,8 @@ extension NiruxShellView {
     func holds(_ notice: LeadNotice, in workspace: WorkspaceState, _ column: ColumnState, foreground: ForegroundProcess?) -> Bool {
         if let id = notice.squadID {
             guard let owner = workspaces.first(where: { $0.id == id }), isCurrentSquadMail(notice) else { return true }
-            if owner.isInactive || owner.squad?.isHeld == true { return true }
+            guard !owner.isInactive, let squad = owner.squad, !squad.isHeld, let member = squad.member(notice.agentUUID),
+                  matchesSquadConversation(member, column: column, foreground: foreground) else { return true }
             if workspace.isResident && (cloudHolds(workspace) || column.pty?.agentQuestion(foreground: foreground) != nil) { return true }
         }
         return notice.isFromUser && column.pty?.agentQuestion(foreground: foreground) != nil
