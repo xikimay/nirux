@@ -94,12 +94,12 @@ extension NiruxShellView {
             else { continue }
             let parentEnd = missionEnd(mission, parent: true)
             let parentTitle = parentEnd?.workspace.title ?? "the parent agent"
+            let answer = store.pendingAnswer(childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID)?.event
+            // An answer on its way comes before a question put aside.
             guard let question = store.waitingQuestion(
                 childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID
-            )?.event else {
-                if let answer = store.pendingAnswer(
-                    childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID
-                )?.event {
+            )?.event, question.dismissedAt == nil || answer == nil else {
+                if let answer {
                     result[ObjectIdentifier(column)] = SidebarMissionQuestion(
                         questionID: answer.inReplyTo ?? answer.id,
                         parentTitle: answer.answeredByUser == true ? "you" : parentTitle,

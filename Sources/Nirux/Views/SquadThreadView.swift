@@ -20,7 +20,8 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
 
     var onOpen: (_ agentUUID: String) -> Void = { _ in }
     /// False keeps the text in the field.
-    var onSay: (String) -> Bool = { _ in true }
+    /// The user's words, and whose question a button of the thread answers.
+    var onSay: (String, Squad.Party?) -> Bool = { _, _ in true }
     var onGoOn: () -> Void = {}
     var onPause: () -> Void = {}
     var onFocus: () -> Void = {}
@@ -182,23 +183,23 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
 
     @objc private func send() {
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, onSay(text) else { return }
+        guard !text.isEmpty, onSay(text, nil) else { return }
         field.stringValue = ""
         needsLayout = true
     }
 
     @objc private func pauseOrGoOn() { squad.isHeld ? onGoOn() : onPause() }
     @objc private func goOn() { onGoOn() }
-    @objc private func sayYes() { _ = onSay(toAsker("Yes.")) }
-    @objc private func sayNo() { _ = onSay(toAsker("Not yet.")) }
+    @objc private func sayYes() { _ = onSay("Yes.", squad.openQuestion?.from) }
+    @objc private func sayNo() { _ = onSay("Not yet.", squad.openQuestion?.from) }
     @objc private func reply() {
-        if squad.isQuestionDismissed, field.stringValue.isEmpty { field.stringValue = toAsker("") }
+        // What is written here goes to everyone once the question is put aside.
+        if squad.isQuestionDismissed, let asker = squad.openQuestion?.from, squad.addressee(of: field.stringValue) == nil {
+            field.stringValue = "@\(squad.name(asker)): \(field.stringValue)"
+        }
         window?.makeFirstResponder(field)
         field.currentEditor()?.moveToEndOfDocument(nil)
     }
-
-    /// A question put aside takes only words to its asker as its answer.
-    private func toAsker(_ text: String) -> String { squad.openQuestion.map { "@\(squad.name($0.from)) \(text)" } ?? text }
 
     @objc private func showEarlier() {
         listed = .max

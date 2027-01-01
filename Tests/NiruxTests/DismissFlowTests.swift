@@ -103,6 +103,7 @@ final class DismissFlowTests: XCTestCase {
             XCTAssertTrue(task.isInactive)
             XCTAssertNotNil(saved(third)?.dismissedAt, "an archived task asks nothing")
             XCTAssertNil(store.response(to: third.id))
+            XCTAssertEqual(try info(of: task, in: harness).columns.first?.missionQuestion?.isAnswered, true, "the first one's answer is on its way")
         }
     }
 

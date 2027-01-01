@@ -181,8 +181,9 @@ final class SquadFlowTests: XCTestCase {
             }
             try XCTUnwrap(UIFlowHarness.button(titled: "Go On", in: thread)).performClick(nil)
             XCTAssertEqual(squad.squad?.isHeld, false)
+            thread.field.stringValue = "2 of them"
             try XCTUnwrap(UIFlowHarness.button(titled: "Reply", in: thread)).performClick(nil)
-            XCTAssertEqual(thread.field.stringValue, "@Critic ")
+            XCTAssertEqual(thread.field.stringValue, "@Critic: 2 of them")
             XCTAssertEqual(shell.answerSquad(currency, reply: "Euros."), true)
             XCTAssertEqual(squad.squad?.messages.last?.to, .member("Critic"))
             XCTAssertNil(squad.squad?.openQuestion)

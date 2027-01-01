@@ -209,12 +209,12 @@ extension NiruxShellView {
 
     /// False, and why on screen, when `text` is too long to reach a prompt whole.
     @discardableResult
-    func sayToSquad(_ text: String, in workspace: WorkspaceState) -> Bool {
+    func sayToSquad(_ text: String, answering asker: Squad.Party? = nil, in workspace: WorkspaceState) -> Bool {
         guard text.unicodeScalars.count <= Squad.maxUserTextLength else {
             showToast("A message holds at most \(Squad.maxUserTextLength) characters")
             return false
         }
-        guard workspace.squad?.sayAsUser(text, at: sideEffects.wallNow().timeIntervalSince1970) == true else {
+        guard workspace.squad?.sayAsUser(text, answering: asker, at: sideEffects.wallNow().timeIntervalSince1970) == true else {
             showToast("Type a message first")
             return false
         }
@@ -305,10 +305,10 @@ extension NiruxShellView {
     }
 
     /// The squad that waits on the user for `questionID`, shown or put aside, and who asks it; no asker for their word to go on.
-    func squadWait(_ questionID: String) -> (workspace: WorkspaceState, asker: String?)? {
+    func squadWait(_ questionID: String) -> (workspace: WorkspaceState, asker: Squad.Party?)? {
         for workspace in workspaces where !workspace.isClosing {
             if let squad = workspace.squad, let asked = squad.openQuestion, Self.squadQuestionID(asked, asks: true, in: workspace) == questionID {
-                return (workspace, squad.name(asked.from))
+                return (workspace, asked.from)
             }
             if squadQuestion(in: workspace)?.question.questionID == questionID { return (workspace, nil) }
         }
@@ -326,7 +326,7 @@ extension NiruxShellView {
             letSquadGoOn(workspace)
             return true
         }
-        return sayToSquad(asker.flatMap { words.hasPrefix("@") ? nil : "@\($0) \(words)" } ?? words, in: workspace)
+        return sayToSquad(words, answering: asker, in: workspace)
     }
 
     func letSquadGoOn(_ workspace: WorkspaceState) {
@@ -342,7 +342,7 @@ extension NiruxShellView {
             guard let index = workspace?.columns.firstIndex(where: { $0.agentUUID == agentUUID && !$0.isClosing }) else { return }
             self?.focusColumnByIndex(index)
         }
-        thread.onSay = { [weak self, weak workspace] text in workspace.flatMap { self?.sayToSquad(text, in: $0) } ?? false }
+        thread.onSay = { [weak self, weak workspace] text, asker in workspace.flatMap { self?.sayToSquad(text, answering: asker, in: $0) } ?? false }
         thread.onGoOn = { [weak self, weak workspace] in workspace.map { self?.letSquadGoOn($0) } }
         thread.onPause = { [weak self, weak workspace] in
             workspace?.squad?.pause()

@@ -174,20 +174,25 @@ public struct Squad: Codable, Equatable, Sendable {
         add(text, from: .member(speaker.name), to: to, isYesNo: isYesNo, at: at)
     }
 
-    /// The user's words: to who they name first ("@Critic …", "@everyone …"), else to `listener`.
-    /// False when there are none.
-    @discardableResult
-    public mutating func sayAsUser(_ text: String, at: TimeInterval) -> Bool {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Who `text` names first: "@Critic …", "@everyone …".
+    public func addressee(of text: String) -> Party? {
         // The longest name first: "@Critic 2" isn't "@Critic".
-        let named = (present.map { Party.member($0.name) } + [.everyone]).sorted { name($0).count > name($1).count }.first { party in
+        (present.map { Party.member($0.name) } + [.everyone]).sorted { name($0).count > name($1).count }.first { party in
             text.range(of: "@" + name(party), options: [.caseInsensitive, .diacriticInsensitive, .anchored]).map {
                 $0.upperBound == text.endIndex || !(text[$0.upperBound].isLetter || text[$0.upperBound].isNumber)
             } == true
         }
+    }
+
+    /// The user's words: to who they name first, else to the `asker` they answer, else to `listener`.
+    /// False when there are none.
+    @discardableResult
+    public mutating func sayAsUser(_ text: String, answering asker: Party? = nil, at: TimeInterval) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let named = addressee(of: text)
         let words = named.map { String(text.dropFirst(name($0).count + 1)).trimmingCharacters(in: CharacterSet(charactersIn: ",: ")) } ?? text
         guard !words.isEmpty else { return false }
-        add(words, from: .user, to: named ?? listener, isYesNo: false, at: at)
+        add(words, from: .user, to: named ?? asker ?? listener, isYesNo: false, at: at)
         goOn()
         return true
     }

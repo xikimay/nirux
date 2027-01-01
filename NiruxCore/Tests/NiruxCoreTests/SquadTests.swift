@@ -184,6 +184,19 @@ struct SquadTests {
         #expect(squad.openQuestion == nil)
     }
 
+    @Test func anAnswerGoesToItsAskerWhateverItStartsWith() throws {
+        var squad = shop()
+        squad.join(name: "Critic 2", role: "checks again", agentUUID: "c2")
+        for answer in ["2 retries", "2", "@2x only"] {
+            try squad.say("How many?", from: "c", to: "user", at: 1)
+            squad.dismissWait()
+            let asker = try #require(squad.openQuestion?.from)
+            squad.sayAsUser(answer, answering: asker, at: 2)
+            #expect(squad.messages.last.map { [$0.text, squad.name($0.to)] } == [answer, "Critic"])
+            #expect(squad.openQuestion == nil)
+        }
+    }
+
     @Test func aLongTalkPutAsideStaysOnPause() throws {
         var squad = shop()
         for _ in 0..<Squad.longestTalk { try squad.say("Look.", from: "c", to: "Maker", at: 1) }
