@@ -49,6 +49,26 @@ class FakeGhTests(unittest.TestCase):
         calls = [json.loads(line) for line in self.world.with_name("calls.jsonl").read_text().splitlines()]
         self.assertEqual([(c["args"][:2], c["status"]) for c in calls][:2], [(["pr", "list"], 0), (["pr", "list"], 0)])
 
+    def test_product_follows_an_archived_pull_and_its_head_with_the_quota(self):
+        def query(selection, flag, value):
+            return self.gh_json("api", "graphql", "--hostname", "github.com", "-f", "owner=acme", "-f", "name=widgets",
+                                "-f", "query=query { rateLimit { remaining resetAt } repository { " + selection + " } }", flag, value)["data"]
+        subprocess.run([self.gh, "pr", "merge", "2"], check=True, capture_output=True, timeout=10)
+        response = query("pullRequest(number: $number) { state headRefOid }", "-F", "number=2")
+        self.assertEqual(response["rateLimit"]["remaining"], 4999)
+        pull = response["repository"]["pullRequest"]
+        self.assertEqual(pull["state"], "MERGED")
+        selection = "object(oid: $oid) { ... on Commit { checkSuites(first: 50) { nodes { id } } } }"
+        checks = query(selection, "-f", "oid=" + pull["headRefOid"])
+        self.assertIn("resetAt", checks["rateLimit"])
+        suite = checks["repository"]["object"]["checkSuites"]["nodes"][0]
+        self.assertEqual(suite["checkRuns"]["nodes"][0]["status"], "IN_PROGRESS")
+        world = json.loads(self.world.read_text())
+        world["pullRequests"][1]["checks"] = "none"
+        self.world.write_text(json.dumps(world))
+        empty = query(selection, "-f", "oid=" + pull["headRefOid"])
+        self.assertEqual(empty["repository"]["object"]["checkSuites"]["nodes"], [])
+
     def test_it_can_reach_neither_the_network_nor_a_real_gh(self):
         # Its world file is all it reads; explore.sb confines it besides (no network, no home folder).
         source = (HERE / "fake_gh.py").read_text()

@@ -367,6 +367,28 @@ final class ProductEvidenceTests: XCTestCase {
         }
     }
 
+    func testOnlyAReadCanReportNoCI() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            let id = try checked(store, at: Date())
+            let head = String(repeating: "a", count: 40)
+            try store.update { try $0.settle(id, [.init(number: 7, url: Self.url(7), state: .merged, head: head)], at: Date()) }
+            shell.sideEffects.appIsActive = { true }
+            shell.productCheck = { _, _ in nil }
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            @MainActor func shows(_ word: String) -> Bool {
+                UIFlowHarness.button(titled: "aaaaaaaa  ·  \(word)", in: view.inspector) != nil
+            }
+            harness.waitUntil("Product has no answer") { view.lookUps.next < .distantFuture && shows("CI not read yet") }
+            shell.productCheck = { _, _ in [] }
+            view.lookUpPullRequests(at: view.lookUps.next)
+            harness.waitUntil("the empty answer is shown") { shows("No CI reported") }
+            XCTAssertNotNil(try store.load().item(id)?.checkDates[Self.url(7)])
+        }
+    }
+
     func testAnHourInFrontWithNoCI() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -417,9 +439,9 @@ final class ProductEvidenceTests: XCTestCase {
         for session in [stale, info(7, .merged)] {
             let snapshot = ProductEvidence(live: ["mac": session], past: [:])
             let news = snapshot.read([task], at: date, lookup: { _ in .success(nil) }, check: { _, _ in [] })
-            XCTAssertEqual(news.tests(Self.url(7), head) != nil, task.mergedCheckDates.isEmpty)
+            XCTAssertEqual(news.tests(Self.url(7), head) != nil, task.checkDates.isEmpty)
             task.settle(snapshot.pulls(task, changelog: nil, news: news), at: date)
-            XCTAssertEqual(task.mergedCheckDates[Self.url(7)], date)
+            XCTAssertEqual(task.checkDates[Self.url(7)], date)
         }
     }
 

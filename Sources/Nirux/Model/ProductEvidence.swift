@@ -89,7 +89,7 @@ struct ProductEvidence: Sendable {
         var heads: [String: String] = [:]
         for task in tasks {
             let merged = task.pullRequests.filter(\.isMerged)
-            for pull in merged where due(pull, last: task.mergedCheckDates[pull.url], at: date) {
+            for pull in merged where due(pull, last: task.checkDates[pull.url], at: date) {
                 heads[pull.url] = pull.head
             }
             for info in current(task) {

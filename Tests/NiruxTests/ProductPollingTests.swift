@@ -138,13 +138,52 @@ final class ProductPollingTests: XCTestCase {
         }
     }
 
-    func testLocalHourlyLimitEvenWithStaleReports() {
-        let github = StandIn(#"{"data":{"rateLimit":{"remaining":4999}}}"#)
+    func testUnreadableCheckBacksOffOnlyThatHead() {
+        let github = StandIn(#"{"data":{"repository":{"object":null}}}"#)
         let reads = github.client()
-        for _ in 0..<1010 { XCTAssertNil(reads.check(url, sha)) }
+        XCTAssertNil(reads.check(url, sha))
+        XCTAssertNil(reads.check(url, sha))
+        XCTAssertNil(reads.check(url, String(repeating: "b", count: 40)))
+        XCTAssertEqual(github.calls.withLock { $0.count }, 2)
+        github.date.withLock { $0.addTimeInterval(15 * 60) }
+        XCTAssertNil(reads.check(url, sha))
+        XCTAssertEqual(github.calls.withLock { $0.count }, 3)
+    }
+
+    func testAResetAlreadyPastCostsOneMinute() {
+        let github = StandIn(#"{"errors":[{"type":"RATE_LIMITED"}],"data":{"rateLimit":{"remaining":4999,"resetAt":"1969-12-31T23:59:59Z"}}}"#)
+        let reads = github.client()
+        XCTAssertNil(reads.check(url, sha))
+        XCTAssertNil(reads.check(url, sha))
+        github.date.withLock { $0.addTimeInterval(60) }
+        XCTAssertNil(reads.check(url, sha))
+        XCTAssertEqual(github.calls.withLock { $0.count }, 2)
+    }
+
+    func testAClosedArchivedPullIsStillCheckedForReopening() throws {
+        let github = StandIn("""
+        {"data":{"rateLimit":{"remaining":4000},
+        "repository":{"pullRequest":{"number":7,"url":"\(url)","state":"CLOSED","headRefOid":"\(sha)"}}}}
+        """)
+        let reads = github.client()
+        XCTAssertEqual(try reads.lookup(url).get()?.state, .closed)
+        github.date.withLock { $0.addTimeInterval(60) }
+        XCTAssertNil(try reads.lookup(url).get())
+        github.date.withLock { $0.addTimeInterval(540) }
+        XCTAssertEqual(try reads.lookup(url).get()?.state, .closed)
+        XCTAssertEqual(github.calls.withLock { $0.count }, 2)
+    }
+
+    func testLocalHourlyLimitEvenWithStaleReports() {
+        let github = StandIn("""
+        {"data":{"rateLimit":{"remaining":4999},
+        "repository":{"object":{"checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[]},"status":null}}}}
+        """)
+        let reads = github.client()
+        for _ in 0..<1010 { _ = reads.check(url, sha) }
         XCTAssertEqual(github.calls.withLock { $0.count }, 1000)
         github.date.withLock { [start] in $0 = start.addingTimeInterval(3600) }
-        XCTAssertNil(reads.check(url, sha))
+        XCTAssertEqual(reads.check(url, sha), [])
         XCTAssertEqual(github.calls.withLock { $0.count }, 1001)
     }
 }

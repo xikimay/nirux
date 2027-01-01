@@ -146,7 +146,8 @@ extension ProductRegisterView {
             if let sha = GitHub.objectID(noted.head) {
                 let commit = repository.appendingPathComponent("commit/\(sha)")
                 let short = String(sha.prefix(8))
-                link(noted.tests.isEmpty ? "\(short)  ·  No CI reported" : short, commit)
+                let empty = item.checkDates[pull.url] == nil ? "CI not read yet" : "No CI reported"
+                link(noted.tests.isEmpty ? "\(short)  ·  \(empty)" : short, commit)
                 for test in noted.tests {
                     let target = test.run.map { repository.appendingPathComponent("actions/runs/\($0)") } ?? commit
                     link("\(test.result.rawValue.capitalized)  ·  \(test.name)", target)
