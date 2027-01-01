@@ -24,6 +24,7 @@ final class IconRail: NSView {
         var character: Character?
         /// A task kept as an agent.
         var isResident = false
+        var isSquad = false
 
         struct Character: Equatable {
             var figure: GlassFigure
@@ -288,7 +289,7 @@ final class IconRail: NSView {
         guard (1...2).contains(clicks), let item = items.first(where: { $0.id == id }), let view = itemViews[id] else { return }
         let isDouble = clicks == 2 && firstClick.map { $0.id == id && time - $0.time <= NSEvent.doubleClickInterval } == true
         firstClick = isDouble ? nil : (id, time)
-        switch (item.icon.waitsForUser, isDouble) {
+        switch (item.icon.waitsForUser && !item.isSquad, isDouble) {
         case (true, false):
             list.scrollToVisible(view.frame)
             onRequest?(id, view)
@@ -407,8 +408,6 @@ final class RailItemView: NSView {
         ring.layer?.borderWidth = 1.5
         iconView.wantsLayer = true
         addSubview(iconView)
-        leadIcon.image = NSImage(systemSymbolName: Theme.Symbol.lead, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
         leadIcon.cell?.setAccessibilityElement(false)
         leadIcon.wantsLayer = true
         addSubview(leadIcon)
@@ -425,20 +424,24 @@ final class RailItemView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func show(_ item: IconRail.Item, isLead: Bool, isSelected: Bool, change: SidebarView.CharacterChange? = nil) {
+        if (isLead || item.isSquad) && (leadIcon.image == nil || self.item?.isSquad != item.isSquad) {
+            leadIcon.image = NSImage(systemSymbolName: item.isSquad ? "person.3.fill" : Theme.Symbol.lead, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        }
         self.item = item
         self.isSelected = isSelected
         iconView.icon = item.icon
         iconView.label = item.label
         show(item.character, change: change)
-        iconView.isHidden = isLead || characterView != nil
-        leadIcon.isHidden = !isLead || characterView != nil
+        iconView.isHidden = isLead || item.isSquad || characterView != nil
+        leadIcon.isHidden = !(isLead || item.isSquad) || characterView != nil
         leadIcon.contentTintColor = item.icon.color
         ring.isHidden = !item.icon.waitsForUser || characterView != nil
         updateHalo()
         updateBreath()
         let name = isLead ? "Lead" : item.title
         toolTip = "\(name) · \(item.detail ?? item.icon.accessibilityText)"
-        let label = "\(name)\(item.isResident ? ", agent" : ""), \(item.icon.accessibilityText)"
+        let label = item.isSquad ? (toolTip ?? name) : "\(name)\(item.isResident ? ", agent" : ""), \(item.icon.accessibilityText)"
         if label != accessibilityLabel() {
             let isChange = accessibilityLabel() != nil
             setAccessibilityLabel(label)

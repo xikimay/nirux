@@ -513,6 +513,9 @@ struct WorkspaceInfo: Hashable {
     /// A task kept as an agent (`WorkspaceState.isResident`): under the
     /// Lead; moved among the others only, never dragged or parked.
     var isResident = false
+    var squad: SidebarSquad?
+    var squadMember: SidebarSquad.Member?
+    var chosenForSquad = false
     /// Listed above the Plan and Tasks headers.
     var isPinned: Bool { isLead || isResident }
     /// A kept agent's next wake (`WorkspaceState.nextWake`), as its row says it.
@@ -621,7 +624,7 @@ struct WorkspaceInfo: Hashable {
     var currentPlanStep: SidebarPlanStep? { planSteps.first { !$0.isDone } }
     var isNested: Bool { parentTitle != nil || inFeature }
     /// A feature's task's sub-task sits two steps in.
-    var nestDepth: Int { (parentTitle != nil ? 1 : 0) + (inFeature ? 1 : 0) }
+    var nestDepth: Int { (squadMember == nil ? 0 : 1) + (parentTitle != nil ? 1 : 0) + (inFeature ? 1 : 0) }
     /// "Sub-task of “<parent>”": the row's tooltip and VoiceOver say it.
     var subtaskText: String? { parentTitle.map(Self.subtaskText(of:)) }
 

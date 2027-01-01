@@ -49,6 +49,12 @@ Folded, the rail shows each agent as its character, with its ring, and a line be
 
 <img src="images/kept-agents-rail.png" width="52" alt="The folded rail: the Lead's star, a line, six characters with their rings, a line, two tasks">
 
+## Working together
+
+A [squad](squads.md#find-a-squad) groups kept agents under one shared thread. ⌘-click several agents and choose **New Squad** beside Tasks, or use **Select for Squad** on their menus. Drag an agent onto a group or choose **Add to Squad** to review an invitation. The agent keeps its terminal, folder and wakes. Click its row for a private conversation. A reply in the thread is visible to everyone, even with `@name`.
+
+A sleeping member stays under its group. **Budget** on a member’s row opens its budget choices. Folding a group leaves wakes and budget limits in effect.
+
 ## Wakes
 
 A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and time at least 15 minutes away, and a few words saying why. Its character then falls asleep and its line ends with the day; selected, it reads `Next: Dec 12 · prescription renewal`. At that time Nirux delivers the reason to its conversation. The agent reads its notes, then asks you something, or notes its next wake and rests again. For something to look at again and again, see [Keep an Eye On…](#keep-an-eye-on).

@@ -67,8 +67,13 @@ extension SidebarView {
     /// A click on an icon: what a click on its row does (`clickRow`).
     private func selectFromRail(_ id: String) {
         notePointer(.press)
-        guard let index = lastInfos.first(where: { $0.id == id })?.index else { return }
-        clickRow(index)
+        if let index = lastInfos.first(where: { $0.id == id })?.index { return clickRow(index) }
+        for group in squads.groups {
+            if let member = group.squad?.columns.first(where: { $0.agentUUID == id }) {
+                onOpenSquad?(group.id, member.agentUUID)
+                return
+            }
+        }
     }
 
     /// Folded and not faded out for an unfold: the rail shows what the
@@ -96,7 +101,19 @@ extension SidebarView {
     var railContent: IconRail.Content {
         var content = IconRail.Content(lead: nil, tasks: [], archivedCount: lastInfos.filter(\.isInactive).count)
         let initials = railInitials
-        for info in displayedWorkspaceInfos {
+        for info in squads.groups {
+            let item = railItem(info, state: info.railState, initials: initials)
+            content.residents.append(item)
+            if info.isActive || squads.foldedSelection?.id == info.id { content.selectedID = info.id }
+            guard let squad = info.squad, !squad.folded else { continue }
+            for column in squad.columns {
+                let icon = StateIcon(column.isWorking ? .working : .idle)
+                let face = IconRail.Item.Character(figure: .agent(column.character), state: column.isWorking ? .working : .idle)
+                content.residents.append(.init(id: column.agentUUID, title: column.name, icon: icon, detail: "Private terminal", character: face))
+                if column.isSelected { content.selectedID = column.agentUUID }
+            }
+        }
+        for info in displayedWorkspaceInfos where !squads.owners.contains(info.id) && squads.parent[info.id] == nil {
             let state = info.railState
             guard !info.isInactive || info.isActive || info.asksUser || state == .waiting else { continue }
             let item = railItem(info, state: state, initials: initials)
@@ -128,6 +145,10 @@ extension SidebarView {
     private func railItem(_ info: WorkspaceInfo, state: SidebarCardState, initials: [String: String]) -> IconRail.Item {
         let summary = info.rowSummary
         let rowIcon = info.stateIcon(summary: summary)
+        if let squad = info.squad {
+            let icon = squad.alerts ? StateIcon(.needsYou(.question)) : squad.members.contains(where: \.isWorking) ? StateIcon(.working) : rowIcon
+            return .init(id: info.id, title: "\(info.title), squad", icon: icon, detail: squad.detail, label: initials[info.id], isSquad: true)
+        }
         let icon = WorkspaceInfo.railIcon(rowIcon, state: state)
         // The row's words, but the branch it prints when nothing goes on, or
         // a row that says less than the amber icon: then the icon's state

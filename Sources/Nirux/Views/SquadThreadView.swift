@@ -84,6 +84,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     private let scroll = NSScrollView()
     private let document = Document()
     private let box = NSView()
+    private let audience = NSTextField(wrappingLabelWithString: "Everyone can read this. @name wakes only that agent.")
     private let pause = ColumnHeaderButton(symbol: "pause", toolTip: "Pause: what they say waits")
     private var shown: Shown?
     private var rows: [Row] = []
@@ -103,6 +104,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         showEdge()
         header.icon = .symbol("bubble.left.and.bubble.right")
         header.title = squad.shares
+        header.context = "Shared thread"
         header.menuProvider = { [weak self] in
             let menu = NSMenu()
             guard let squad = self?.squad else { return menu }
@@ -136,7 +138,11 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         field.action = #selector(send)
         field.onFocus = { [weak self] in self?.onFocus() }
         box.addSubview(field)
-        [scroll, box, faces, header].forEach(addSubview)
+        audience.font = Theme.Font.caption
+        audience.textColor = Theme.Color.textSecondary
+        field.setAccessibilityLabel("Shared message")
+        field.setAccessibilityHelp(audience.stringValue)
+        [scroll, audience, box, faces, header].forEach(addSubview)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Thread of \(squad.shares)")
@@ -235,14 +241,17 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         faces.frame = NSRect(x: 0, y: header.frame.minY - Self.facesHeight, width: bounds.width, height: Self.facesHeight)
         box.frame = NSRect(x: inset, y: inset, width: max(0, bounds.width - inset * 2), height: boxHeight)
         field.frame = NSRect(x: 10, y: 8, width: textWidth, height: textHeight)
-        let bottom = box.frame.maxY + Theme.Space.sm
+        let width = max(1, bounds.width - inset * 2)
+        let height = ceil(audience.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 100)).height ?? 28)
+        audience.frame = NSRect(x: inset, y: box.frame.maxY + Theme.Space.xs, width: width, height: height)
+        let bottom = audience.frame.maxY + Theme.Space.sm
         let atEnd = isAtEnd
         scroll.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: max(0, faces.frame.minY - bottom))
         show()
         if atEnd { scrollToEnd() }
     }
 
-    private var isAtEnd: Bool { document.frame.height - scroll.contentView.bounds.maxY < 24 }
+    var isAtEnd: Bool { document.frame.height - scroll.contentView.bounds.maxY < 24 }
 
     private func scrollToEnd() {
         document.scroll(NSPoint(x: 0, y: document.frame.height - scroll.contentSize.height))
@@ -383,7 +392,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         let press = PressArea(frame: frame)
         press.onPress = { [weak self] in self?.onOpen(member.agentUUID) }
         press.toolTip = "\(member.name): \(member.role)"
-        press.setAccessibilityLabel("Open \(member.name)’s terminal")
+        press.setAccessibilityLabel("Open \(member.name)’s private terminal")
         return press
     }
 

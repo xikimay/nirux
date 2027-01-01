@@ -157,9 +157,16 @@ final class ColumnState {
         }
     }
 
+    struct SquadReturn: Equatable {
+        let thread: String
+        let member: String
+    }
+
+    var squadReturn: SquadReturn? { didSet { showHeaderTitle() } }
+
     private func showHeaderTitle() {
-        terminalHeader?.title = seat?.name ?? title
-        terminalHeader?.context = seat?.role ?? ""
+        terminalHeader?.title = squadReturn.map { "Private · \($0.member)" } ?? seat?.name ?? title
+        terminalHeader?.context = seat?.role ?? (squadReturn == nil ? "" : title)
     }
 
     /// The terminal's folder, whole, as last read (`updateHeaderTitle`): its

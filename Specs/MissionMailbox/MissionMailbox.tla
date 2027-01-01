@@ -2,6 +2,8 @@
 \* Models: NiruxCore/Sources/NiruxCore/Squad.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+Squads.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+KeptSquads.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+SquadPicker.swift
+\* SquadProposal models revalidation between discovery and consent.
 \* Models: Sources/Nirux/Views/NiruxShellView+LeadWords.swift
 \* SquadMail models ownership and invalidation above this transport.
 \* Models: Sources/Nirux/Views/NiruxShellView+ExternalTools.swift

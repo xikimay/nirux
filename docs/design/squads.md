@@ -18,6 +18,14 @@ Switching conversations keeps the seat but holds delivery. Use the confirmed Cla
 
 `Squad` holds the members, the messages (the last 500) and what each member has read. It takes the time and the ids it needs as arguments, so its rules are tested without the app.
 
+## Sidebar navigation
+
+`SidebarSquadListing` projects the current space’s sidebar snapshot. For each present seat, `squadRecipient` resolves the original terminal. A classic seat gets a child control on its owner’s card. A kept seat uses its real workspace card, including wake, budget, approval and pull request actions. Only the projected lists change. The store, search, folder ownership and mail continue to use the original workspaces. Group owners and their members appear once, between the Lead and independent residents. Multiple groups follow workspace order. An archived task stays in the archive.
+
+Disclosure and opening a thread are separate actions. The icon rail and adjacent-workspace keys follow the group order. When folded, a group represents its selected member and counts outstanding alerts without copying private text. The private header resolves the way back against live membership. A background creation offers Open in its own space as soon as the banner is free.
+
+`SquadPosition` saves disclosure, thread focus and the last message number seen at the end of the active thread. Older saves start caught up. Unread counts only agent messages beyond that point. Each member’s delivery receipt is independent. A working face needs a matching conversation and live activity. Folding sends no mail and changes no wake.
+
 ## Who hears what
 
 | Said | Goes to its prompt |
@@ -41,7 +49,7 @@ A notice addresses the recipient’s workspace and terminal. Its `squadID` ident
 
 - **One question at a time for the squad.** The next one is refused until it is answered. It uses the Missions' question to the user: the amber row, ⌘J, the notification, the reply popover. Going to it brings the thread up, unless a dialog waits in that agent's terminal. Dismissed, it stays open until the next one, which it no longer holds back, and only words to its asker answer it: a “yes” to all of them is not the yes to publish that one asked for, and the mail says so.
 - **20 messages without the user** stop the delivery, not the agents: they may finish what they do and say it, and the thread shows it. What was on its way waits too. The user writes, in the thread or in an agent's terminal, or presses Go On. Pause does the same at once.
-- **A turn's end is no news.** It neither marks the row done nor notifies, and no model writes a status line for it: the row tells the last message.
+- **A turn's end is no news.** It neither marks the row done nor notifies. The sidebar derives its summary from the thread and the original terminals.
 
 ## The tools
 
@@ -50,6 +58,8 @@ A notice addresses the recipient’s workspace and terminal. Its `squadID` ident
 `list_squad_agents` offers eligible kept terminals in the caller’s space. The opaque `kept_id` binds each seat to the space, workspace, terminal and conversation without showing session IDs. The sheet and tool resolve the whole list again before creating a thread. Only the Lead may start a kept squad under its space’s automatic-start setting. A task always proposes the members to the user, including when it proposes itself. The sheet names the requester. No introduction or wake is sent before approval. Add Existing Agent… works with either kind of squad.
 
 Some clients cache the initial MCP tool list. Nirux advertises `say` to kept agents in advance and signals changes through `watchListing` when their role changes. For kept agents, the app checks both the live conversation and the caller’s thread ID or Antigravity root ID. Without metadata, the MCP server must have been started by the current foreground CLI or its child. A server’s launch-time Claude session variable can be stale after a switch. Every member can read targeted messages. MCP instructions, the role hook and introductions restrict `say` to squad work and keep personal replies private. A cached tool grants no access. Claude Code and Codex receive the server at launch.
+
+The picker and `list_squad_agents` use the same eligibility check. An unavailable terminal in scope has a reason and a recovery step, with no selectable ID or session details. A known Antigravity conversation at a shell may offer a local copy action after checking the original terminal and other holders again. A restored hint alone never grants membership or authorizes `say`. A deferred launch needs an exact session. Multi-selection and dropping a resident only prefill the ordinary sheets. The [SquadProposal model](../../Specs/MissionMailbox/SquadProposal.tla) checks loss of space access, room or identity before acceptance.
 
 ### New Antigravity members
 

@@ -19,9 +19,10 @@ extension NiruxShellView {
     }
 
     func squadConversation(of column: ColumnState, foreground: ForegroundProcess?) -> Squad.Conversation? {
+        if let deferred = column.deferredAgent, deferred.launch.sessionID == nil { return nil }
         guard let cli = (column.deferredAgent?.launch.agent ?? foreground?.interactiveAgent)?.wakeCLI,
               let id = conversation(of: column, foreground: foreground), !id.isEmpty else { return nil }
-        if cli == .codex, UUID(uuidString: id) == nil { return nil }
+        if cli == .codex || cli == .agy, UUID(uuidString: id) == nil { return nil }
         if cli == .agy, column.deferredAgent == nil, let foreground, column.endedUnnamedTurn(foreground.instance) { return nil }
         return .init(cli: cli, id: id)
     }
@@ -91,31 +92,11 @@ extension NiruxShellView {
     }
 
     func squadCandidates(inSpace spaceID: String) -> [SquadCandidate] {
-        guard hooksReadBeforeTyping() else { return [] }
-        let occupied = Set(workspaces.flatMap { $0.squad?.present.compactMap { $0.kept?.workspaceID } ?? [] })
-        let snapshot = ProcessSnapshot()
-        return workspaces.flatMap { task -> [SquadCandidate] in
-            guard task.profileID == spaceID, task.isResident, !task.isLead, !task.isClosing, !task.isInactive,
-                  task.squad == nil, !task.startedOutsideNirux, !occupied.contains(task.id), !cloudHolds(task) else { return [] }
-            return task.columns.compactMap { column in
-                guard !column.isClosing, let uuid = column.agentUUID,
-                      !column.runsUnprovableCodex(snapshot: snapshot),
-                      let agent = column.runningOrDeferredAgent(snapshot: snapshot), agent.receivesMissionMessages,
-                      let conversation = squadConversation(of: column, foreground: column.pty?.foregroundProcess(snapshot: snapshot))
-                else { return nil }
-                return SquadCandidate(
-                    kept: .init(spaceID: spaceID, workspaceID: task.id, conversation: conversation), agentUUID: uuid, title: task.title,
-                    character: task.character ?? workspaceStore.drawnCharacter(of: task), agent: agent
-                )
-            }
-        }
+        squadChoices(inSpace: spaceID).available
     }
 
     func squadAgentList(inSpace spaceID: String) -> String {
-        let agents = squadCandidates(inSpace: spaceID)
-        guard !agents.isEmpty else { return "No available kept agents. " + SquadTools.unavailable }
-        let lines = agents.map { "\($0.label) · kept_id \($0.id)" }.joined(separator: "\n")
-        return lines + "\nMissing an agent? " + SquadTools.unavailable + (agents.contains { $0.agent == .agy } ? SquadTools.agySetup : "")
+        squadChoices(inSpace: spaceID).listing
     }
 
     static let missingSquadAgent = "A selection changed or is unavailable. Choose each agent once, in one squad only. " + SquadTools.unavailable
@@ -138,7 +119,10 @@ extension NiruxShellView {
             taskStart: TaskStart(at: sideEffects.wallNow().timeIntervalSince1970, askedBy: askedBy),
             threadOnly: squad, activate: activate
         )
-        if let owner = workspaces.first(where: { $0.id == id }) { carrySquadMail(in: owner) }
+        if let owner = workspaces.first(where: { $0.id == id }) {
+            carrySquadMail(in: owner)
+            if !activate { announceSquad(owner) }
+        }
     }
 
     func addKeptAgent(_ seat: SquadSeat, in owner: WorkspaceState) -> Bool {

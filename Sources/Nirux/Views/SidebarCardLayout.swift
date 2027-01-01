@@ -239,6 +239,7 @@ struct SidebarCardLayout {
             case action(SidebarCardAction)
             case steps
             case agents([SidebarAgent])
+            case squadColumn(SidebarSquad.Member)
             /// The columns' chips, and links at the line's end, or at its start with no chip.
             case strip([SidebarColumnChip], [SidebarCardLink])
         }
@@ -253,6 +254,7 @@ struct SidebarCardLayout {
     let sidebarWidth: CGFloat
     /// An archived row that asks nothing: one line.
     let isCompact: Bool
+    let compactBudget: Bool
     let summary: SidebarRowSummary
     let mark: SidebarRowMark
     /// The Lead's or a kept agent's glass character, where its line is one of the agents' pane.
@@ -274,30 +276,41 @@ struct SidebarCardLayout {
         self.sidebarWidth = sidebarWidth
         let summary = workspace.rowSummary(now: now)
         self.summary = summary
-        isCompact = workspace.showsCompactRow
+        isCompact = workspace.squad == nil && workspace.showsCompactRow
         mark = !isCompact ? summary.mark : workspace.cardState == .done ? .merged : .idle
         figure = isCompact ? nil : workspace.figure
         characterState = workspace.characterState(summary: summary)
         showsNewDot = workspace.last?.isNew == true && !workspace.isActive
-        let textX = (figure == nil ? Metrics.textX : Metrics.glassTextX) + Metrics.nestIndent * CGFloat(workspace.nestDepth)
+        let textX = (workspace.squad != nil ? Metrics.glassTextX + 8 : figure == nil ? Metrics.textX : Metrics.glassTextX) + Metrics.nestIndent * CGFloat(workspace.nestDepth)
         self.textX = textX
         let width = max(1, sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX - textX)
         // A ground of its own is lighter: so are its greys.
         let ink = workspace.isActive || summary.mark == .needsYou ? Theme.SidebarColor.textOnPane : Theme.SidebarColor.textSecondary
-        pieces = isCompact ? [] : Self.pieces(workspace, summary: summary, isGlass: figure != nil, width: width, ink: ink, now: now)
+        compactBudget = Self.showsBudgetMenu(workspace, summary: summary, now: now)
+        pieces = isCompact || compactBudget ? [] : Self.pieces(workspace, summary: summary, isGlass: figure != nil, width: width, ink: ink, now: now)
         let state = figure == nil ? Self.timeEnd(workspace, summary: summary, isCompact: isCompact, ink: ink)
             : Self.glassEnd(workspace, state: characterState, saysWork: Self.isQuiet(workspace, summary: summary, now: now))
-        end = workspace.isActive ? state : Self.agentsEnd(workspace.agents, before: state, ink: ink)
+        if let squad = workspace.squad {
+            let count = squad.members.count
+            end = End(text: NSAttributedString(string: "\(count)", attributes: [.font: Theme.Font.captionDigits, .foregroundColor: ink]),
+                      toolTip: "\(count) members", spoken: "\(count) members")
+        } else if compactBudget {
+            end = End(text: NSAttributedString(string: "Budget ⌄", attributes: [.font: Theme.Font.bodyMedium, .foregroundColor: Theme.SidebarColor.waiting]),
+                      toolTip: "Over budget · Show choices", spoken: "Over budget")
+        } else {
+            end = workspace.isActive ? state : Self.agentsEnd(workspace.agents, before: state, ink: ink)
+        }
         let isAtRest = pieces.isEmpty && !workspace.isActive && figure == nil
         let (font, color) = isCompact ? (Theme.Font.body, Theme.SidebarColor.textSecondary)
             : isAtRest ? (Theme.Font.titleAtRest, Theme.SidebarColor.textSecondary) : (Theme.Font.title, Theme.Color.textPrimary)
-        let endWidth = max(Metrics.menuButtonWidth, end.map { Self.width(of: $0) } ?? 0) + (showsNewDot ? Metrics.newDotGap + Metrics.newDotSide : 0)
+        let menuWidth = compactBudget ? Metrics.menuButtonWidth + 3 : 0
+        let endWidth = max(Metrics.menuButtonWidth, end.map { Self.width(of: $0) } ?? 0) + menuWidth + (showsNewDot ? Metrics.newDotGap + Metrics.newDotSide : 0)
         let name = NSAttributedString(string: workspace.title, attributes: [.font: font, .foregroundColor: color])
         title = Lines(
             name, lineHeight: Metrics.titleRowHeight, limit: workspace.isActive && !isCompact ? Metrics.openTitleMaxLines : 1,
             width: max(1, width - endWidth - Theme.Space.sm)
         )
-        let printsSentence = pieces.contains { if case .sentence = $0.content { true } else { false } }
+        let printsSentence = workspace.squad != nil || pieces.contains { if case .sentence = $0.content { true } else { false } }
         let corner = printsSentence || isCompact || workspace.isActive || figure != nil ? nil : Corner(workspace.offers(now: now), isOpen: false)
         hoveredTitle = corner.map { corner in
             let left = max(1, width - Metrics.menuButtonWidth - corner.width - Theme.Space.sm)
@@ -308,7 +321,17 @@ struct SidebarCardLayout {
         height = paddingY * 2 + title.height + pieces.reduce(0) { $0 + $1.gap + $1.height }
     }
 
-    var isAsking: Bool { !isCompact && mark == .needsYou }
+    static func showsBudgetMenu(_ workspace: WorkspaceInfo, summary: SidebarRowSummary, now: Date) -> Bool {
+        guard workspace.isResident, !workspace.isActive, workspace.usage?.isOverBudget == true,
+              !workspace.budgetChoices.isEmpty, workspace.talk == nil, workspace.pullSummary?.otherIssue == nil,
+              workspace.cardActions(summary).allSatisfy(\.isDetail), summary.status.action == nil,
+              [.idle, .finished, .working].contains(summary.mark) || workspace.wake?.state == .held(.overBudget) else { return false }
+        return workspace.offers(now: now).filter(\.isNeeded).allSatisfy {
+            !$0.choices.isEmpty && $0.choices.allSatisfy { if case .budget = $0.action { true } else { false } }
+        }
+    }
+
+    var isAsking: Bool { !isCompact && (mark == .needsYou || workspace.squad?.alerts == true) }
     /// As the row prints it; nil where its title says it all.
     var sentence: Lines? { sentencePiece?.lines }
     var corner: Corner? { sentencePiece?.corner ?? hoveredTitle?.corner }
@@ -346,7 +369,17 @@ struct SidebarCardLayout {
         let isOpen = workspace.isActive
         let actions = workspace.cardActions(summary)
         let offers = workspace.offers(now: now)
-        let state = printsSentence(workspace, summary: summary, isGlass: isGlass, now: now) ? sentence(summary, ink: ink) : nil
+        let state: NSAttributedString?
+        if let squad = workspace.squad {
+            let color = squad.alerts ? Theme.SidebarColor.waiting : squad.unread > 0 ? Theme.SidebarColor.accent : ink
+            let detail = Lines(NSAttributedString(string: squad.detail, attributes: [.font: Theme.Font.caption, .foregroundColor: color]),
+                               lineHeight: Metrics.actionLineHeight, limit: 3, width: width)
+            add(.words(detail), gap: Metrics.sentenceGap, height: detail.height)
+            state = squad.hasQuestion || squad.reachedLimit || workspace.prInfo != nil || summary.status.action != nil
+                || [.error, .needsYou, .blocked].contains(summary.mark) ? sentence(summary, ink: ink) : nil
+        } else {
+            state = printsSentence(workspace, summary: summary, isGlass: isGlass, now: now) ? sentence(summary, ink: ink) : nil
+        }
         // What the user is asked comes first: the menu has what else can be pressed.
         let asks = actions.contains(where: \.asks)
         // A sentence that is a link keeps its words under the pointer.
@@ -390,6 +423,9 @@ struct SidebarCardLayout {
         if isDetailed, let round = workspace.followUp?.roundText { addCaption(round) }
         for action in actions where action.isDetail { add(.action(action), height: Metrics.height(of: action, width: width)) }
         if isDetailed, let branch = workspace.gitBranch { addCaption(branch, font: Metrics.monoFont) }
+        if let squad = workspace.squad, !squad.folded {
+            for member in squad.columns { add(.squadColumn(member), gap: Metrics.workspaceGap, height: Metrics.glassLineHeight) }
+        }
         return pieces
     }
 
