@@ -116,7 +116,9 @@ extension NiruxShellView {
               let subject = asks.subjects[ask.subject.kind] else { return }
         defer { updateSidebar() }
         switch answer {
-        case .tick(let line): asks.books[spaceID]?.tick(line, of: id)
+        case .tick(let line):
+            // Kept in this run at least.
+            if (try? changeAsks(inSpace: spaceID) { $0.tick(line, of: id) }) == nil { asks.books[spaceID]?.tick(line, of: id) }
         case .review: subject.review?(ask, card.ticked)
         case .open(let line): if card.lines.contains(where: { $0.id == line && $0.button != nil }) { subject.open?(ask, line) }
         case .yes, .no:

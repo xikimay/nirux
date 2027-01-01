@@ -88,8 +88,8 @@ extension NiruxShellView {
         guard hasMergeQueue(inSpace: spaceID), let end = MergeRule.morning(after: now) else { return }
         guard let rule = morningRule(until: end, inSpace: spaceID) else { return sayMergingIsAllowed(inSpace: spaceID, at: now) }
         let agent = agentUUID ?? workspace.columns.compactMap(\.agentUUID).first ?? ""
-        openRule(rule, by: Ask.Asker(workspaceID: workspace.id, agentUUID: agent), inSpace: spaceID)
-        if !isSidebarExpanded { showToast("“Full autonomy” waits for your click, in “Waiting for you”") }
+        let isShown = openRule(rule, by: Ask.Asker(workspaceID: workspace.id, agentUUID: agent), inSpace: spaceID)
+        if isShown, !isSidebarExpanded { showToast("“Full autonomy” waits for your click, in “Waiting for you”") }
     }
 
     /// What isn't on for as long. Nil: the queue starts without the user until then already.
@@ -115,16 +115,17 @@ extension NiruxShellView {
 
     // MARK: The card
 
-    /// Shows the card that gives `rule`, at the row of `asker`: the user asked for it, so nothing alerts.
+    /// Shows the card that gives `rule`, at the row of `asker`: the user asked for it, so nothing alerts. Whether it shows.
+    @discardableResult
     func openRule(
         _ rule: MergeRule, sparing merges: [String] = [], by asker: Ask.Asker, inSpace spaceID: String, following: String? = nil
-    ) {
-        guard let space = profiles.first(where: { $0.id == spaceID }) else { return }
+    ) -> Bool {
+        guard let space = profiles.first(where: { $0.id == spaceID }) else { return false }
         let card = rule.card(setupValues(ofSpace: spaceID), sparing: merges, inSpace: spaceID, named: space.name, at: sideEffects.wallNow())
-        // One Nirux replaces by itself is tried again at each heartbeat: the old one stays, and says nothing.
-        if case .noCard(let reason) = openAsk(card, by: asker, inSpace: spaceID, again: true, following: following, alerts: false), following == nil {
-            showToast("Nothing to allow here now: \(reason)", tone: .error)
-        }
+        guard case .noCard(let reason) = openAsk(card, by: asker, inSpace: spaceID, again: true, following: following, alerts: false) else { return true }
+        // One Nirux replaces by itself is tried again at each heartbeat, without a word.
+        if following == nil { showToast("Nothing to allow here now: \(reason)", tone: .error) }
+        return false
     }
 
     /// "Always…" from before the last quit isn't asked again: its offer is. The words had no offer: their card is, with what
@@ -167,6 +168,7 @@ extension NiruxShellView {
             after.rightEnds[right] = rule.end
         }
         let canGive = isStillOffered(rule, inSpace: spaceID)
+        if !canGive { showToast("Nothing was allowed: this card ended", tone: .error) }
         let saved = canGive ? save(rights.compactMap { known[$0.rawValue] }, from: after, inSpace: spaceID).saved : []
         if !saved.isEmpty {
             if let row = askPlace(of: ask.asker, inSpace: spaceID)?.workspace {

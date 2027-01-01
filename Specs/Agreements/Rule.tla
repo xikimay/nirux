@@ -70,7 +70,8 @@ VARIABLES
     undo,     \* what an Undo puts back of each right, Nothing for one it leaves alone
     was,      \* what there really was
     waits,    \* pull requests on the merges' card
-    unticked, \* those whose tick the user took off, the card not answered
+    unticked, \* those whose tick is off, as Nirux keeps it
+    leftOut,  \* those the user took the tick off, the card not answered
     queued,   \* how many times each waits in the queue, on a right
     current,  \* those whose rights counted when the queue took them
     refused,  \* the user said no to them
@@ -88,7 +89,7 @@ VARIABLES
 
 record == <<file, kept, held>>
 back == <<undo, was>>
-queue == <<waits, unticked, queued, current, refused, merged>>
+queue == <<waits, unticked, leftOut, queued, current, refused, merged>>
 offer == <<words, since, notNow, putOff>>
 gave == <<nights, by, byBefore>>
 bounds == <<typed, turns, failures, quits, writes>>
@@ -101,7 +102,7 @@ Init ==
     /\ held \in [Rights -> {0, Forever}] /\ kept = held /\ due = held
     /\ file = [right \in Rights |-> held[right] # 0]
     /\ app = "up" /\ cards = [kind \in Kinds |-> NoCard] /\ undo = Each(Nothing) /\ was = Each(Nothing)
-    /\ waits = {} /\ unticked = {} /\ current = {} /\ refused = {}
+    /\ waits = {} /\ unticked = {} /\ leftOut = {} /\ current = {} /\ refused = {}
     /\ queued = [pr \in Prs |-> 0] /\ merged = [pr \in Prs |-> 0]
     /\ words = <<>> /\ since = 0 /\ notNow = 0 /\ putOff = 0
     /\ nights = {} /\ by = "none" /\ byBefore = "none"
@@ -330,8 +331,8 @@ Quit ==
     /\ app' = "down"
     /\ held' = Each(0) /\ undo' = Each(Nothing) /\ was' = undo'
     /\ cards' = [always |-> NoCard, night |-> IF IsOpen("night") THEN [cards["night"] EXCEPT !.ticks = {"start"}] ELSE NoCard]
-    /\ queued' = [pr \in Prs |-> 0] /\ current' = {} /\ unticked' = {}
-    /\ UNCHANGED <<now, file, kept, waits, refused, merged, offer, gave, due, bad, typed, turns, failures, writes>>
+    /\ queued' = [pr \in Prs |-> 0] /\ current' = {} /\ unticked' = IF Flaw = "TicksForgotten" THEN {} ELSE unticked
+    /\ UNCHANGED <<now, file, kept, waits, leftOut, refused, merged, offer, gave, due, bad, typed, turns, failures, writes>>
 
 \* An older Nirux ran meanwhile, and wrote the record as it reads it.
 Older ==
@@ -364,23 +365,26 @@ Enter(pr) ==
     /\ current' = current \cup {pr}
 
 \* An agent asks for it, again if it likes: what the queue has already is under
-\* way, and what no right covers, or the user refused, is theirs to answer.
+\* way, and what no right covers, or the user refused or unticked, is theirs to
+\* answer.
 Ask(pr) ==
-    /\ app = "up" /\ merged[pr] = 0 /\ pr \notin waits
-    /\ IF Covers(pr) /\ pr \notin refused
-       THEN Enter(pr) /\ UNCHANGED waits
-       ELSE queued[pr] = 0 /\ waits' = waits \cup {pr} /\ UNCHANGED <<queued, current>>
-    /\ UNCHANGED <<now, record, app, cards, back, unticked, refused, merged, offer, gave, due, bad, bounds>>
+    /\ app = "up" /\ merged[pr] = 0 /\ (pr \notin waits \/ pr \in unticked)
+    /\ IF Covers(pr) /\ pr \notin refused /\ (pr \notin unticked \/ Flaw = "AskedPastTheTick")
+       THEN /\ Enter(pr) /\ waits' = waits \ {pr} /\ unticked' = unticked \ {pr} /\ leftOut' = leftOut \ {pr}
+            /\ bad' = IF pr \in leftOut THEN bad \cup {"refused"} ELSE bad
+       ELSE queued[pr] = 0 /\ waits' = waits \cup {pr} /\ UNCHANGED <<unticked, leftOut, queued, current, bad>>
+    /\ UNCHANGED <<now, record, app, cards, back, refused, merged, offer, gave, due, bounds>>
 
 Untick(pr) ==
     /\ app = "up" /\ pr \in waits
     /\ unticked' = IF pr \in unticked THEN unticked \ {pr} ELSE unticked \cup {pr}
+    /\ leftOut' = IF pr \in unticked THEN leftOut \ {pr} ELSE leftOut \cup {pr}
     /\ UNCHANGED <<now, record, app, cards, back, waits, queued, current, refused, merged, offer, gave, due, bad, bounds>>
 
 \* On the card, or in words to its agent.
 Refuse(pr) ==
     /\ app = "up" /\ pr \notin refused /\ (pr \in waits \/ queued[pr] > 0)
-    /\ refused' = refused \cup {pr} /\ waits' = waits \ {pr} /\ unticked' = unticked \ {pr}
+    /\ refused' = refused \cup {pr} /\ waits' = waits \ {pr} /\ unticked' = unticked \ {pr} /\ leftOut' = leftOut \ {pr}
     /\ UNCHANGED <<now, record, app, cards, back, queued, current, merged, offer, gave, due, bad, bounds>>
 
 \* The rights cover what waits: the queue gets it. An unticked one stays, the
@@ -391,10 +395,10 @@ GoesByRight(pr) ==
     /\ Covers(pr) \/ (Flaw = "WholeCardGoes" /\ Counts("start"))
 Follow(pr) ==
     /\ GoesByRight(pr)
-    /\ waits' = waits \ {pr} /\ unticked' = unticked \ {pr}
+    /\ waits' = waits \ {pr} /\ unticked' = unticked \ {pr} /\ leftOut' = leftOut \ {pr}
     /\ IF Flaw = "LeftToTheAgent" THEN UNCHANGED <<queued, current>> ELSE Enter(pr)
     /\ bad' = bad \cup (IF Covers(pr) THEN {} ELSE {"not covered"})
-                  \cup (IF pr \in unticked THEN {"refused"} ELSE {})
+                  \cup (IF pr \in leftOut THEN {"refused"} ELSE {})
                   \cup (IF queued'[pr] = 0 THEN {"lost"} ELSE {})
     /\ UNCHANGED <<now, record, app, cards, back, refused, merged, offer, gave, due, bounds>>
 
@@ -408,7 +412,7 @@ Merge(pr) ==
         /\ bad' = bad \cup (IF passes /\ \E right \in needs : Ended(due[right]) THEN {"past its end"} ELSE {})
                       \cup (IF passes /\ \E right \in needs : due[right] = 0 THEN {"turned off"} ELSE {})
                       \cup (IF passes /\ pr \in refused THEN {"refused"} ELSE {})
-        /\ UNCHANGED <<now, record, app, cards, back, waits, unticked, refused, offer, gave, due, bounds>>
+        /\ UNCHANGED <<now, record, app, cards, back, waits, unticked, leftOut, refused, offer, gave, due, bounds>>
 
 Advance ==
     /\ now < MaxNow
@@ -441,7 +445,7 @@ TypeOK ==
     /\ kept \in [Rights -> Ends] /\ held \in [Rights -> Ends] /\ due \in [Rights -> Ends]
     /\ undo \in [Rights -> Ends \cup {Nothing}] /\ was \in [Rights -> Ends \cup {Nothing}]
     /\ cards \in [Kinds -> Card] /\ \A kind \in Kinds : cards[kind].ticks \subseteq cards[kind].lines
-    /\ app \in {"up", "down"} /\ waits \subseteq Prs /\ unticked \subseteq waits /\ current \subseteq Prs /\ refused \subseteq Prs
+    /\ app \in {"up", "down"} /\ waits \subseteq Prs /\ unticked \subseteq waits /\ leftOut \subseteq waits /\ current \subseteq Prs /\ refused \subseteq Prs
     /\ queued \in [Prs -> 0..2] /\ merged \in [Prs -> 0..2]
     /\ since \in 0..MaxWords /\ notNow \in 0..MaxNow /\ putOff \in 0..MaxNow /\ nights \subseteq Ends
     /\ by \in Kinds \cup {"none"} /\ byBefore \in Kinds \cup {"none"}

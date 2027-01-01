@@ -1258,7 +1258,8 @@ refusals, sheet, trains.
   train the user starts.
 - **No train starts by itself after a stop** (`SavedQueue.needsAPerson`), by
   the user, the Lead, the queue itself or Nirux quitting: the asks wait, and
-  ride again once the user or the Lead starts a queue. Only a stop that is one
+  ride again once the user or the Lead starts a queue, or the user gives the
+  right [on a card](agreements.md#what-waits-goes-too). Only a stop that is one
   pull request's own doesn't count (it left alone, or its train failed with it
   only); several that each failed alone, with none landed, do: the base itself
   may fail. Asks also wait for a queue in another Nirux, or another space's on the

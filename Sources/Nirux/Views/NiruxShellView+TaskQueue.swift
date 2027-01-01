@@ -415,7 +415,7 @@ extension NiruxShellView {
         if controller.runsElsewhere { return "Another Nirux runs this queue." }
         if controller.isRepositoryBusy(controller.queueRepository) { return "Another space’s queue works on this repository." }
         if !controller.nextList.isLeads { return "The Board’s list is the user’s: it joins the train they start." }
-        guard let saved = controller.saved, saved.needsAPerson else { return nil }
+        guard let saved = controller.saved, saved.needsAPerson, !startsByItself(controller, by: .tasksQueue) else { return nil }
         return if let train = saved.resumableTrain {
             "\(train.name) is left to resume: the user or the Lead goes on with it."
         } else {

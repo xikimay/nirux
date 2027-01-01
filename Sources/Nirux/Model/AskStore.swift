@@ -46,6 +46,8 @@ struct Ask: Codable, Equatable, Sendable {
     fileprivate(set) var spared: String?
     /// Refused here, and agreed to since.
     fileprivate(set) var lifted: [String]?
+    /// Of an open one, the things whose tick is off: a quit forgets its card, not these.
+    fileprivate(set) var unticked: [String]?
     /// When the user said, right after it, a no or a Stop that no ask holds.
     fileprivate(set) var rowEndedAt: TimeInterval?
     /// An agreed one was used, or asked again.
@@ -222,8 +224,11 @@ struct AskBook: Equatable, Sendable {
         }
         if !again, let at = refused.map(\.at).max() { return .refused(lines: refused.map(\.line), at: at) }
         var card = card
-        let before = asks.first { $0.subject == card.subject && $0.end == nil }
-        for line in before.flatMap({ cards[$0.id] })?.lines ?? [] {
+        let before = asks.first { $0.subject == card.subject && $0.end == nil }, wasShown = before.flatMap { cards[$0.id] }
+        for index in card.lines.indices where wasShown == nil && before?.unticked?.contains(card.lines[index].thing) == true {
+            card.lines[index].isTicked = false
+        }
+        for line in wasShown?.lines ?? [] {
             guard let index = card.lines.firstIndex(where: { $0.thing == line.thing }) else { continue }
             // Another agent, another version or more to warn of isn't agreed to by the tick of this one: only its absence stays.
             let isTheSame = before?.asker.agentUUID == asker.agentUUID && card.lines[index].id == line.id
@@ -248,7 +253,7 @@ struct AskBook: Equatable, Sendable {
             forget(asks[index].id)
         }
         if kept == nil { asks.append(Ask(card: card, by: asker, id: id, at: now)) }
-        cards[kept?.id ?? id] = card
+        show(card, for: kept?.id ?? id)
         return .asked(inPlaceOf: before?.lines.filter { !lines.contains($0) } ?? [])
     }
 
@@ -257,7 +262,14 @@ struct AskBook: Equatable, Sendable {
               card.canTick(card.lines[index]) else { return }
         card.lines[index].isTicked.toggle()
         for other in card.lines.indices where !card.canTick(card.lines[other]) { card.lines[other].isTicked = false }
+        show(card, for: id)
+    }
+
+    private mutating func show(_ card: AskCard, for id: String) {
         cards[id] = card
+        guard let index = asks.firstIndex(where: { $0.id == id }) else { return }
+        let unticked = card.lines.filter { !$0.isTicked }.map(\.thing)
+        asks[index].unticked = unticked.isEmpty ? nil : unticked
     }
 
     /// The click on its card: nil when there is none, or nothing ticked to
@@ -363,9 +375,12 @@ struct AskBook: Equatable, Sendable {
     /// The user's last yeses to merges that `right` would have spared them, latest first, with no no in between, since the
     /// last rule that gave it (Specs/Agreements/Rule.tla, "Row").
     func yesesInARow(sparedBy right: MergeRight, at now: Date) -> [Ask] {
-        let since = max(rules(giving: right).map(\.at).max() ?? 0, now.timeIntervalSince1970 - MergeRule.lifetime)
+        let since = max(givenAt(right) ?? 0, now.timeIntervalSince1970 - MergeRule.lifetime)
         return mergeWords.prefix { $0.endedAt ?? 0 > since && !$0.isRefusal && $0.rowEndedAt == nil }.filter { $0.spared == right.rawValue }
     }
+
+    /// The user's last click on a card that gave `right`.
+    func givenAt(_ right: MergeRight) -> TimeInterval? { rules(giving: right).map(\.at).max() }
 
     /// Whether "full autonomy" gave `right` until then: its end offers nothing.
     func wasMorning(_ right: MergeRight, until end: Date) -> Bool { rules(giving: right).contains { $0.rule.way == .morning && $0.rule.end == end } }

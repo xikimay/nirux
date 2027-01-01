@@ -253,6 +253,7 @@ extension NiruxShellView {
         _ reading: MergeQueue.ConfirmationReading, cadence: MergeQueue.Cadence, in controller: MergeQueueController
     ) -> Set<Int> {
         guard controller.client.allowsLeadStart else { return [] }
+        let cadence = Self.cadence(cadence, for: 1)
         return Set(reading.candidates.filter { candidate in
             var alone = reading
             alone.candidates = [candidate]
@@ -633,58 +634,71 @@ extension NiruxShellView {
         guard !rights.isEmpty, !pendingQueuePreflights.contains(key), let place = mergeAskPlace(of: ask, onProblem: { _ in }),
               let shown = mergeAsks.shown[key], shown.confirmation.settings == place.settings else { return false }
         dueByTasksRight(shown, in: controller)
-        let covered = coveredByLeadsRight(shown, in: controller), asked = Self.versions(ask.lines).map(\.number)
-        if let last = mergeAsks.triedByRights[ask.id], last.numbers == covered, last.rights == rights, now - last.at < TaskQueueHold.retry { return false }
-        guard !covered.isEmpty, mayGoOn(controller, for: ask) else { return false }
+        // What the card's reading refused may be ready since.
+        let wanted = leadsToGo(shown, in: controller).union(tasksToGo(shown, in: controller)), asked = Self.versions(ask.lines).map(\.number)
+        if let last = mergeAsks.triedByRights[ask.id], last.numbers == wanted, last.rights == rights, now - last.at < TaskQueueHold.retry { return false }
+        let mayStart = { [self] in startsByItself(controller, by: sparingRight(inSpace: key.projectID)) }
+        guard !wanted.isEmpty, mayStart() else { return false }
         // Another Nirux may have run this queue since.
         controller.refreshSavedForLead()
-        let cadence = Self.cadence(of: ask)
-        guard mayGoOn(controller, for: ask), mergeAskProblem([], of: asked, cadence: cadence, in: controller) == nil else { return false }
-        let isRead = readMergeAsk([], with: asked.filter(covered.contains), of: asked, cadence: cadence, by: ask.asker, at: place) { [self] reading in
+        let cadence = Self.cadence(Self.cadence(of: ask), for: wanted.count)
+        guard mayStart(), mergeAskProblem([], of: asked, cadence: cadence, in: controller) == nil else { return false }
+        let isRead = readMergeAsk([], with: asked.filter(wanted.contains), of: asked, cadence: cadence, by: ask.asker, at: place) { [self] reading in
             controller.refreshSavedForLead()
-            guard case .ready(let offer) = reading, mayGoOn(controller, for: ask), openMergeAsk(in: key)?.id == ask.id else { return }
-            let goes = offer.keeping(coveredByLeadsRight(offer, in: controller))
-            guard !goes.numbers.isEmpty else { return }
+            guard case .ready(let offer) = reading, mayStart(), openMergeAsk(in: key)?.id == ask.id else { return }
+            dueByTasksRight(offer, in: controller)
+            let goes = offer.keeping(offer.routine.intersection(leadsToGo(offer, in: controller))), numbers = goes.confirmation.entries.map(\.number)
+            guard !numbers.isEmpty else { return }
             if let refusal = startByLeadsRight(
-                goes.reading, numbers: goes.confirmation.entries.map(\.number), cadence: cadence, joining: controller.takesAdditions, in: controller
+                goes.reading, numbers: numbers, cadence: Self.cadence(cadence, for: numbers.count), joining: controller.takesAdditions, in: controller
             ) { return NiruxDebugLog.log("Merge ask: what a right covers waits: \(refusal.message)") }
             takeOffCard(goes.numbers, in: key, saying: Self.heldNews(goes.confirmation.entries.map(MergeVersion.init), in: key))
         }
-        if isRead { mergeAsks.triedByRights[ask.id] = (covered, rights, now) }
+        if isRead { mergeAsks.triedByRights[ask.id] = (wanted, rights, now) }
         return isRead
     }
 
-    /// By itself, a queue takes no train's place, and starts after a stop that needs a person only for a Lead that asked since.
-    private func mayGoOn(_ controller: MergeQueueController, for ask: Ask) -> Bool {
+    /// Without a person's Start, a queue takes no train's place, nor goes on after a stop one should look at, unless they gave
+    /// `right` since.
+    func startsByItself(_ controller: MergeQueueController, by right: MergeRight) -> Bool {
         guard !controller.takesAdditions, let saved = controller.saved else { return true }
-        return saved.resumableTrain == nil
-            && (!saved.needsAPerson || (isLeads(ask.asker) && saved.savedAt.timeIntervalSince1970 < ask.openedAt))
+        // Its file keeps whole seconds.
+        let isGivenSince = asks.books[controller.projectID]?.givenAt(right).map { $0 >= saved.savedAt.timeIntervalSince1970 + 1 } == true
+        return saved.resumableTrain == nil && (!saved.needsAPerson || isGivenSince)
     }
 
-    /// The user said no to it, or its box is unticked on the open card: no right lets it through.
-    func isKeptBack(_ number: Int, in key: MergeQueueKey) -> Bool {
-        let card = openMergeAsk(in: key).flatMap { asks.books[key.projectID]?.cards[$0.id] }, unticked = card?.lines.filter { !$0.isTicked } ?? []
-        return isMergeRefused(number, in: key) || Self.versions(unticked.map(\.id)).contains { $0.number == number }
+    /// Its box is unticked on the open card.
+    func isUnticked(_ number: Int, in key: MergeQueueKey) -> Bool {
+        guard let ask = openMergeAsk(in: key), Self.versions(ask.lines).contains(where: { $0.number == number }) else { return false }
+        return ask.unticked?.contains("#\(number)") == true
     }
 
-    private func coveredByLeadsRight(_ offer: MergeAskOffer, in controller: MergeQueueController) -> Set<Int> {
+    /// The user's to judge, whatever the rights.
+    func isKeptBack(_ number: Int, in key: MergeQueueKey) -> Bool { isMergeRefused(number, in: key) || isUnticked(number, in: key) }
+
+    /// What the Lead's right covers, once GitHub lets it.
+    private func leadsToGo(_ offer: MergeAskOffer, in controller: MergeQueueController) -> Set<Int> {
         let rights = mergeRights(inSpace: controller.projectID)
         guard rights.contains(.leadStartsQueue) else { return [] }
         let tasks = rights.contains(.leadSkipsLocalReview) ? [] : controller.local.reviewTasks(), required = BoardStages.Rules().requiredReviews
-        return offer.routine.intersection(offer.confirmation.entries.filter { entry in
+        return Set(offer.confirmation.entries.filter { entry in
             MergeQueue.missingReviews(branch: entry.branch, tasks: tasks, required: required).isEmpty && !isKeptBack(entry.number, in: controller.key)
         }.map(\.number))
     }
 
-    /// What its own task proposed leaves in the next train (`runTaskQueues`). Whether some does.
-    @discardableResult
-    private func dueByTasksRight(_ offer: MergeAskOffer, in controller: MergeQueueController) -> Bool {
-        guard whyOnlyProposed(controller, settings: offer.confirmation.settings) == nil, offer.confirmation.cadence == .train else { return false }
-        let due = Set(offer.reading.candidates.filter { candidate in
-            offer.routine.contains(candidate.number) && !isKeptBack(candidate.number, in: controller.key)
-                && reviewGap(of: candidate, in: controller) == nil
+    /// What tasks proposed that their right covers, once GitHub lets it.
+    private func tasksToGo(_ offer: MergeAskOffer, in controller: MergeQueueController) -> Set<Int> {
+        guard whyOnlyProposed(controller, settings: offer.confirmation.settings) == nil, offer.confirmation.cadence == .train else { return [] }
+        return Set(offer.reading.candidates.filter { candidate in
+            !isKeptBack(candidate.number, in: controller.key) && reviewGap(of: candidate, in: controller) == nil
                 && controller.taskAsks.contains { $0.number == candidate.number && $0.stage == .proposed }
         }.map(\.number))
+    }
+
+    /// They leave in the next train (`runTaskQueues`). Whether some do.
+    @discardableResult
+    private func dueByTasksRight(_ offer: MergeAskOffer, in controller: MergeQueueController) -> Bool {
+        let due = offer.routine.intersection(tasksToGo(offer, in: controller))
         controller.queueProposals(due)
         return !due.isEmpty
     }
@@ -697,7 +711,8 @@ extension NiruxShellView {
         let isRead = readMergeAsk(
             numbers, with: others, of: asked.map(\.number), cadence: Self.cadence(of: ask), by: ask.asker, at: place
         ) { [self] reading in
-            guard let book = asks.books[key.projectID], let now = book[ask.id], now == ask, !book.clicked.contains(ask.id) else { return }
+            guard let book = asks.books[key.projectID], let now = book[ask.id], now.lines == ask.lines, now.end == ask.end,
+                  !book.clicked.contains(ask.id) else { return }
             switch reading {
             case .ready(let given):
                 mergeAsks.readAt[ask.id] = startedAt
@@ -798,8 +813,8 @@ extension NiruxShellView {
             ?? (MergeQueue.Confirmation.unavailability(of: .train, settings: place.settings) == nil ? .train : .standard)
         let proposer = Ask.Asker(workspaceID: oldest.workspaceID, agentUUID: oldest.agentUUID)
         let isRead = readMergeAsk([], with: onCard + numbers + agreed, cadence: cadence, by: open?.asker ?? proposer, at: place) { [self] reading in
-            guard case .ready(let offer) = reading, numbers.allSatisfy({ asksUser(about: $0, in: key) }), openMergeAsk(in: key) == open
-            else { return }
+            guard case .ready(let offer) = reading, numbers.allSatisfy({ asksUser(about: $0, in: key) }), openMergeAsk(in: key)?.id == open?.id,
+                  openMergeAsk(in: key)?.lines == open?.lines else { return }
             let covered = offer.keeping(offer.numbers.filter { mergeAsks.yeses.covers(offer.keeping([$0]).card, in: key) })
             guard covered.numbers.isEmpty else {
                 // The others, next.
@@ -886,6 +901,11 @@ extension NiruxShellView {
     }
 
     static func versions(_ lines: [String]?) -> [MergeVersion] { (lines ?? []).compactMap(MergeVersion.init(line:)) }
+
+    /// Express takes two at least.
+    private static func cadence(_ asked: MergeQueue.Cadence, for count: Int) -> MergeQueue.Cadence {
+        asked == .expressDisjoint && count < 2 ? .standard : asked
+    }
 
     private static func cadence(of ask: Ask) -> MergeQueue.Cadence {
         MergeQueue.Cadence.allCases.first { $0.toolArgument == ask.option } ?? .standard

@@ -124,6 +124,59 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
         }
     }
 
+    /// The Lead's own call doesn't get past that tick, nor does a quit, which forgets the card.
+    @MainActor
+    func testATickTakenOffHolds() throws {
+        try withTwoWaiting { trains, _ in
+            let space = trains.board.projectID
+            try click(.tick(line: "14@\(Self.b)"), on: MergeVersion.kind, in: trains.shell)
+            try relaunch(trains.shell) { shell, queue in
+                waitUntil("the card is back") {
+                    shell.followAsks()
+                    return waiting(in: shell) != nil
+                }
+                shell.changeSpaceDefaults(spaceID: space) { $0.leadStartsMergeQueue = true }
+                shell.followAsks()
+                XCTAssertTrue(shell.pendingQueuePreflights.isEmpty)
+                _ = try ask("14", Self.train, in: shell)
+                XCTAssertFalse(queue.isRunning)
+                XCTAssertEqual(shown(MergeVersion.kind, in: shell)?.card.lines.first { $0.thing == "#14" }?.isTicked, false)
+            }
+        }
+    }
+
+    /// GitHub still worked out whether #14 merges when its card opened.
+    @MainActor
+    func testWhatIsReadySinceGoes() throws {
+        try withTrains { trains in
+            let shell = trains.shell, ready = trains.client.world.pullRequests[14]
+            trains.client.update { $0.world.pullRequests[14] = MQ.pullRequest(14, head: Self.b, mergeable: "UNKNOWN") }
+            _ = try ask("14", Self.train, in: shell)
+            trains.client.update { $0.world.pullRequests[14] = ready }
+            trains.allow()
+            trains.go(until: "#14 merged") {
+                shell.followAsks()
+                return trains.merged == [14]
+            }
+        }
+    }
+
+    /// Two at least make an express queue, whatever each is alone.
+    @MainActor
+    func testAnExpressCardGoes() throws {
+        try withTrains { trains in
+            _ = try ask("12,14", #","cadence":"express_disjoint""#, in: trains.shell)
+            trains.shell.changeSpaceDefaults(spaceID: trains.board.projectID) {
+                ($0.leadStartsMergeQueue, $0.leadStartsMergeQueueWithoutLocalReview) = (true, true)
+            }
+            trains.go(until: "both merged") {
+                trains.shell.followAsks()
+                return trains.merged == [12, 14]
+            }
+            XCTAssertEqual(trains.trains, 0)
+        }
+    }
+
     /// #14's train runs when the words come, and #12 waits.
     @MainActor
     private func withATrainOnTheWay(isStopped: Bool, _ body: (Trains) throws -> Void) throws {
@@ -159,21 +212,22 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
         }
     }
 
-    /// Another Nirux's queue stopped on GitHub, before the Lead asked for #14 or since: a person looks first, or that Lead did.
+    /// Another Nirux's queue stopped on GitHub, before the user's click or since: a person looks first, as that click did.
     @MainActor
     private func withAStop(isKnown: Bool, _ body: (Trains) throws -> Void) throws {
         try withTrains { trains in
             let stop = {
                 var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(16, head: Self.a)], startedBy: .lead)
                 _ = engine.handle(.start, now: 0)
-                var saved = MergeQueue.SavedQueue(engine: engine, leads: [], dryRun: false, savedAt: Date())
+                var saved = MergeQueue.SavedQueue(engine: engine, leads: [16], dryRun: false, savedAt: Date().addingTimeInterval(isKnown ? -1 : 0))
                 (saved.status, saved.stopReason) = (.stopped, .init(kind: .github, message: "why"))
                 saved.save(to: try XCTUnwrap(trains.queue.files?.state))
             }
-            if isKnown { try stop() }
             _ = try ask("14", Self.train, in: trains.shell)
+            try type(in: trains.shell)
+            if isKnown { try stop() }
+            try click(.yes, in: trains.shell)
             if !isKnown { try stop() }
-            trains.allow()
             trains.shell.followAsks()
             XCTAssertEqual(trains.queue.saved?.needsAPerson, true)
             try body(trains)
@@ -181,15 +235,17 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
     }
 
     @MainActor
-    func testAStopSinceTheCardWaitsForAPerson() throws {
+    func testAStopSinceTheClickWaitsForAPerson() throws {
         try withAStop(isKnown: false) { trains in
+            waitUntil("what the click had read") { trains.shell.pendingQueuePreflights.isEmpty }
+            trains.shell.followAsks()
             XCTAssertTrue(trains.shell.pendingQueuePreflights.isEmpty)
             XCTAssertEqual(waiting(in: trains.shell), ["#14"])
         }
     }
 
     @MainActor
-    func testWhatTheLeadAskedForAfterAStopGoes() throws {
+    func testAClickAfterAStopGoesOn() throws {
         try withAStop(isKnown: true) { trains in
             trains.go(until: "#14 merged") {
                 trains.shell.followAsks()
@@ -272,6 +328,8 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
             shell.followAsks()
             XCTAssertNil(shell.toast)
             XCTAssertEqual(shown(MergeRule.kind, in: shell)?.card.lines.map(\.id), [Self.start, Self.skip])
+            try type(in: shell)
+            XCTAssertEqual(shell.toast?.message.hasPrefix("Nothing to allow here now: "), true, "no card to send them to")
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
             shell.followAsks()
             XCTAssertEqual(shown(MergeRule.kind, in: shell)?.card.lines.map(\.id), [Self.start])
@@ -349,6 +407,19 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
             shell.rightsStore = kept
             try click(.yes, in: shell)
             XCTAssertEqual(shell.mergeRights(inSpace: space), [.leadStartsQueue, .leadSkipsLocalReview])
+        }
+    }
+
+    /// Clicked after its end, before Nirux took it away.
+    @MainActor
+    func testAClickPastTheEndGivesNothing() throws {
+        try withTrains { trains in
+            let shell = trains.shell, end = try XCTUnwrap(MergeRule.morning(after: Date()))
+            try type(in: shell)
+            shell.sideEffects.wallNow = { end }
+            try click(.yes, in: shell)
+            XCTAssertEqual(shell.mergeRights(inSpace: trains.board.projectID), [])
+            XCTAssertEqual(shell.toast?.message, "Nothing was allowed: this card ended")
         }
     }
 

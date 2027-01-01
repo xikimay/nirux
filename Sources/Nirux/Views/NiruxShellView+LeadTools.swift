@@ -1149,7 +1149,11 @@ extension NiruxShellView {
         // Only a no the setting gives way to: with no right the user is asked anyway.
         var refused: [Int] = []
         if automatic {
-            do { refused = try numbers.filter { try mergeRefusedAt($0, in: controller.key) != nil && !controller.holds($0) } } catch {
+            do {
+                refused = try numbers.filter { number in
+                    try (mergeRefusedAt(number, in: controller.key) != nil || isUnticked(number, in: controller.key)) && !controller.holds(number)
+                }
+            } catch {
                 return answer("Nothing was queued. \(Self.unreadRefusals(error)) Tell the user.", true)
             }
             leaveOutRefused(controller)
@@ -1335,6 +1339,8 @@ extension NiruxShellView {
         in controller: MergeQueueController
     ) -> MergeQueueController.StartRefusal? {
         let key = controller.key, withoutReview = mergeRights(inSpace: key.projectID).contains(.leadSkipsLocalReview)
+        // Taken off since GitHub was asked.
+        if let number = numbers.first(where: { isUnticked($0, in: key) }) { return .invalidEntry("The user unticked #\(number) on their card.") }
         let pass = Self.leadPass(lacksReview: reading.lacksReview)
         let refusal = isAddition
             ? controller.addUnattended(reading, numbers: numbers, allowWithoutLocalReview: withoutReview, pass: pass)
