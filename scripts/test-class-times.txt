@@ -1,4 +1,3 @@
-349 NiruxTests.CloudJournalFlowTests
 273 NiruxTests.DirectMidTurnFlowTests
 232 NiruxTests.LeadToolsFlowTests
 191 NiruxTests.LeadTaskToolsFlowTests
@@ -8,12 +7,15 @@
 166 NiruxTests.NewTaskFlowTests
 162 NiruxTests.AgentWakeFlowTests
 140 NiruxTests.DirectAntigravityFlowTests
+138 NiruxTests.CloudJournalLeadFlowTests
+130 NiruxTests.CloudJournalPublishingFlowTests
 129 NiruxTests.ProductLinearTests
 104 NiruxTests.LeadRestartFlowTests
 104 NiruxTests.PaletteCommandFlowTests
 103 NiruxTests.FinishedCloseFlowTests
 94 NiruxTests.BranchReviewSnapshotTests
 93 NiruxTests.SidebarPanelFlowTests
+87 NiruxTests.CloudJournalDirectFlowTests
 87 NiruxTests.WorktreeCleanupTests
 71 NiruxTests.CloudSnapshotCodeTests
 69 NiruxTests.AgentTalkFlowTests
