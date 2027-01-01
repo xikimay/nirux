@@ -35,17 +35,17 @@ extension ChangeSetupFlowTests {
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.generateTaskNames = false })
             let asked = try change([
                 "settings": [
-                    "showCatchUp": false, "generateTaskNames": true, "leadStartsMergeQueue": true, "prFollowUp": true, "leadDailyPass": true,
+                    "agentCirclingHint": false, "generateTaskNames": true, "leadStartsMergeQueue": true, "prFollowUp": true, "leadDailyPass": true,
                     "warnQuotaForecast": true,
                 ],
                 "proposed": ["prFollowUp", "leadDailyPass"],
             ], from: task, harness)
             XCTAssertFalse(asked.isError, asked.text)
-            XCTAssertTrue(asked.text.contains("- Show finished turns after 15 minutes away: off (Settings › Notifications)"), asked.text)
+            XCTAssertTrue(asked.text.contains("- Show “Stuck?” for repeated Claude failures: off (Settings › Agents)"), asked.text)
             XCTAssertTrue(asked.text.contains("- Allow Lead to start the merge queue: on"), asked.text)
             XCTAssertTrue(asked.text.hasPrefix("Set so already: Warn before and at Claude or Codex usage limits: on."), asked.text)
             XCTAssertTrue(asked.text.contains("End your turn: their answer comes here"), asked.text)
-            XCTAssertFalse(shell.catchUpEnabled)
+            XCTAssertFalse(shell.circlingHintEnabled)
             XCTAssertEqual(shell.mergeRights(inSpace: lead.space), [])
             XCTAssertNotEqual(Persistence.load()?.settings?.generateTaskNames, true)
             let ticks = Dictionary(uniqueKeysWithValues: try card(shell).lines.map { ($0.id, $0.isTicked) })
@@ -297,9 +297,9 @@ extension ChangeSetupFlowTests {
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = "https://cloud.example.com" })
             shell.sideEffects.cloudToken = { _ in answer.wait(); return nil }
             shell.setupPhonePatience = .zero
-            let said = try change(["settings": ["showCatchUp": false], "user_steps": ["iphone"]], from: task, harness)
+            let said = try change(["settings": ["agentCirclingHint": false], "user_steps": ["iphone"]], from: task, harness)
             XCTAssertTrue(said.text.contains("hasn’t answered yet"), said.text)
-            XCTAssertFalse(shell.catchUpEnabled)
+            XCTAssertFalse(shell.circlingHintEnabled)
             XCTAssertTrue(shell.setupPhone.isReading)
             answer.signal()
             harness.waitUntil("their answer") { !shell.setupPhone.isReading }

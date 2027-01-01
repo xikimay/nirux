@@ -1,4 +1,5 @@
 import AppKit
+import NiruxCore
 import XCTest
 @testable import Nirux
 
@@ -380,5 +381,43 @@ final class CatchUpTests: XCTestCase {
         XCTAssertEqual(card.views.first?.frame.minY, 500 - height)
         // Its × doesn't reach into the first row.
         XCTAssertFalse(card.hitAreas[0].frame.intersects(card.hitAreas[1].frame))
+    }
+
+    /// What merged without asking shows with no task, or while they are folded.
+    func testWhatMergedShowsWithoutATask() throws {
+        func pull(_ number: Int, _ name: String = "widgets") -> Agreement.PullRequest { .init(repository: "acme/\(name)", number: number) }
+        func render(_ catchUp: SidebarCatchUp) -> (texts: [String], actions: [SidebarCatchUpAction], background: NSView?) {
+            let card = SidebarCatchUpCardRenderer(catchUp: catchUp, sidebarWidth: 240, top: 500, press: { _ in }).render()
+            let lowest = card.hitAreas.map(\.frame.minY).min() ?? 0
+            XCTAssertEqual(card.views.first?.frame.minY, 500 - SidebarCatchUpCardRenderer.height(of: catchUp))
+            XCTAssertEqual(lowest, (card.views.first?.frame.minY ?? 0) + SidebarCatchUpCardRenderer.Metrics.paddingBottom)
+            let actions = card.hitAreas.compactMap { if case .catchUp(let action) = $0.region { action } else { nil } }
+            return (card.views.compactMap { ($0 as? NSTextField)?.stringValue }, actions, card.views.first)
+        }
+        let recap = SidebarCatchUp.Recap(merged: [pull(12), pull(14), pull(15)], waiting: 1, end: "Full autonomy ended at 9:00")
+        let alone = render(SidebarCatchUp(since: "since 23:40", rows: [], otherSpaces: [], recap: recap))
+        XCTAssertEqual(alone.texts, [
+            "While you were away", "3 merged without asking", "#12, #14, #15", "1 waits for you", "Full autonomy ended at 9:00",
+        ])
+        XCTAssertEqual(alone.actions, [.dismiss, .agreements])
+        XCTAssertEqual(alone.background?.accessibilityLabel(), "While you were away, since 23:40: 3 merged without asking")
+
+        let folded = render(SidebarCatchUp(
+            since: "since 23:40", rows: [.init(workspaceID: "a", title: "feat/export", kind: .done, text: "Done")],
+            otherSpaces: [.init(profileID: "p", name: "Client", count: 2, merged: 1), .init(profileID: "q", name: "Lab", count: 1)],
+            recap: .init(merged: [pull(12), pull(12, "lamp")], waiting: 0, end: nil)
+        ))
+        XCTAssertEqual(folded.texts, [
+            "While you were away · 4  ›", "2 merged without asking", "widgets #12, lamp #12", "Also in Client · 2 · 1 merged without asking",
+        ])
+        XCTAssertEqual(folded.actions, [.toggle, .dismiss, .agreements, .space(profileID: "p")])
+        XCTAssertEqual(folded.background?.accessibilityLabel(), "While you were away, since 23:40: 4 tasks, 3 merged without asking")
+
+        // One that waits no more takes its line away: what is under the pointer moved.
+        let sidebar = SidebarView(frame: .zero)
+        sidebar.catchUp = SidebarCatchUp(since: "since 23:40", rows: [], otherSpaces: [], recap: recap)
+        sidebar.clock = { 5 }
+        sidebar.catchUp?.recap = .init(merged: recap.merged, waiting: 0, end: recap.end)
+        XCTAssertEqual(sidebar.catchUpChangedAt, 5)
     }
 }

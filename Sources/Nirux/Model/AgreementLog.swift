@@ -94,17 +94,39 @@ final class AgreementLog: Sendable {
         }
     }
 
+    /// What merged while the user was away and they are to be told of. Off the main thread.
+    func recap(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> Agreement.Recap {
+        lines.queue.sync { Agreement.Recap(allLines(spaceID: spaceID, stateDirectory: stateDirectory)) }
+    }
+
+    /// They asked not to be told: of what is in the logs, answered or not.
+    func dropRecaps(
+        spaceIDs: [String], at now: TimeInterval = Date().timeIntervalSince1970, stateDirectory: URL = Persistence.stateDirectory
+    ) {
+        lines.queue.async { [self] in
+            for spaceID in spaceIDs {
+                let recap = Agreement.Recap(allLines(spaceID: spaceID, stateDirectory: stateDirectory))
+                let owed = (recap.merged + recap.unanswered).map(\.pullRequest)
+                guard !owed.isEmpty else { continue }
+                held.withLock { $0.append(Held(line: .told(at: now, owed), spaceID: spaceID, stateDirectory: stateDirectory)) }
+            }
+            writeHeld()
+        }
+    }
+
     // MARK: On `lines.queue`
 
     private func load(spaceID: String, others: [String], stateDirectory: URL) -> Agreement.Log {
+        Agreement.Log(
+            allLines(spaceID: spaceID, stateDirectory: stateDirectory), others: others.map { allLines(spaceID: $0, stateDirectory: stateDirectory) }
+        )
+    }
+
+    private func allLines(spaceID: String, stateDirectory: URL) -> [Agreement.Line?] {
         writeHeld()
-        let waiting = held.withLock { $0 }
-        func all(_ space: String) -> [Agreement.Line?] {
-            // A full file may have refused lines before a restart.
-            lines.loadWithGaps(spaceID: space, stateDirectory: stateDirectory) + waiting.filter { $0.spaceID == space }.map(\.line)
-                + (lines.isFull(spaceID: space, stateDirectory: stateDirectory) ? [nil] : [])
-        }
-        return Agreement.Log(all(spaceID), others: others.map(all))
+        // A full file may have refused lines before a restart.
+        return lines.loadWithGaps(spaceID: spaceID, stateDirectory: stateDirectory) + held.withLock { $0 }.filter { $0.spaceID == spaceID }.map(\.line)
+            + (lines.isFull(spaceID: spaceID, stateDirectory: stateDirectory) ? [nil] : [])
     }
 
     /// Each space's in order, up to the first the disk refuses.

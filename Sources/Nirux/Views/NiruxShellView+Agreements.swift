@@ -63,18 +63,26 @@ extension NiruxShellView {
         AgreementLog.shared.write([.note(.init(queueAt: Date().timeIntervalSince1970, word, versions, onCard: onCard))], spaceID: spaceID)
     }
 
-    /// GitHub is about to be asked for these, or refused them.
+    /// GitHub is about to be asked for these, or refused them. `awaySince`: see `Agreement.Intent`.
     static func noteMerges(
-        _ merges: [MergeQueue.MergePart], bySetting: Set<Int>, isRefused: Bool, in repository: GitHubRepository, spaceID: String
+        _ merges: [MergeQueue.MergePart], bySetting: Set<Int>, isRefused: Bool, awaySince: TimeInterval? = nil, in repository: GitHubRepository,
+        spaceID: String
     ) {
         let now = Date().timeIntervalSince1970
         AgreementLog.shared.write(merges.map { merge in
             let pullRequest = Agreement.PullRequest(repository: repository.ownerAndName, number: merge.number)
             return .intent(.init(
                 at: now, pullRequest: pullRequest, heads: merge.heads, isRefused: isRefused, isAskedByTask: merge.isAskedByTask,
-                isBySetting: bySetting.contains(merge.number)
+                isBySetting: bySetting.contains(merge.number), awaySince: awaySince
             ))
         }, spaceID: spaceID)
+    }
+
+    /// The queue saw these merged.
+    func noteMerged(_ numbers: [Int], in key: MergeQueueKey) {
+        let merged = numbers.map { Agreement.PullRequest(repository: key.repository.ownerAndName, number: $0) }
+        AgreementLog.shared.write([.merged(at: Date().timeIntervalSince1970, merged)], spaceID: key.projectID)
+        if catchUpState.followsLog { readRecaps() }
     }
 
     /// What the user writes a task online doesn't pass through here.
@@ -85,51 +93,64 @@ extension NiruxShellView {
     // MARK: The list
 
     /// What the space's log holds at once, then with the merges GitHub
-    /// lists since the last time.
-    func showAgreements() {
-        let spaceID = activeProfileID
-        let others = profiles.map(\.id).filter { $0 != spaceID }
-        let folders = mergeQueueFolders(of: spaceID)
-        let readMerges = sideEffects.readMerges
-        AgreementLog.shared.begin(spaceIDs: [spaceID])
-        Set(workspaces.filter { $0.cloudTask != nil }.map(\.profileID)).forEach(Self.noteOnlineTask)
-        MergeQueueDriver.runOffMain({
-            AgreementLog.shared.judge([], read: [], isWhole: false, spaceID: spaceID, others: others, at: Date().timeIntervalSince1970)
-        }, then: { [weak self] noted in
+    /// lists since the last time. `recap`: what the card said merged, told once the list has it.
+    func showAgreements(telling recap: [Agreement.Intent] = []) {
+        let spaceID = activeProfileID, reading = startReading(spaceID)
+        MergeQueueDriver.runOffMain({ reading.noted() }, then: { [weak self] noted in
             guard let self, let window else { return }
             makeCommandPaletteIfNeeded()
             guard let palette = commandPalette else { return }
             palette.actions = allowedRows(noted, isWhole: false, inSpace: spaceID) + agreementRows(noted, status: "Reading GitHub…")
             palette.show(relativeTo: window, placement: commandPalettePlacement)
             let showing = palette.showings
-            MergeQueueDriver.runOffMain({
-                Self.readAgreements(noted, folders: folders, readMerges: readMerges) { merges, repositories, isWhole in
-                    AgreementLog.shared.judge(
-                        merges, read: repositories, isWhole: isWhole, spaceID: spaceID, others: others, at: Date().timeIntervalSince1970
-                    )
-                }
-            }, then: { [weak self, weak palette] log, isWhole, status in
+            MergeQueueDriver.runOffMain({ reading.withMerges(noted) }, then: { [weak self, weak palette] log, isWhole, status in
                 guard let self else { return }
                 palette?.refresh(allowedRows(log, isWhole: isWhole, inSpace: spaceID) + agreementRows(log, status: status), showing: showing)
+                tell(recap.filter(log.lists), inSpace: spaceID)
+                updateSidebar()
             })
         })
     }
 
-    /// The log once GitHub's merges are in it, whether it has them all, and what the user should know of that read.
-    nonisolated private static func readAgreements(
-        _ noted: Agreement.Log, folders: [String],
-        readMerges: (String, TimeInterval) -> (merges: [Agreement.Merge], failure: GitHub.CLI.Failure?),
-        judge: ([Agreement.Merge], _ repositories: [String], _ isWhole: Bool) -> Agreement.Log
-    ) -> (log: Agreement.Log, isWhole: Bool, status: String?) {
-        let repositories = DailyPass.repositories(from: folders.map { ($0, GitHubBaseRemote.read(at: $0)) })
-        let answers = repositories.gitHub.compactMap { name, _ in
-            noted.readsMerges(of: name).map { (name: name, read: readMerges(name, $0)) }
+    /// How to read a space's log, off the main thread.
+    struct AgreementReading: Sendable {
+        let spaceID: String
+        let others: [String]
+        let folders: [String]
+        let readMerges: @Sendable (String, TimeInterval) -> (merges: [Agreement.Merge], failure: GitHub.CLI.Failure?)
+
+        func noted() -> Agreement.Log { judge([], read: [], isWhole: false) }
+
+        /// The log once GitHub's merges are in it, whether it has them all, and what the user should know of that read.
+        func withMerges(_ noted: Agreement.Log) -> (log: Agreement.Log, isWhole: Bool, status: String?) {
+            let repositories = DailyPass.repositories(from: folders.map { ($0, GitHubBaseRemote.read(at: $0)) })
+            let answers = repositories.gitHub.compactMap { name, _ in
+                noted.readsMerges(of: name).map { (name: name, read: readMerges(name, $0)) }
+            }
+            let failures = repositories.unread.flatMap(\.problems) + answers.compactMap(\.read.failure?.message)
+            let log = judge(
+                answers.flatMap(\.read.merges), read: answers.filter { $0.read.failure == nil }.map(\.name), isWhole: failures.isEmpty
+            )
+            if let failure = failures.first { return (log, false, "Couldn’t read every merge: \(failure)") }
+            if repositories.gitHub.isEmpty { return (log, true, "No GitHub repository in this space: no merge to list") }
+            return (log, true, log.judged.isEmpty ? "Nothing merged, started or cleaned up since Nirux began noting your answers" : nil)
         }
-        let failures = repositories.unread.flatMap(\.problems) + answers.compactMap(\.read.failure?.message)
-        let log = judge(answers.flatMap(\.read.merges), answers.filter { $0.read.failure == nil }.map(\.name), failures.isEmpty)
-        if let failure = failures.first { return (log, false, "Couldn’t read every merge: \(failure)") }
-        if repositories.gitHub.isEmpty { return (log, true, "No GitHub repository in this space: no merge to list") }
-        return (log, true, log.judged.isEmpty ? "Nothing merged, started or cleaned up since Nirux began noting your answers" : nil)
+
+        private func judge(_ merges: [Agreement.Merge], read repositories: [String], isWhole: Bool) -> Agreement.Log {
+            AgreementLog.shared.judge(
+                merges, read: repositories, isWhole: isWhole, spaceID: spaceID, others: others, at: Date().timeIntervalSince1970
+            )
+        }
+    }
+
+    /// Before any verdict: what the user may have said to a task online is missing.
+    func startReading(_ spaceID: String) -> AgreementReading {
+        AgreementLog.shared.begin(spaceIDs: [spaceID])
+        Set(workspaces.filter { $0.cloudTask != nil }.map(\.profileID)).forEach(Self.noteOnlineTask)
+        return AgreementReading(
+            spaceID: spaceID, others: profiles.map(\.id).filter { $0 != spaceID }, folders: mergeQueueFolders(of: spaceID),
+            readMerges: sideEffects.readMerges
+        )
     }
 
     /// What merges without asking now, and what each right let through. The row opens its switch.

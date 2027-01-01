@@ -40,13 +40,13 @@ final class ChangeSetupFlowTests: XCTestCase {
             shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
             shell.showSpaceSettings(profileID: lead.space, tab: .lead)
 
-            let answer = try change(["settings": ["leadStartsMergeQueue": false, "stuckAgentMinutes": 30, "showCatchUp": false]], from: task, harness)
+            let answer = try change(["settings": ["leadStartsMergeQueue": false, "stuckAgentMinutes": 30, "agentCirclingHint": false]], from: task, harness)
             XCTAssertFalse(answer.isError, answer.text)
             XCTAssertTrue(answer.text.contains("- Allow Lead to start the merge queue: off (Space Settings › Lead)"), answer.text)
             XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: lead.space).leadStartsMergeQueue)
             XCTAssertEqual(Persistence.load()?.settings?.stuckAgentMinutes, 30)
             XCTAssertEqual(shell.stuckAgentWaitThreshold, 1800)
-            XCTAssertFalse(shell.catchUpEnabled)
+            XCTAssertFalse(shell.circlingHintEnabled)
             let row = try XCTUnwrap(row(of: task.0, shell))
             XCTAssertEqual(row.line, "Set up: 3 settings")
 
@@ -65,7 +65,7 @@ final class ChangeSetupFlowTests: XCTestCase {
             shell.sidebar.onUndoSetup?(task.0.id, row.id)
             XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: lead.space).leadStartsMergeQueue)
             XCTAssertEqual(Persistence.load()?.settings?.stuckAgentMinutes, 5)
-            XCTAssertTrue(shell.catchUpEnabled)
+            XCTAssertTrue(shell.circlingHintEnabled)
             XCTAssertNil(self.row(of: task.0, shell))
         }
     }
@@ -74,14 +74,14 @@ final class ChangeSetupFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             let task = try task(in: lead, harness)
-            let refused = try change(["settings": ["team": false, "leadStartsMergeQueue": true, "showCatchUp": false]], from: task, harness)
+            let refused = try change(["settings": ["team": false, "leadStartsMergeQueue": true, "agentCirclingHint": false]], from: task, harness)
             XCTAssertTrue(refused.isError)
             XCTAssertTrue(refused.text.contains("the user's click"), refused.text)
             XCTAssertEqual(harness.shell.askRequests, [])
-            XCTAssertTrue(harness.shell.catchUpEnabled)
+            XCTAssertTrue(harness.shell.circlingHintEnabled)
             XCTAssertNil(row(of: task.0, harness.shell))
             let linked = try self.task(in: lead, harness, title: "Linked", linked: true)
-            XCTAssertTrue(try change(["settings": ["showCatchUp": false]], from: linked, harness).isError)
+            XCTAssertTrue(try change(["settings": ["agentCirclingHint": false]], from: linked, harness).isError)
         }
     }
 
