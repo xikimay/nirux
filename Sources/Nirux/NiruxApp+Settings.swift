@@ -437,7 +437,7 @@ extension NiruxApp {
         turnStatus.state = current.showTurnStatus ? .on : .off
         settingsTurnStatusCheckbox = turnStatus
         let catchUp = SettingsForm.checkbox(
-            "Show finished turns after 15 minutes away", target: self, action: #selector(settingsCatchUpChanged(_:))
+            "Show what happened after 15 minutes away", target: self, action: #selector(settingsCatchUpChanged(_:))
         )
         catchUp.state = current.showCatchUp ? .on : .off
         settingsCatchUpCheckbox = catchUp
@@ -460,7 +460,7 @@ extension NiruxApp {
         let quotaTiming = "One warning per window if Claude or Codex may hit a limit 20+ minutes before reset, "
             + "then one at the limit. Claude alerts name the top task."
         quota.setAccessibilityHelp(quotaTiming + " Nothing is sent.")
-        catchUp.setAccessibilityHelp("Shows which tasks finished a turn. Nothing is sent.")
+        catchUp.setAccessibilityHelp("Shows which tasks finished a turn and what merged without asking. Nothing is sent.")
         return SettingsForm.pane([
             [
                 SettingsForm.header("Claude Code"),

@@ -87,6 +87,8 @@ final class MergeQueueController {
     private let gate: ([MergeQueue.MergePart]) -> MergeQueue.Withheld?
     /// GitHub refused to merge these.
     var onMergeRefused: (([MergeQueue.MergePart]) -> Void)?
+    /// These merged as the queue had confirmed them. Never in a dry run.
+    var onMerged: (([Int]) -> Void)?
     /// What allows each of the queue that runs, since it was queued or resumed.
     private var passes: [Int: MergePass] = [:]
 
@@ -646,7 +648,10 @@ final class MergeQueueController {
         let saved = MergeQueue.SavedQueue(engine: engine, leads: nextList.savedLeads, dryRun: isDryRun, savedAt: date)
         // A poll that changed nothing leaves the file as it is.
         let changed = !saved.isSame(as: self.saved)
+        let known = self.saved?.entries.filter(\.hasLanded).map(\.number) ?? []
+        let landed = engine.entries.filter { $0.hasLanded && !known.contains($0.number) }.map(\.number)
         self.saved = saved
+        if !isDryRun, !landed.isEmpty { onMerged?(landed) }
         // The step's notes, then the call it just sent.
         write(lines: notes.map { MergeQueue.Journal.line($0, at: date) } + sentLines, saved: changed ? saved : nil)
         sentLines = []

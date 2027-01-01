@@ -36,16 +36,22 @@ final class SetupSettingTests: XCTestCase {
         }
     }
 
+    /// Off, it gives up what merged without asking.
+    func testOnlyTheUserTurnsOffWhatHappenedWhileAway() throws {
+        XCTAssertEqual(try asks(["showCatchUp": false], to: values()).count, 1)
+        XCTAssertEqual(try asks(["showCatchUp": true], to: values { $0.app.showCatchUp = false }), [])
+    }
+
     func testOneRefusalChangesNothingAndSaysWhoseClickItIs() throws {
         let refused = try XCTUnwrap(refusal(
-            ["showCatchUp": false, "tasksQueuePullRequests": true, "team": false, "environment": ["A": "b"], "stuckAgentMinutes": 7], to: values()
+            ["agentCirclingHint": false, "tasksQueuePullRequests": true, "team": false, "environment": ["A": "b"], "stuckAgentMinutes": 7], to: values()
         ))
         XCTAssertTrue(refused.hasPrefix("Nothing was changed."), refused)
         XCTAssertTrue(refused.contains("“Lead and team” in Space Settings › Lead"), refused)
         XCTAssertFalse(refused.contains("tasksQueuePullRequests"), refused)
         XCTAssertTrue(refused.contains("environment isn't a setting this tool changes"), refused)
         XCTAssertTrue(refused.contains("stuckAgentMinutes takes 0, 5, 10, 15, 30, 60."), refused)
-        XCTAssertNotNil(refusal(["showCatchUp": 0], to: values()), "a number is no switch")
+        XCTAssertNotNil(refusal(["agentCirclingHint": 0], to: values()), "a number is no switch")
     }
 
     func testWhatIsSetSoAlreadyIsNoChange() throws {

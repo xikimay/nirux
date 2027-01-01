@@ -317,7 +317,7 @@ final class SidebarView: NSView {
     var catchUp: SidebarCatchUp? {
         didSet {
             guard catchUp != oldValue else { return }
-            if let catchUp, let oldValue, !catchUp.isExpanded, !oldValue.isExpanded, catchUp.count == oldValue.count { return }
+            if let catchUp, let oldValue, catchUp.looksLike(oldValue) { return }
             // It and the rows under it moved: no press acts until they
             // have stood a moment (the click that activated Nirux, a
             // double click).

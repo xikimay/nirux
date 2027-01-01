@@ -139,6 +139,8 @@ Only routine merges count, those with nothing to warn you of. A `no`, an Undo or
 
 Before you leave for the night, type `full autonomy` to an agent, alone or in a longer message (`full autonomy until tomorrow, I'm off to bed`). The words allow nothing yet: they open a card already filled in, with what may merge without asking you until 9:00 in the morning. **Allow** gives it, and what was waiting for your click and can go then goes too. In a space with a Lead, tick **Allow without local code review** as well to let through what no local code review has read. A pull request with a warning, or that you said no to, still waits for you.
 
+Back after 15 minutes or more, the sidebar's card **While you were away** says what merged without asking you, with what waits for your click and when full autonomy ended: `3 merged without asking`, `#12, #14, #15`, `1 waits for you`. Click it to open [What You Agreed To…](#what-you-agreed-to), or × to put it away. It tells you once, even when Nirux restarted meanwhile. To hide the card, turn off **Settings › Notifications › Show what happened after 15 minutes away**.
+
 The agent hears what you chose. **Not Now** allows nothing, and the words open the card again when you want it. Nirux knows them in English, French, Spanish, German, Italian and Portuguese, when you type them yourself: pasted, they open nothing. The space needs a [merge queue](#fill-in-the-merge-queue).
 
 ### Saying no

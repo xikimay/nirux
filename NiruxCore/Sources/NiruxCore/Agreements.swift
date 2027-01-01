@@ -237,9 +237,12 @@ public enum Agreement {
         public let isAskedByTask: Bool?
         /// A setting of the space's let it through, not a yes. Nil otherwise.
         public let isBySetting: Bool?
+        /// Since when the user was away as GitHub was asked, if they are to be told of it (`Recap`).
+        public let awaySince: TimeInterval?
 
         public init(
-            at time: TimeInterval, pullRequest: PullRequest, heads: [String], isRefused: Bool, isAskedByTask: Bool = false, isBySetting: Bool = false
+            at time: TimeInterval, pullRequest: PullRequest, heads: [String], isRefused: Bool, isAskedByTask: Bool = false,
+            isBySetting: Bool = false, awaySince: TimeInterval? = nil
         ) {
             at = time
             self.pullRequest = pullRequest
@@ -247,6 +250,7 @@ public enum Agreement {
             self.isRefused = isRefused
             self.isAskedByTask = isAskedByTask
             self.isBySetting = isBySetting ? true : nil
+            self.awaySince = awaySince
         }
 
         func isOf(_ merge: Merge) -> Bool { pullRequest == merge.pullRequest && heads.contains(merge.head) }
@@ -370,10 +374,14 @@ public enum Agreement {
         case judged(Judged)
         /// GitHub's merges were read, whole, as of then.
         case read(at: TimeInterval, repository: String)
+        /// The queue saw these merged, as it had confirmed them.
+        case merged(at: TimeInterval, [PullRequest])
+        /// The user was told that these merged while they were away, or asked not to be.
+        case told(at: TimeInterval, [PullRequest])
 
         public var at: TimeInterval {
             switch self {
-            case .began(let at), .gap(let at), .read(let at, _): at
+            case .began(let at), .gap(let at), .read(let at, _), .merged(let at, _), .told(let at, _): at
             case .note(let note): note.at
             case .intent(let intent): intent.at
             case .act(let act): act.at
@@ -413,7 +421,7 @@ extension Agreement {
             isWholeSince = began.map { ([lines] + others).compactMap(Self.lastGap).reduce($0, max) }
             for line in lines.compactMap({ $0 }) {
                 switch line {
-                case .began, .gap, .note, .intent: break
+                case .began, .gap, .note, .intent, .merged, .told: break
                 case .act(let act):
                     acts.removeAll { $0.id == act.id }
                     acts.append(act)

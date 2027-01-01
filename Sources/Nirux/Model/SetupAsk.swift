@@ -177,6 +177,7 @@ extension SetupSetting {
         case (_, .flag(true)) where readsTurns: PersistedSettings.turnReadingText
         case ("triageCIFailures", .flag(true)): "When a test outside the change fails, Sonnet reads the errors and the test’s source."
         case ("generateTaskNames", .flag(true)): "Haiku reads each new task’s description, for its title and goal."
+        case ("showCatchUp", .flag(false)): "Nirux no longer says which tasks finished, nor what merged without asking, while you were away."
         case (Key.team.rawValue, _): "This space gets a Lead, a Board and a merge queue."
         case (Self.leadName, _):
             "An agent in a workspace of its own, which starts this space’s tasks and follows them."
@@ -244,7 +245,8 @@ extension SetupSetting {
         }
         guard value != .flag(false) else {
             return name == Key.claudeDeniesIrreversible.rawValue ? ["What such a command loses or gives away can’t be undone."]
-                : name == Key.claudeSandbox.rawValue ? ["Commands can then use the network and write outside their folder."] : []
+                : name == Key.claudeSandbox.rawValue ? ["Commands can then use the network and write outside their folder."]
+                : name == "showCatchUp" ? ["What merged and you weren’t told of yet, you won’t be."] : []
         }
         let kept = values.space.mergeRights.intersection(values.space.hasTeam ? [.leadStartsQueue] : MergeRight.allCases)
         let back = kept.isEmpty ? [] : ["What you allowed to merge without asking you counts again."]

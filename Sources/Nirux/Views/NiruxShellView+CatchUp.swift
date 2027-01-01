@@ -1,4 +1,5 @@
 import AppKit
+import NiruxCore
 
 /// The catch-up's state on the shell (see `SidebarCatchUp`).
 struct CatchUpState {
@@ -8,6 +9,18 @@ struct CatchUpState {
     var workspaceIDs: [String] = []
     /// When the absence that listed each began (epoch seconds).
     var awaySince: [String: TimeInterval] = [:]
+    /// What merged without asking while the user was away, by space, as the card has it (`readRecaps`).
+    var merged: [String: [Agreement.Intent]] = [:]
+    /// The spaces whose line the user put away from another one, until they are back again: each has its own card.
+    var quietSpaces: Set<String> = []
+    /// The card came with the user, who is still there: it follows the log.
+    var followsLog = false
+    /// The user hasn't been in front since the launch: Nirux doesn't know for how long they were away.
+    var isFirstReturn = false
+    /// The one under way, which shows unless the user or another came first.
+    var logRead: UUID?
+    /// The spaces GitHub was read for since the user is back.
+    var spacesAskedAbout: Set<String> = []
     var isExpanded = false
     /// The user's macOS session is switched out (another account in
     /// front), as its notifications said.
@@ -29,7 +42,7 @@ extension NiruxShellView {
     /// only (`NiruxApp`): other processes' windows take the activation.
     func wireCatchUp() {
         catchUpState.followsSystem = true
-        catchUpState.tracker = AwayTracker(missing: awayConditionsNow(), now: Date().timeIntervalSince1970)
+        startAway(missing: awayConditionsNow())
         let app = NotificationCenter.default
         let system = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()
@@ -56,6 +69,13 @@ extension NiruxShellView {
         }
     }
 
+    /// At launch, in front or not.
+    func startAway(missing: Set<AwayTracker.Condition>, now: TimeInterval = Date().timeIntervalSince1970) {
+        catchUpState.tracker = AwayTracker(missing: missing, now: now)
+        catchUpState.isFirstReturn = !missing.isEmpty
+        if missing.isEmpty { followLog() }
+    }
+
     /// What keeps the user away now: Nirux not in front, the session
     /// switched out (as its notifications said: a remote login is never
     /// on the console), the screen locked or the main display asleep, read
@@ -76,16 +96,22 @@ extension NiruxShellView {
     /// Back after `catchUpAbsence` or more, the tasks whose last turn
     /// ended meanwhile go on the card, ahead of what it still holds. Shown
     /// after the activation's own work (see `clearAllAgentAttention`),
-    /// from the rows on screen; the next refresh brings the rest.
+    /// from the rows on screen; the next refresh brings the rest. What
+    /// merged without asking comes with it, and alone at the first return
+    /// after a launch.
     func noteAway(missing: Set<AwayTracker.Condition>, now: TimeInterval = Date().timeIntervalSince1970) {
         let suspended = !missing.isDisjoint(with: [.sessionActive, .screenAwake, .screenUnlocked])
         if suspended != liveScreens.suspended {
             liveScreens.suspended = suspended
             liveScreenAvailabilityChanged()
         }
-        guard case .cameBack(let since)? = catchUpState.tracker.update(missing: missing, at: now),
-              catchUpEnabled, now - since >= Self.catchUpAbsence
-        else { return }
+        let change = catchUpState.tracker.update(missing: missing, at: now)
+        if change == .wentAway { catchUpState.followsLog = false }
+        guard case .cameBack(let since)? = change else { return }
+        let isLong = now - since >= Self.catchUpAbsence, isFirst = catchUpState.isFirstReturn
+        catchUpState.isFirstReturn = false
+        if isLong || isFirst { followLog() }
+        guard catchUpEnabled, isLong else { return }
         let ended = tasksWhoseTurnEnded(after: since, until: now)
         guard !ended.isEmpty else { return }
         catchUpState.isExpanded = false
@@ -124,18 +150,14 @@ extension NiruxShellView {
     /// user opened since (on screen while they are in front), or closed,
     /// is no longer listed.
     func sidebarCatchUp(infos: [WorkspaceInfo]) -> SidebarCatchUp? {
-        // A notification that never came back would keep the user away.
-        if catchUpState.followsSystem, catchUpState.tracker.awaySince != nil, NSApp.isActive {
-            noteAway(missing: awayConditionsNow())
-        }
-        guard catchUpEnabled, !catchUpState.workspaceIDs.isEmpty else { return nil }
+        checkAway()
+        guard catchUpEnabled, !(catchUpState.workspaceIDs.isEmpty && catchUpState.merged.isEmpty) else { return nil }
         if catchUpState.tracker.awaySince == nil, let onScreen = workspaces[safe: activeWSIndex]?.id {
             catchUpState.workspaceIDs.removeAll { $0 == onScreen }
         }
         // Closed or archived since.
         catchUpState.workspaceIDs.removeAll { id in !workspaces.contains { $0.id == id && !$0.isClosing && !$0.isInactive } }
         catchUpState.awaySince = catchUpState.awaySince.filter { catchUpState.workspaceIDs.contains($0.key) }
-        guard !catchUpState.workspaceIDs.isEmpty else { return nil }
         let order = Dictionary(catchUpState.workspaceIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = infos.filter { order[$0.id] != nil }.map(SidebarCatchUp.row(for:)).sorted {
             ($0.kind, order[$0.workspaceID] ?? 0) < ($1.kind, order[$1.workspaceID] ?? 0)
@@ -145,13 +167,24 @@ extension NiruxShellView {
         for id in catchUpState.workspaceIDs where !shown.contains(id) {
             if let profileID = workspaces.first(where: { $0.id == id })?.profileID { elsewhere[profileID, default: 0] += 1 }
         }
-        let otherSpaces = workspaceStore.profiles.compactMap { profile in
-            elsewhere[profile.id].map { SidebarCatchUp.OtherSpace(profileID: profile.id, name: profile.name, count: $0) }
+        let merges = catchUpState.merged.filter { $0.key == activeProfileID || !catchUpState.quietSpaces.contains($0.key) }
+        let otherSpaces = profiles.compactMap { profile -> SidebarCatchUp.OtherSpace? in
+            let count = elsewhere[profile.id] ?? 0, merged = profile.id == activeProfileID ? 0 : merges[profile.id]?.count ?? 0
+            return count + merged == 0 ? nil : .init(profileID: profile.id, name: profile.name, count: count, merged: merged)
         }
+        let recap = sidebarRecap(inSpace: activeProfileID)
+        guard !rows.isEmpty || !otherSpaces.isEmpty || recap != nil else { return nil }
+        let since = catchUpState.awaySince.values + merges.values.joined().compactMap(\.awaySince)
         return SidebarCatchUp(
-            since: SidebarCatchUp.sinceText(catchUpState.awaySince.values.min() ?? 0), rows: rows,
-            otherSpaces: otherSpaces, isExpanded: catchUpState.isExpanded
+            since: SidebarCatchUp.sinceText(since.min() ?? 0), rows: rows, otherSpaces: otherSpaces, isExpanded: catchUpState.isExpanded,
+            recap: recap
         )
+    }
+
+    /// A notification that never came back would keep the user away.
+    func checkAway() {
+        guard catchUpState.followsSystem, catchUpState.tracker.awaySince != nil, NSApp.isActive else { return }
+        noteAway(missing: awayConditionsNow())
     }
 
     func handleCatchUpAction(_ action: SidebarCatchUpAction) {
@@ -159,6 +192,10 @@ extension NiruxShellView {
         case .dismiss:
             catchUpState.workspaceIDs = []
             catchUpState.awaySince = [:]
+            tell(catchUpState.merged[activeProfileID] ?? [], inSpace: activeProfileID)
+            catchUpState.quietSpaces = Set(catchUpState.merged.keys)
+        case .agreements:
+            showAgreements(telling: catchUpState.merged[activeProfileID] ?? [])
         case .toggle:
             catchUpState.isExpanded.toggle()
         case .open(let workspaceID):
@@ -185,6 +222,7 @@ extension NiruxShellView {
         if !enabled {
             catchUpState.workspaceIDs = []
             catchUpState.awaySince = [:]
+            forgetRecaps()
         }
         updateSidebar()
     }

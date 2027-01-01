@@ -683,7 +683,10 @@ extension MergeQueue {
                 if !waitForBaseRuns(runs, head: head, index: index, now: now) { mergeChecks(head: head, index: index) }
             case .mergeConfirm(let head, let baseTip, let result):
                 guard let pullRequest = answers.pullRequest(number) else { return missingAnswer() }
-                if pullRequest.state == .merged { entries[index].mergeCommit = pullRequest.mergeCommit }
+                if pullRequest.state == .merged {
+                    entries[index].mergeCommit = pullRequest.mergeCommit
+                    if pullRequest.headOid != head { entries[index].isMergedElsewhere = true }
+                }
                 confirmMerge(pullRequest, head: head, baseTip: baseTip, result: result, now: now,
                              poll: .mergeConfirm(head: head, baseTip: baseTip, result: result)) { engine, commit in
                     engine.merged(commit, index: index, now: now)

@@ -52,6 +52,7 @@ extension NiruxShellView {
         }
         controller.onChange = { [weak self] in self?.mergeQueueDidChange(projectID: projectID) }
         controller.onMergeRefused = { [weak self] in self?.giveBackMerges($0, in: key) }
+        controller.onMerged = { [weak self] in self?.noteMerged($0, in: key) }
         controller.onQueued = { [weak self] versions in self?.mergeAsks.yeses.lend(versions, to: key) }
         controller.onTaskOutcome = { [weak self, weak controller] ask, outcome in
             guard let self, let controller else { return }
