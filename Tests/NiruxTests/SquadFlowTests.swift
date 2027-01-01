@@ -140,6 +140,39 @@ final class SquadFlowTests: XCTestCase {
         }
     }
 
+    /// Put aside from its row, a question waits unanswered in the thread, also after a relaunch; a talk left at its limit stays on pause.
+    func testWhatASquadWaitsForIsPutAside() throws {
+        try UIFlowHarness.run { harness in
+            let (squad, _, _) = try openSquad(harness)
+            let shell = harness.shell
+            @MainActor func asks() throws -> Bool {
+                let row = try info(of: squad, harness)
+                XCTAssertEqual(shell.requestsState.requests.contains { $0.taskID == squad.id }, row.rowSummary.mark == .needsYou)
+                return row.rowSummary.mark == .needsYou
+            }
+            @MainActor func dismiss() throws {
+                let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === squad })
+                harness.perform([SidebarView.dismissQuestionTitle], in: shell.sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: nil))
+            }
+            XCTAssertFalse(try say("Can I publish the cart?", to: "user", from: "Maker", in: squad, harness).isError)
+            XCTAssertTrue(try asks())
+            try dismiss()
+            XCTAssertFalse(try asks())
+            XCTAssertEqual(squad.squad?.openQuestion?.text, "Can I publish the cart?")
+            let saved = try XCTUnwrap(shell.persistedState().workspaces.first { $0.id == squad.id }?.squad)
+            XCTAssertTrue(try JSONDecoder().decode(Squad.self, from: JSONEncoder().encode(saved)).isQuestionDismissed)
+
+            XCTAssertFalse(try say("Which currency?", to: "user", from: "Critic", in: squad, harness).isError)
+            XCTAssertTrue(try asks(), "a new question asks")
+            try dismiss()
+            for _ in 0..<Squad.longestTalk { XCTAssertFalse(try say("Look.", to: "Critic", from: "Maker", in: squad, harness).isError) }
+            XCTAssertTrue(try asks(), "may they go on?")
+            try dismiss()
+            XCTAssertFalse(try asks())
+            XCTAssertEqual(squad.squad?.isPaused, true)
+        }
+    }
+
     /// ⌘← from the first terminal goes to the thread, ⌘→ back; what is typed goes there.
     func testTheKeyboardGoesFromTheThreadToTheRow() throws {
         try UIFlowHarness.run { harness in

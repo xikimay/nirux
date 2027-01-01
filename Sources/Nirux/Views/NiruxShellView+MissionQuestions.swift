@@ -157,7 +157,8 @@ extension NiruxShellView {
             )
             missionParentWatch[question.id] = watch
             result[ObjectIdentifier(column)] = SidebarMissionQuestion(
-                questionID: question.id, parentTitle: parentTitle, text: question.message, handOff: handOff,
+                questionID: question.id, parentTitle: parentTitle, text: question.message,
+                handOff: question.dismissedAt == nil ? handOff : nil, isDismissed: question.dismissedAt != nil,
                 askedAt: question.timestamp, kind: question.questionKind, recommendation: question.recommendation
             )
         }
@@ -232,8 +233,8 @@ extension NiruxShellView {
     /// A question that just came to the user lights its workspace (the
     /// ring, the Dock badge) and, with Nirux in the background, bounces the
     /// Dock icon and posts a notification: once per hand-off. A hand-off
-    /// that ended (answered, retired, typed into the parent's prompt) puts
-    /// that out.
+    /// that ended (answered, dismissed, retired, typed into the parent's
+    /// prompt) puts that out.
     func noteMissionQuestionHandOffs(_ questions: [ObjectIdentifier: SidebarMissionQuestion]) {
         var handedOff: [String: String] = [:]
         for workspace in workspaces {
@@ -273,6 +274,18 @@ extension NiruxShellView {
         missionReplyPopover = nil
         missionReplyQuestionID = nil
         showToast("That question was answered, or its task moved on")
+    }
+
+    /// A button under a question, on its row or its card.
+    func answerMission(_ click: SidebarMissionAnswerClick, button: NSView?) {
+        switch click.answer {
+        case .accept: _ = acceptMissionRecommendation(click.questionID)
+        case .reply:
+            showMissionReplyPopover(
+                workspaceIndex: click.workspaceIndex, columnIndex: click.columnIndex, anchor: button, questionID: click.questionID
+            )
+        case .dismiss: dismiss(.missionQuestion(id: click.questionID))
+        }
     }
 
     /// The card's question row was clicked: the whole question and a reply

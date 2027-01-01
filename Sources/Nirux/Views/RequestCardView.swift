@@ -235,11 +235,11 @@ final class RequestCardView: NSView {
             }
         case .question(let question):
             choices = question.choices
-            buttons = [RequestChoices.dismiss(question)] + RequestChoices.turn(question)
+            buttons = [RequestChoices.dismissTurn] + RequestChoices.turn(question)
         case let .dialog(_, more):
             note = (SidebarDialogLayout.hint(more: more), Theme.Color.textSecondary)
         case .mission(let question):
-            buttons = [RequestChoices.missionReply(question)]
+            buttons = [RequestChoices.dismissMission, RequestChoices.missionReply(question)]
         case .terminal:
             note = (SidebarDialogLayout.hint(more: 0), Theme.Color.textSecondary)
         case .ask(_, let card):

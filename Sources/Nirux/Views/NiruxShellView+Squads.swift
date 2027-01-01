@@ -287,15 +287,15 @@ extension NiruxShellView {
 
     /// What a squad waits on the user for: a question of one of its agents, or their word to go on.
     func squadQuestion(in workspace: WorkspaceState) -> (column: ColumnState, question: SidebarMissionQuestion)? {
-        guard !workspace.isClosing, let squad = workspace.squad, let last = squad.openQuestion ?? squad.lastOfLongTalk,
-              case .member(let name) = last.from,
+        guard !workspace.isClosing, let squad = workspace.squad, let (last, asks) = squad.waitForUser, case .member(let name) = last.from,
               let column = workspace.columns.first(where: { $0.agentUUID == squad.member(named: name)?.agentUUID }) ?? workspace.columns.first
         else { return nil }
-        let asks = squad.openQuestion != nil
+        let isDismissed = asks && squad.isQuestionDismissed
         return (column, SidebarMissionQuestion(
             questionID: "squad \(workspace.id) \(asks ? "asks" : "waits") \(last.number)", parentTitle: squad.shares,
             text: asks ? last.text : "\(Squad.longestTalk) messages without you: may they go on?",
-            handOff: .squad(asks ? "\(name) asks for the squad." : "Your squad waits for you."), askedAt: last.at,
+            handOff: isDismissed ? nil : .squad(asks ? "\(name) asks for the squad." : "Your squad waits for you."),
+            isDismissed: isDismissed, askedAt: last.at,
             kind: asks && !last.isYesNo ? nil : .decision, recommendation: asks ? (last.isYesNo ? "Yes" : nil) : "Go on"
         ))
     }
@@ -307,7 +307,7 @@ extension NiruxShellView {
             showToast("That question was already answered")
             return false
         }
-        if let reply = reply ?? (workspace.squad?.openQuestion == nil ? nil : "Yes.") {
+        if let reply = reply ?? (workspace.squad?.waitForUser?.isQuestion == true ? "Yes." : nil) {
             return sayToSquad(reply, in: workspace)
         }
         letSquadGoOn(workspace)

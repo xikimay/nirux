@@ -273,6 +273,28 @@ final class MissionDeliveryTests: XCTestCase {
         XCTAssertNil(store.missions.first?.waitingQuestion, "reopening the task must not reopen its completed question")
     }
 
+    /// A question the user put aside still waits, for them or its parent, behind any other.
+    func testADismissedQuestionWaitsBehindTheOthersAcrossARelaunch() throws {
+        let folder = try temporaryFolder("nirux-dismissed-question")
+        let ledger = folder.appendingPathComponent("missions.json")
+        let store = MissionStore(fileURL: ledger, claimedLetters: { [] })
+        _ = try createMission(in: store, id: missionID, child: childWorkspaceID, agent: childAgentUUID, startedByParent: true)
+        let first = try XCTUnwrap(store.accept(childEvent(.question, "Which API?", at: 20), enabled: true)).event
+        XCTAssertTrue(store.dismissQuestion(first.id, at: 21))
+        XCTAssertEqual(store.missions.first?.waitingQuestion?.id, first.id)
+        XCTAssertEqual(store.pendingPromptDeliveries(now: 22).map(\.event.id), [first.id], "its parent can still have it")
+        let second = try XCTUnwrap(store.accept(childEvent(.question, "Which name?", at: 30), enabled: true)).event
+
+        let reread = MissionStore(fileURL: ledger, claimedLetters: { [] })
+        XCTAssertTrue(reread.load())
+        XCTAssertEqual(reread.waitingQuestion(childWorkspaceID: childWorkspaceID, childAgentUUID: childAgentUUID)?.event.id, second.id)
+        for question in [second, first] {
+            XCTAssertNotNil(reread.respond(to: question.id, message: "v2", enabled: true, now: 40))
+            XCTAssertFalse(reread.dismissQuestion(question.id), "answered: nothing to put aside")
+        }
+        XCTAssertNil(reread.missions.first?.waitingQuestion)
+    }
+
     func testDeliveryRefreshesAQuestionRetiredAfterTheQueueWasRead() throws {
         let store = makeStore()
         let question = try XCTUnwrap(store.accept(childEvent(.question, "Which API?", at: 20), enabled: true))

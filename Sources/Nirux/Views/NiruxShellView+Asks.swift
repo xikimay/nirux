@@ -156,8 +156,12 @@ extension NiruxShellView {
 
     /// Once nothing else of its agent's workspace waits for the user.
     func putOutAlert(of ask: Ask, inSpace spaceID: String) {
-        guard let workspace = askPlace(of: ask.asker, inSpace: spaceID)?.workspace, workspace.notification == .waiting,
-              askQuestions[workspace.id] == nil, !missionQuestionsHandedToUser.values.contains(workspace.id),
+        if let workspace = askPlace(of: ask.asker, inSpace: spaceID)?.workspace { putOutAlert(in: workspace) }
+    }
+
+    /// Once nothing else of `workspace` waits for the user.
+    func putOutAlert(in workspace: WorkspaceState) {
+        guard workspace.notification == .waiting, askQuestions[workspace.id] == nil, !missionQuestionsHandedToUser.values.contains(workspace.id),
               !requestsState.requests.contains(where: { !$0.isAsk && $0.taskID == workspace.id }) else { return }
         workspace.notification = nil
         workspace.onMetadataChanged?()

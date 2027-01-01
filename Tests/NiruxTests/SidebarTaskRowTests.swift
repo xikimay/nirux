@@ -705,8 +705,9 @@ final class SidebarTaskRowTests: XCTestCase {
     }
 
     /// A question that waits on the user shows what its child recommends,
-    /// with Reply… and Accept; an access question's says what it needs, with
-    /// Reply… alone. One its parent may still answer shows none on the row.
+    /// with Dismiss, Reply… and Accept; an access question's says what it
+    /// needs, without Accept. One its parent may still answer shows none on
+    /// the row.
     func testAMissionRecommendationWaitsWithItsQuestion() {
         let question = SidebarMissionQuestion(
             questionID: "q", parentTitle: "Lead", text: "Which format?", handOff: .handedOver(why: "Yours."),
@@ -717,13 +718,13 @@ final class SidebarTaskRowTests: XCTestCase {
             child.missionQuestion = question
             return workspace([child])
         }
-        func answers(_ question: SidebarMissionQuestion) -> [Bool] {
-            SidebarWorkspaceCardRenderer(workspace: row(question), sidebarWidth: 260, yOffset: 500).render().hitAreas.compactMap {
-                if case let .missionAnswer(_, 1, "q", accepts) = $0.region { accepts } else { nil }
+        func answers(_ question: SidebarMissionQuestion) -> [SidebarMissionAnswer] {
+            render(row(question)).hitAreas.compactMap {
+                if case let .missionAnswer(_, 1, "q", answer) = $0.region { answer } else { nil }
             }
         }
         XCTAssertEqual(row(question).cardActions, [.missionRecommendation(columnIndex: 1, question)])
-        XCTAssertEqual(answers(question), [true, false], "Accept at the right edge, then Reply…")
+        XCTAssertEqual(answers(question), [.accept, .reply, .dismiss], "Accept at the right edge, then Reply…")
         var marked = question
         marked.recommendation = "Use **ISO** `8601`"
         let shown = SidebarWorkspaceCardRenderer(workspace: row(marked), sidebarWidth: 260, yOffset: 500).render().views
@@ -739,21 +740,58 @@ final class SidebarTaskRowTests: XCTestCase {
         )
         var access = question
         access.kind = .access
-        XCTAssertEqual(answers(access), [false], "accepting gives no access")
+        XCTAssertEqual(answers(access), [.reply, .dismiss], "accepting gives no access")
         var long = question
         long.recommendation = String(repeating: "Backfill from the archive, then drop it. ", count: 7)
-        XCTAssertEqual(answers(long), [false], "Accept sends what the row shows whole only; the popover has the rest")
+        XCTAssertEqual(answers(long), [.reply, .dismiss], "Accept sends what the row shows whole only; the popover has the rest")
         let asking = SidebarMissionQuestion(
             questionID: "q", parentTitle: "Lead", text: "Which format?", handOff: nil, kind: .decision, recommendation: "ISO 8601"
         )
         XCTAssertEqual(row(asking).cardActions, [], "the Lead may still answer")
     }
 
-    /// Reply… and Accept act like Allow / Deny: one click, pressed and
+    /// Put aside, a question leaves the row, its menu and its count; the open row keeps a grey line to answer it from.
+    func testADismissedQuestionStaysOnTheOpenRowAlone() {
+        func row(isActive: Bool, reason: AgentAttentionReason? = .turnFinished, handOff: SidebarMissionQuestion.HandOff? = nil) -> WorkspaceInfo {
+            var child = column(1, .needsAttention, reason: reason)
+            child.missionQuestion = SidebarMissionQuestion(
+                questionID: "q", parentTitle: "Lead", text: "Which format?", handOff: handOff, isDismissed: handOff == nil
+            )
+            return workspace([child], isActive: isActive)
+        }
+        func lines(_ info: WorkspaceInfo) -> [String] { render(info).views.compactMap { ($0 as? NSTextField)?.stringValue } }
+        XCTAssertEqual(row(isActive: false, handOff: .parentClosed).dismissals(ofColumn: nil).flatMap(\.dismissals), [.missionQuestion(id: "q")])
+        XCTAssertTrue(row(isActive: true).dismissals(ofColumn: nil).isEmpty)
+        for isActive in [false, true] {
+            XCTAssertEqual(row(isActive: isActive).rowSummary.mark, .idle)
+            XCTAssertEqual(lines(row(isActive: isActive)).contains("Dismissed · Which format?"), isActive)
+        }
+        XCTAssertEqual(row(isActive: false, reason: .askedInReply("Merge it?")).rowSummary.mark, .needsYou, "another question")
+    }
+
+    /// The row's menu puts aside what has no button there; a column's has its own questions alone.
+    func testTheRowsMenuPutsAsideEachThingItSays() {
+        let (asking, resting) = (UUID(), UUID())
+        var asked = column(0)
+        (asked.id, asked.questionAskedAt) = (asking, 5)
+        var paused = column(1)
+        paused.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude session", columnID: resting, asked: "Renew it?")
+        var row = workspace([asked, paused])
+        row.isResident = true
+        row.followUp = .stopped("#39 still fails its checks")
+        let questions: [SidebarDismissal] = [.turnQuestion(columnID: asking, askedAt: 5), .restingQuestion(columnID: resting)]
+        XCTAssertEqual(row.dismissals(ofColumn: nil).map(\.title), [SidebarView.dismissQuestionTitle, SidebarView.dismissFollowUpTitle])
+        XCTAssertEqual(row.dismissals(ofColumn: nil).flatMap(\.dismissals), questions + [.followUpStop(workspaceID: "ws", words: "#39 still fails its checks")])
+        XCTAssertEqual(row.dismissals(ofColumn: 1).flatMap(\.dismissals), [questions[1]])
+        row = workspace([column(0, .needsAttention, reason: .permission(tool: "Bash", summary: "ls"))])
+        XCTAssertTrue(row.dismissals(ofColumn: nil).isEmpty, "its agent can't go on without the user")
+    }
+
+    /// A question's buttons act like Allow / Deny: one click, pressed and
     /// released on the same button of the same question, armed.
     func testOnlyASingleClickReleasedOnTheSameMissionAnswerActs() {
-        let accept = SidebarHitRegion.missionAnswer(workspaceIndex: 2, columnIndex: 1, questionID: "q", accepts: true)
-        let moved = SidebarHitRegion.missionAnswer(workspaceIndex: 0, columnIndex: 3, questionID: "q", accepts: true)
+        let accept = SidebarHitRegion.missionAnswer(workspaceIndex: 2, columnIndex: 1, questionID: "q", answer: .accept)
+        let moved = SidebarHitRegion.missionAnswer(workspaceIndex: 0, columnIndex: 3, questionID: "q", answer: .accept)
         func click(
             _ released: SidebarHitRegion?, clicks: Int = 1, armedAtPress: Bool = true, armedAtRelease: Bool = true
         ) -> SidebarMissionAnswerClick? {
@@ -761,10 +799,10 @@ final class SidebarTaskRowTests: XCTestCase {
                 pressed: accept, released: released, clickCount: clicks, armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
             ))
         }
-        XCTAssertEqual(click(moved), SidebarMissionAnswerClick(workspaceIndex: 0, columnIndex: 3, questionID: "q", accepts: true))
+        XCTAssertEqual(click(moved), SidebarMissionAnswerClick(workspaceIndex: 0, columnIndex: 3, questionID: "q", answer: .accept))
         XCTAssertEqual(SidebarView.armedButtonKey(for: accept), SidebarView.armedButtonKey(for: moved), "the same button wherever it is")
-        XCTAssertNil(click(.missionAnswer(workspaceIndex: 2, columnIndex: 1, questionID: "q", accepts: false)), "slid onto Reply…")
-        XCTAssertNil(click(.missionAnswer(workspaceIndex: 2, columnIndex: 1, questionID: "r", accepts: true)), "another question")
+        XCTAssertNil(click(.missionAnswer(workspaceIndex: 2, columnIndex: 1, questionID: "q", answer: .dismiss)), "slid onto Dismiss")
+        XCTAssertNil(click(.missionAnswer(workspaceIndex: 2, columnIndex: 1, questionID: "r", answer: .accept)), "another question")
         XCTAssertNil(click(.actionBlock(workspaceIndex: 2)))
         XCTAssertNil(click(accept, clicks: 2))
         XCTAssertNil(click(accept, armedAtPress: false))

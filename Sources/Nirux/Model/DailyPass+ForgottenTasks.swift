@@ -19,6 +19,8 @@ extension DailyPass {
         struct Question: Equatable, Sendable {
             var id: String
             var handedToUser = false
+            /// The user put it aside, unanswered.
+            var isDismissed = false
         }
 
         /// Its workspace: what a later pass knows it by.
@@ -201,6 +203,7 @@ extension DailyPass {
     /// terminal; then the Lead's answer; then its owner.
     private static func quietMove(_ task: TaskActivity, owner: String?) -> String {
         if let question = task.question {
+            if question.isDismissed { return "the user put its question \(question.id) aside, unanswered: reply to it, or ask them what comes next" }
             return question.handedToUser ? "ask the user: it waits on their answer to question \(question.id)" : "reply to its question \(question.id)"
         }
         if let wait = task.waitsOnUser { return "ask the user: it waits on them (\(wait))" }

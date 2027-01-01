@@ -56,6 +56,8 @@ public struct Squad: Codable, Equatable, Sendable {
     public private(set) var isPaused = false
     /// The question the user answered in its agent's own terminal.
     private var answeredElsewhere = 0
+    /// The question the user put aside. Older builds save none.
+    private var dismissedQuestion: Int?
 
     /// `seats`: each member's name, role and column, in their order.
     public init(shares: String, seats: [(name: String, role: String, agentUUID: String)]) {
@@ -126,6 +128,21 @@ public struct Squad: Codable, Equatable, Sendable {
         return asked
     }
 
+    public var isQuestionDismissed: Bool { openQuestion.map { $0.number == dismissedQuestion } ?? false }
+
+    /// What the squad waits on the user for: its question, or their word to go on after a long talk. A question they put aside comes last.
+    public var waitForUser: (message: Message, isQuestion: Bool)? {
+        let question = openQuestion.map { (message: $0, isQuestion: true) }
+        let goOn = isPaused ? nil : lastOfLongTalk.map { (message: $0, isQuestion: false) }
+        return isQuestionDismissed ? goOn ?? question : question ?? goOn
+    }
+
+    /// The user puts `waitForUser` aside, unanswered: after a long talk, the squad stays on pause.
+    public mutating func dismissWait() {
+        guard let wait = waitForUser else { return }
+        if wait.isQuestion { dismissedQuestion = wait.message.number } else { pause() }
+    }
+
     /// The member `agentUUID` says `text` to a member by its name, "everyone" or "user".
     public mutating func say(_ text: String, from agentUUID: String, to name: String, isYesNo: Bool = false, at: TimeInterval) throws(Refusal) {
         guard let speaker = member(agentUUID) else { throw Refusal(message: "You are in no squad.") }
@@ -145,7 +162,7 @@ public struct Squad: Codable, Equatable, Sendable {
             guard !member.hasLeft else { throw Refusal(message: "\(member.name) left the squad.") }
             to = .member(member.name)
         }
-        if to == .user, let open = openQuestion {
+        if to == .user, let open = openQuestion, !isQuestionDismissed {
             let asker = self.name(open.from)
             throw Refusal(message: open.from == .member(speaker.name)
                 ? "Your question to the user is still open: “\(open.text)” Wait for its answer."

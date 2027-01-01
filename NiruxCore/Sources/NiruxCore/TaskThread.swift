@@ -71,6 +71,7 @@ public enum TaskThread {
         public static let tell = Kind("tell")
         public static let result = Kind("result")
         public static let handedToUser = Kind("handedToUser")
+        public static let questionDismissed = Kind("questionDismissed")
         public static let questionRetired = Kind("questionRetired")
         public static let review = Kind("review")
         public static let findings = Kind("findings")

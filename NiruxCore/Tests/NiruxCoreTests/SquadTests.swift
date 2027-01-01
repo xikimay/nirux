@@ -153,6 +153,32 @@ struct SquadTests {
         #expect(squad.openQuestion?.text == "And now?")
     }
 
+    @Test func aQuestionPutAsideStaysOpenAndANewOneAsks() throws {
+        var squad = shop()
+        try squad.say("Put it online?", from: "m", to: "user", isYesNo: true, at: 1)
+        squad.dismissWait()
+        #expect(squad.isQuestionDismissed)
+        #expect(squad.openQuestion?.text == "Put it online?")
+        #expect(mails(&squad).isEmpty, "nobody is told")
+        #expect(try JSONDecoder().decode(Squad.self, from: JSONEncoder().encode(squad)).isQuestionDismissed)
+        try squad.say("Which currency?", from: "s", to: "user", at: 2)
+        #expect(!squad.isQuestionDismissed)
+        #expect(squad.waitForUser?.message.text == "Which currency?")
+        squad.sayAsUser("Euros.", at: 3)
+        #expect(squad.messages.last?.to == .member("Scout"))
+    }
+
+    @Test func aLongTalkPutAsideStaysOnPause() throws {
+        var squad = shop()
+        for _ in 0..<Squad.longestTalk { try squad.say("Look.", from: "c", to: "Maker", at: 1) }
+        #expect(squad.waitForUser?.isQuestion == false)
+        squad.dismissWait()
+        #expect(squad.waitForUser == nil)
+        #expect(squad.isHeld && squad.isPaused)
+        squad.goOn()
+        #expect(!squad.isHeld)
+    }
+
     @Test func theUserNamesWhoTheyTalkTo() {
         var squad = shop()
         squad.join(name: "Critic 2", role: "checks again", agentUUID: "c2")

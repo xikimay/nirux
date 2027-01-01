@@ -65,8 +65,10 @@ extension ColumnInfo {
         }
         // A child that asked its parent ended its turn to wait: not "done",
         // nor asking the user. A squad's agents tell the user in its thread.
-        let endsTurnQuietly = isInSquad || missionQuestion.map { $0.handOff == nil } ?? false
-        if let openDialog, !(endsTurnQuietly && openDialog.isTurnEnd) {
+        func endsQuietly(_ reason: AgentAttentionReason) -> Bool {
+            reason.isTurnEnd && isInSquad || missionQuestion?.silences(reason) == true
+        }
+        if let openDialog, !endsQuietly(openDialog) {
             causes.append(AttentionCause(
                 signal: openDialog.signal, label: openDialog.chipLabel, toolTip: openDialog.toolTip,
                 sentence: openDialog.sentence, detail: openDialog.cleanDetailLine
@@ -78,7 +80,7 @@ extension ColumnInfo {
                 sentence: "Needs you · a question", detail: AgentText.clean(question.text, maxLength: 300)
             ))
         }
-        if agentStatus == .needsAttention, !(endsTurnQuietly && attentionReason?.isTurnEnd == true) {
+        if agentStatus == .needsAttention, attentionReason.map(endsQuietly) != true {
             let signal = AttentionSignal.of(attentionReason)
             causes.append(AttentionCause(
                 signal: signal, label: attentionReason?.chipLabel ?? (signal == .waiting ? "needs you" : "done"),
@@ -248,7 +250,7 @@ extension WorkspaceInfo {
             }
             // A Mission question comes before a turn's question block, which
             // may ask it again.
-            if let question = column.missionQuestion {
+            if let question = column.missionQuestion, !question.isDismissed {
                 if question.handOff != nil, !question.isAnswered {
                     actions.append(.missionRecommendation(columnIndex: column.index, question))
                 } else if column.index != questionShown {
@@ -264,6 +266,11 @@ extension WorkspaceInfo {
         }
         if let consent = talk?.consent { actions.append(.talk(consent)) }
         guard isActive else { return actions }
+        for column in columns {
+            if let question = column.missionQuestion, question.isDismissed {
+                actions.append(.missionQuestion(columnIndex: column.index, question))
+            }
+        }
         // A task with an open day plan step lists its steps instead.
         if currentPlanStep == nil, let nextStepText { actions.append(.next(nextStepText)) }
         if let heldMessages { actions.append(.heldMessages(heldMessages)) }
@@ -280,7 +287,8 @@ enum SidebarCardAction: Hashable {
     /// The next step, on the selected row.
     case next(String)
     /// A Mission question its parent may still answer, or its answer, which
-    /// the sentence doesn't say: a click opens the reply popover.
+    /// the sentence doesn't say, or one the user put aside, on the open row:
+    /// a click opens the reply popover.
     case missionQuestion(columnIndex: Int, SidebarMissionQuestion)
     /// A Mission question that waits on the user, over what it recommends
     /// (or, for access, needs), with Reply… and Accept.
@@ -305,6 +313,7 @@ enum SidebarCardAction: Hashable {
     var isDetail: Bool {
         switch self {
         case .next, .heldMessages, .frontPill, .moveToFeature: true
+        case .missionQuestion(_, let question): question.isDismissed
         default: false
         }
     }

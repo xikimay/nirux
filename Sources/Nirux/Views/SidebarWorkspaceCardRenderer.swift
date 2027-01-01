@@ -876,7 +876,8 @@ final class SidebarWorkspaceCardRenderer {
         return result
     }
 
-    /// "Asking web-main · <question>", or that its answer is ready.
+    /// "Asking web-main · <question>", "Dismissed · <question>", or that its
+    /// answer is ready.
     static func missionQuestionText(_ question: SidebarMissionQuestion) -> NSAttributedString {
         let font = Theme.Font.caption
         guard !question.isAnswered else {
@@ -884,7 +885,8 @@ final class SidebarWorkspaceCardRenderer {
                 .font: font, .foregroundColor: Theme.SidebarColor.textOnPane
             ])
         }
-        let words = ["Asking \(question.parentTitle)", AgentText.clean(question.text, maxLength: 300)].compactMap(\.self)
+        let heading = question.isDismissed ? "Dismissed" : "Asking \(question.parentTitle)"
+        let words = [heading, AgentText.clean(question.text, maxLength: 300)].compactMap(\.self)
         return NSAttributedString(string: words.joined(separator: " · "), attributes: [
             .font: font, .foregroundColor: Theme.SidebarColor.textOnPane
         ])
@@ -906,9 +908,9 @@ final class SidebarWorkspaceCardRenderer {
         } else {
             label.toolTip = ([question.text] + [question.recommendationLine, "\(question.explanation) Click to answer."].compactMap { $0 })
                 .joined(separator: "\n\n")
-            label.setAccessibilityLabel(
-                question.handOff == nil ? "Asking \(question.parentTitle): \(question.text)" : "Needs you, a question: \(question.text)"
-            )
+            let heading = question.isDismissed ? "Dismissed question"
+                : question.handOff == nil ? "Asking \(question.parentTitle)" : "Needs you, a question"
+            label.setAccessibilityLabel("\(heading): \(question.text)")
         }
     }
 

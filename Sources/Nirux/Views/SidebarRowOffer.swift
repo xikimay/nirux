@@ -204,7 +204,7 @@ extension WorkspaceInfo {
 
     private var leadOffers: [SidebarRowOffer] {
         var offers: [SidebarRowOffer] = []
-        if leadLaunchIssue == .olderOptions { offers.append(Self.recovery(from: .olderOptions)) }
+        if leadLaunchIssue == .olderOptions, !keepsOlderLeadOptions { offers.append(Self.recovery(from: .olderOptions)) }
         if let title = leadReview.title {
             let explanation = leadReview.toolTip(dailyPassNote: dailyPassNote)
             let choice = SidebarRowOffer.Choice(action: .reviewProposals, title: "Review", toolTip: explanation)

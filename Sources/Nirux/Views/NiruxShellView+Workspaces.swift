@@ -494,7 +494,7 @@ extension NiruxShellView {
         case .markInactive:
             let archived = workspaces[workspaceIndex]
             didChange = workspaceStore.setWorkspaceInactive(at: workspaceIndex, true)
-            if didChange { dismissTurnQuestions(in: archived) }
+            if didChange { dismissQuestions(in: archived) }
         case .close:
             requestCloseWorkspace(at: workspaceIndex)
             return

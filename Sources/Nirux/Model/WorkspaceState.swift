@@ -209,6 +209,8 @@ final class WorkspaceState {
     /// columns doesn't pass the role on.
     var leadAgentUUID: String?
     var leadOptionsCache: (options: LeadLaunchOptions, readAt: TimeInterval)?
+    /// The running Lead and the newer options the user leaves it without, until they change again.
+    var dismissedLeadOptions: (agent: ProcessInstance, options: LeadLaunchOptions)?
     var mustVerifyMissionFolder = false
     static let legacyMissionCloseNotice = "Folder and branch kept because this Mission was saved before Nirux kept task folders."
 

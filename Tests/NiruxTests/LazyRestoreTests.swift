@@ -362,6 +362,28 @@ final class LazyRestoreTests: XCTestCase {
         }
     }
 
+    /// What a kept agent had asked before the Quit is put aside from its row: its next launch says nothing of it.
+    func testAKeptAgentsQuestionIsPutAside() throws {
+        var asking = Self.claude(Self.sessionB, status: .needsAttention, cwd: root)
+        asking.lastAgentQuestion = "Shall I renew it?"
+        var kept = workspace("kept", [asking])
+        kept.isResident = true
+        var state = PersistedState(workspaces: [workspace("shown", [Self.codex(Self.thread, cwd: root)]), kept], activeWorkspaceIndex: 0)
+        state.quitByUser = true
+        try withRestoredShell(state) { shell, _ in
+            @MainActor func row() throws -> WorkspaceInfo {
+                shell.updateSidebar()
+                return try XCTUnwrap(shell.sidebar.lastInfos.first { $0.title == "kept" })
+            }
+            XCTAssertEqual(try row().rowSummary.mark, .needsYou)
+            let menu = shell.sidebar.workspaceActionMenu(workspaceIndex: 1, columnIndex: nil)
+            menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == SidebarView.dismissQuestionTitle }))
+            XCTAssertNotEqual(try row().rowSummary.mark, .needsYou)
+            XCTAssertTrue(try XCTUnwrap(shell.workspaces.last?.columns.first).isAwaitingResume)
+            XCTAssertNil(shell.persistedState().workspaces.last?.columns.first?.lastAgentQuestion)
+        }
+    }
+
     /// A kept agent at rest starts in its conversation at the launch, after
     /// the user's Quit too and whatever its space's switch, with nothing
     /// typed and no wake counted. One that asked the user and one whose

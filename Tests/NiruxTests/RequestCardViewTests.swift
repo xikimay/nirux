@@ -77,7 +77,7 @@ final class RequestCardViewTests: XCTestCase {
         options.layoutSubtreeIfNeeded()
         XCTAssertEqual(options.choicesView.subviews.count, 6, "its choices laid out again at the same width")
         let reply = card(.mission(mission))
-        XCTAssertEqual(answers(reply), ["Reply…"])
+        XCTAssertEqual(answers(reply), ["Dismiss", "Reply…"])
         XCTAssertEqual(reply.textLabel.accessibilityLabel(), "The agent asks: Which base?")
 
         let sending = card(.permission(try XCTUnwrap(Self.approval("npm test", sent: .allow))))

@@ -37,6 +37,19 @@ final class TaskThreadTests: XCTestCase {
         }
     }
 
+    /// Put aside, a handed question is open and nobody's: the user can still answer it from its thread.
+    func testADismissedQuestionStaysOpenInItsThread() throws {
+        var question = event(.question, "Which account?", at: 10, id: "q")
+        (question.handedToUserAt, question.dismissedAt) = (14, 20)
+        let events = TaskThread.thread(recorded: [], joining: .init(missions: [mission([question])]))
+        let timeline = TaskThread.Timeline(events: events, context: .init())
+        XCTAssertEqual(timeline.current, [.init(label: "Dismissed", text: "Which account?", time: 10, needsUser: false, questionID: "q")])
+        XCTAssertTrue(timeline.sections.flatMap(\.entries).contains { $0.label == "You dismissed the question" && $0.time == 20 })
+        XCTAssertTrue(TaskThread.summary(events, title: "Thread", context: .init()).contains("Open (dismissed by the user) · Which account?"))
+        let waits = try XCTUnwrap(DailyPass.threadWaits(in: events, task: "Thread", workspaceID: "task", window: .init(start: 0, end: 80)))
+        XCTAssertEqual([waits.lead, waits.user], [4, 6])
+    }
+
     func testOlderQuestionsWithoutARetirementKeepTheirOwnWaitAndAnswer() throws {
         let data = Data(#"{"id":"old","missionID":"m","childWorkspaceID":"task","childAgentUUID":"agent","kind":"question","message":"Which account?","timestamp":5,"handedToUserAt":8}"#.utf8)
         let old = try JSONDecoder().decode(MissionEvent.self, from: data)

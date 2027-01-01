@@ -76,7 +76,7 @@ extension DailyPass {
             default: nil
             }
             count(waitingOn, from: question.asked.time, until: min(question.handoff?.time ?? end, end))
-            if let handoff = question.handoff { count(.user, from: handoff.time, until: end) }
+            if let handoff = question.handoff { count(.user, from: handoff.time, until: min(question.dismissedAt ?? end, end)) }
         }
         var firstPR: TimeInterval?
         if let born = ordered.first(where: { $0.kind == .request })?.time,
