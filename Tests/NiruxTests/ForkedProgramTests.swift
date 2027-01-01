@@ -24,7 +24,8 @@ final class ForkedProgramTests: XCTestCase {
         let isWanted = OSAllocatedUnfairLock(initialState: true)
         defer { isWanted.withLock { $0 = false } }
         func keepMakingTypes<Root>(from _: Root.Type) {
-            Thread.detachNewThread { Self.makeArrayTypes(of: Root.self, depth: 18) { isWanted.withLock { $0 } } }
+            let body: @Sendable () -> Void = { Self.makeArrayTypes(of: Root.self, depth: 18) { isWanted.withLock { $0 } } }
+            Thread(block: body).start()
         }
         keepMakingTypes(from: Int16.self)
         keepMakingTypes(from: Int32.self)
