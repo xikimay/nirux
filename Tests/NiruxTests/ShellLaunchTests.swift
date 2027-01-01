@@ -88,6 +88,29 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(file("setup"), "set\n")
     }
 
+    /// The command begins and ends between two looks at it, here while the
+    /// processes are read: its setup script ran all the same.
+    func testASetupScriptThatRanBetweenTwoLooksDoesNotRunAgain() throws {
+        let column = try column(startup: "while [ ! -e \"$HOME/go\" ]; do sleep 0.01; done")
+        column.readsProcesses = {
+            FileManager.default.createFile(atPath: self.home.appendingPathComponent("go").path, contents: nil)
+            waitUntil("the command is over") { self.shellIsAtItsOwnPrompt(column) }
+            return ProcessSnapshot()
+        }
+        column.launch("false", agent: .claude, setup: "echo set >> \"$HOME/setup\"")
+        waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+        XCTAssertEqual(file("setup"), "set\n")
+        XCTAssertNil(column.shellLaunch?.setupAgain)
+    }
+
+    func testASetupScriptThatEndsTheShellDoesNotRunAgain() throws {
+        let column = try column()
+        column.launch(agent, agent: .claude, setup: "echo set >> \"$HOME/setup\"; exit 1")
+        waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+        XCTAssertEqual(file("setup"), "set\n")
+        XCTAssertNil(column.shellLaunch?.setupAgain)
+    }
+
     /// The row stops saying the agent didn't start once one runs there,
     /// started by the user's hand.
     func testALaunchThatDidNotStartClearsWhenAnAgentRuns() throws {
