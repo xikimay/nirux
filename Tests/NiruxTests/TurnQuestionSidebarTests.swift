@@ -330,8 +330,8 @@ final class TurnQuestionSidebarTests: XCTestCase {
         _ = NSApplication.shared
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 600))
         sidebar.isExpanded = true
-        var dismissed: [(UUID, TimeInterval)] = []
-        sidebar.onQuestionDismissed = { dismissed.append(($0, $1)) }
+        var dismissed: [SidebarDismissal] = []
+        sidebar.onDismiss = { dismissed.append($0) }
         sidebar.update(profiles: [], workspaces: [workspace([column(nil)])])
         XCTAssertFalse(sidebar.workspaceActionMenu(workspaceIndex: 2, columnIndex: nil).items.contains {
             $0.title == SidebarView.dismissQuestionTitle
@@ -352,12 +352,13 @@ final class TurnQuestionSidebarTests: XCTestCase {
             let menu = sidebar.workspaceActionMenu(workspaceIndex: 2, columnIndex: columnIndex)
             menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == SidebarView.dismissQuestionTitle }))
         }
+        let first = SidebarDismissal.turnQuestion(columnID: columnID, askedAt: 1_005)
+        let second = SidebarDismissal.turnQuestion(columnID: otherID, askedAt: 2_000)
         try dismiss(fromColumn: nil)
-        XCTAssertEqual(dismissed.map(\.0), [columnID, otherID], "the row's menu: each of its questions")
-        XCTAssertEqual(dismissed.map(\.1), [1_005, 2_000])
+        XCTAssertEqual(dismissed, [first, second], "the row's menu: each of its questions")
         dismissed = []
         try dismiss(fromColumn: 3)
-        XCTAssertEqual(dismissed.map(\.0), [otherID], "a column's menu: its own")
+        XCTAssertEqual(dismissed, [second], "a column's menu: its own")
     }
 
     func testOnlyASingleClickReleasedOnTheSameAnswerAnswers() {

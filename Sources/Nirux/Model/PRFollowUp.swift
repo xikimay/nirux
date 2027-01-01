@@ -74,8 +74,8 @@ enum PRFollowUp {
         let at: TimeInterval
         /// Of feedback, the items it is about.
         var items: [String] = []
-        /// When the user took it: a prompt of theirs went into its agent.
-        /// It still holds; the row stops asking.
+        /// When the user took it: a prompt of theirs went into its agent, or
+        /// they dismissed it. It still holds; the row stops asking.
         var seenAt: TimeInterval?
     }
 

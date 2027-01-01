@@ -30,6 +30,21 @@ extension UIFlowHarness {
         return Lead(space: space, workspace: workspace, agentUUID: try XCTUnwrap(workspace.columns.first?.agentUUID))
     }
 
+    /// A task of the Lead's, on screen, its agent not started.
+    func addTask(_ title: String, of lead: Lead) throws -> (workspace: WorkspaceState, mission: Mission) {
+        let id = UUID().uuidString
+        let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+            id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+            childWorkspaceID: id, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
+            branch: "feat/export", reportsToLead: true
+        ), enabled: true))
+        shell.addWorkspace(
+            title: title, cwd: repo, profileID: lead.space, workspaceID: id,
+            initialAgentUUID: mission.childAgentUUID, missionID: mission.id, reportsToLead: true
+        )
+        return (try XCTUnwrap(shell.workspaces.first { $0.id == id }), mission)
+    }
+
     func callResidentMCPTool(
         _ name: String, _ arguments: [String: Any], from workspace: WorkspaceState, agentUUID: String, thread: String, by agent: CodingAgent = .codex
     ) throws -> (text: String, isError: Bool) {
@@ -122,6 +137,57 @@ extension UIFlowHarness {
         file: StaticString = #filePath, line: UInt = #line
     ) throws -> (text: String, isError: Bool) {
         try callLeadTool(tool, arguments, from: lead.workspace, agentUUID: lead.agentUUID, timeout: timeout, file: file, line: line)
+    }
+}
+
+extension XCTestCase {
+    /// A question from `mission`'s agent, as its `ask` records it.
+    @MainActor func ask(
+        _ text: String, from mission: Mission, kind: MissionEvent.QuestionKind? = nil, recommending recommendation: String? = nil
+    ) throws -> MissionEvent {
+        var question = MissionEvent(
+            id: UUID().uuidString, missionID: mission.id,
+            childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
+            kind: .question, message: text, timestamp: Date().timeIntervalSince1970
+        )
+        question.questionKind = kind
+        question.recommendation = recommendation
+        guard case .accepted = MissionStore.shared.process(question, enabled: false) else {
+            XCTFail("the Lead's task asks with handoffs off")
+            return question
+        }
+        return question
+    }
+
+    /// Clicks the question row on `task`'s card, as the user does: the
+    /// popover it opens.
+    @MainActor func openReply(
+        to task: WorkspaceState, in harness: UIFlowHarness, file: StaticString = #filePath, line: UInt = #line
+    ) throws -> (popover: NSPopover, controller: MissionReplyViewController) {
+        let shell = harness.shell
+        let sidebar = shell.sidebar
+        shell.updateSidebar()
+        sidebar.layoutSubtreeIfNeeded()
+        let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }, file: file, line: line)
+        let url = SidebarView.missionQuestionActionURL(workspaceIndex: index, columnIndex: 0)
+        let row = try XCTUnwrap(sidebar.hitAreas.first { area in
+            guard case .link(let link, _) = area.region else { return false }
+            return link == url
+        }, "the question's row", file: file, line: line)
+        sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: sidebar.contentDocumentView.convert(NSPoint(x: row.frame.midX, y: row.frame.midY), to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
+        ), file: file, line: line))
+        let popover = try XCTUnwrap(shell.missionReplyPopover, "the popover", file: file, line: line)
+        let controller = try XCTUnwrap(popover.contentViewController as? MissionReplyViewController, file: file, line: line)
+        XCTAssertTrue(popover.isShown, file: file, line: line)
+        XCTAssertEqual(controller.replyView?.string, "", file: file, line: line)
+        XCTAssertTrue(harness.window.firstResponder === controller.replyView, "the main window's keys go to the field", file: file, line: line)
+        // Esc closes it at once, without waiting on an animation.
+        popover.animates = false
+        return (popover, controller)
     }
 }
 

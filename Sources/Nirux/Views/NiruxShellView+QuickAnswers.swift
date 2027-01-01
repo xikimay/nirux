@@ -75,7 +75,7 @@ extension NiruxShellView {
     func answerFromCard(_ answer: SidebarTurnAnswer, to question: SidebarTurnQuestion, button: NSView?) {
         // Not an answer: no agent to type into.
         guard answer != .dismiss else {
-            return dismissTurnQuestion(columnID: question.columnID, askedAt: question.turnEndedAt)
+            return dismiss(.turnQuestion(columnID: question.columnID, askedAt: question.turnEndedAt))
         }
         guard let place = liveColumn(where: { $0.id == question.columnID }), let agentUUID = place.column.agentUUID
         else { return NSSound.beep() }
@@ -86,29 +86,6 @@ extension NiruxShellView {
             refuseQuickAnswer(in: place.workspace, columnIndex: place.columnIndex)
         }
         updateSidebar()
-    }
-
-    /// Dismiss on a question's card, "Dismiss Question" in its row's menu:
-    /// the question asked at `askedAt` in that column is put aside,
-    /// unanswered (`AgentStatusMachine.dismissQuestion`); a later one
-    /// stays. The user dealt with the row: it leaves the catch-up card, and
-    /// the turn end its workspace kept for a user away is seen.
-    func dismissTurnQuestion(columnID: UUID, askedAt: TimeInterval) {
-        defer { updateSidebar() }
-        guard let place = liveColumn(where: { $0.id == columnID }),
-              place.column.pty?.dismissAgentQuestion(askedAt: askedAt) == true
-        else { return }
-        if let index = workspaces.firstIndex(where: { $0 === place.workspace }) { noteCatchUpTaskAnswered(workspaceIndex: index) }
-        if place.workspace.notification == .finished { place.workspace.notification = nil }
-    }
-
-    /// An archived task asks nothing: the questions its agents' turns
-    /// ended on are put aside, or its row would stay listed, amber, in the
-    /// folded Archived list; and the turn end kept for a user away is
-    /// seen, as when one is dismissed from its row.
-    func dismissTurnQuestions(in workspace: WorkspaceState) {
-        let dismissed = workspace.columns.filter { $0.pty?.dismissAgentQuestion() == true }
-        if !dismissed.isEmpty, workspace.notification == .finished { workspace.notification = nil }
     }
 
     private func showTurnReplyPopover(

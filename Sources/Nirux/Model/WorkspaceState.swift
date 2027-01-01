@@ -209,6 +209,8 @@ final class WorkspaceState {
     /// columns doesn't pass the role on.
     var leadAgentUUID: String?
     var leadOptionsCache: (options: LeadLaunchOptions, readAt: TimeInterval)?
+    /// The running Lead and the newer options the user leaves it without, until they change again.
+    var dismissedLeadOptions: (agent: ProcessInstance, options: LeadLaunchOptions)?
     var mustVerifyMissionFolder = false
     static let legacyMissionCloseNotice = "Folder and branch kept because this Mission was saved before Nirux kept task folders."
 
@@ -980,7 +982,7 @@ extension WorkspaceState {
         // A prompt the user typed since retires its question (`onUserPrompt`):
         // its transcript line may be unread yet.
         col.pty?.readTranscriptPrompts()
-        return MissionStore.shared.waitingQuestion(childWorkspaceID: id, childAgentUUID: uuid) != nil
+        return MissionStore.shared.isAsking(childWorkspaceID: id, childAgentUUID: uuid)
             || MissionStore.shared.pendingAnswer(childWorkspaceID: id, childAgentUUID: uuid) != nil
     }
 

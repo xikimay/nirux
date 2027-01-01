@@ -5,6 +5,8 @@ extension TaskThread {
         let asked: Event
         let handoff: Event?
         let answer: Event?
+        /// When the user put it aside, unanswered.
+        let dismissedAt: TimeInterval?
         let retiredAt: TimeInterval?
 
         var isOpen: Bool { answer == nil && retiredAt == nil }
@@ -14,6 +16,7 @@ extension TaskThread {
     static func questions(in ordered: [Event]) -> [Question] {
         var answers: [String: Event] = [:]
         var handoffs: [String: Event] = [:]
+        var dismissals: [String: TimeInterval] = [:]
         var retirements: [String: TimeInterval] = [:]
         var completions: [String: TimeInterval] = [:]
         var close: TimeInterval?
@@ -27,12 +30,16 @@ extension TaskThread {
                 if let id = event.ref { answers[id] = event }
             case .handedToUser:
                 if let id = event.ref { handoffs[id] = event }
+            case .questionDismissed:
+                if let id = event.ref { dismissals[id] = event.time }
             case .questionRetired:
                 if let id = event.ref { retirements[id] = event.time }
             case .question:
                 let id = event.ref ?? ""
                 let end = [retirements[id], event.missionID.flatMap { completions[$0] }, close].compactMap { $0 }.min()
-                questions.append(Question(asked: event, handoff: handoffs[id], answer: answers[id], retiredAt: end))
+                questions.append(Question(
+                    asked: event, handoff: handoffs[id], answer: answers[id], dismissedAt: dismissals[id], retiredAt: end
+                ))
             default: break
             }
         }
@@ -97,7 +104,7 @@ extension TaskThread {
         let questions = questions(in: events)
         for question in questions.filter(\.isOpen).suffix(3) {
             let owner = question.handoff == nil ? question.asked.recipient?.rawValue : "user"
-            let who = owner.map { " (\(quote($0, 15)))" } ?? ""
+            let who = question.dismissedAt != nil ? " (dismissed by the user)" : owner.map { " (\(quote($0, 15)))" } ?? ""
             let recommendation = question.asked.note.map { " · recommendation: " + quote($0, 100) } ?? ""
             lines.append("Open" + who + " · " + quote(question.asked.text ?? "Question") + recommendation)
         }

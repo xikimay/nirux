@@ -140,6 +140,63 @@ final class SquadFlowTests: XCTestCase {
         }
     }
 
+    /// Put aside from its row, a question waits unanswered in the thread, also after a relaunch; a talk left at its limit stays on pause.
+    func testWhatASquadWaitsForIsPutAside() throws {
+        try UIFlowHarness.run { harness in
+            let (squad, lead, _) = try openSquad(harness)
+            let shell = harness.shell
+            @MainActor func asks() throws -> Bool {
+                let row = try info(of: squad, harness)
+                XCTAssertEqual(shell.requestsState.requests.contains { $0.taskID == squad.id }, row.rowSummary.mark == .needsYou)
+                return row.rowSummary.mark == .needsYou
+            }
+            @MainActor func dismiss() throws {
+                let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === squad })
+                harness.perform([SidebarView.dismissQuestionTitle], in: shell.sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: nil))
+            }
+            XCTAssertFalse(try say("Can I publish the cart?", to: "user", from: "Maker", in: squad, harness).isError)
+            XCTAssertTrue(try asks())
+            try dismiss()
+            XCTAssertFalse(try asks())
+            XCTAssertEqual(squad.squad?.openQuestion?.text, "Can I publish the cart?")
+            let saved = try XCTUnwrap(shell.persistedState().workspaces.first { $0.id == squad.id }?.squad)
+            XCTAssertTrue(try JSONDecoder().decode(Squad.self, from: JSONEncoder().encode(saved)).isQuestionDismissed)
+
+            XCTAssertFalse(try say("Which currency?", to: "user", from: "Critic", in: squad, harness).isError)
+            XCTAssertTrue(try asks(), "a new question asks")
+            let currency = try XCTUnwrap(shell.squadQuestion(in: squad)?.question.questionID)
+            try dismiss()
+            for _ in 0..<Squad.longestTalk { XCTAssertFalse(try say("Look.", to: "Critic", from: "Maker", in: squad, harness).isError) }
+            XCTAssertTrue(try asks(), "may they go on?")
+            XCTAssertNotNil(shell.squadWait(currency), "a reply to it still goes")
+            try dismiss()
+            XCTAssertFalse(try asks())
+            XCTAssertEqual(squad.squad?.isPaused, true)
+
+            shell.focusWorkspace(id: squad.id)
+            let thread = try XCTUnwrap(squad.thread)
+            harness.waitUntil("Go On in the thread, beside the question put aside") {
+                thread.layoutSubtreeIfNeeded()
+                return UIFlowHarness.button(titled: "Go On", in: thread)?.isHidden == false
+            }
+            try XCTUnwrap(UIFlowHarness.button(titled: "Go On", in: thread)).performClick(nil)
+            XCTAssertEqual(squad.squad?.isHeld, false)
+            thread.field.stringValue = "2 of them"
+            try XCTUnwrap(UIFlowHarness.button(titled: "Reply", in: thread)).performClick(nil)
+            XCTAssertEqual(thread.field.stringValue, "@Critic: 2 of them")
+            XCTAssertEqual(shell.answerSquad(currency, reply: "Euros."), true)
+            XCTAssertEqual(squad.squad?.messages.last?.to, .member("Critic"))
+            XCTAssertNil(squad.squad?.openQuestion)
+
+            shell.focusWorkspace(id: lead.workspace.id)
+            XCTAssertFalse(try say("Ship it?", to: "user", from: "Maker", in: squad, harness).isError)
+            for _ in 0..<Squad.longestTalk { XCTAssertFalse(try say("Look.", to: "Critic", from: "Maker", in: squad, harness).isError) }
+            XCTAssertTrue(try asks())
+            shell.handleWorkspaceSidebarAction(.markInactive, workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === squad }))
+            XCTAssertFalse(try asks(), "archived, it asks neither its question nor the word to go on")
+        }
+    }
+
     /// ⌘← from the first terminal goes to the thread, ⌘→ back; what is typed goes there.
     func testTheKeyboardGoesFromTheThreadToTheRow() throws {
         try UIFlowHarness.run { harness in

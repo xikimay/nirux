@@ -148,7 +148,7 @@ enum SidebarExpandedMetrics {
     static func turnQuestionBlockHeight(for question: SidebarTurnQuestion, width: CGFloat) -> CGFloat {
         let choices = SidebarQuestionText.choices(question.choices).height(width: width)
         return (choices > 0 ? choices + questionGap : 0) + SidebarQuestionText.questionHeight(question.text, width: width)
-            + actionRowGap + SidebarTurnQuestionBlockRenderer.buttonsHeight(question, width: width)
+            + actionRowGap + SidebarTurnQuestionBlockRenderer.buttons(question).height(width: width)
     }
 
     /// A dialog's question, and each of its options: as long as its hook

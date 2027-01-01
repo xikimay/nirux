@@ -382,6 +382,41 @@ final class LeadRestartFlowTests: XCTestCase {
         }
     }
 
+    /// Dismissed, the notice stays away until the options change again; the menu keeps the relaunch.
+    func testOlderOptionsArePutAsideUntilTheyChange() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
+            shell.relayout(animated: false)
+            let lead = try harness.makeLead()
+            let claude = AgentStandIn()
+            defer { claude.remove() }
+            let settings = try XCTUnwrap(ClaudeSpaceSettings.fileURL(spaceID: lead.space))
+            let flags = NiruxMCPServer.claudeArguments(executable: "/test/Nirux") + ["--settings=" + settings.path]
+            _ = try run(claude.command(arguments: flags), in: XCTUnwrap(lead.workspace.leadTerminal), harness: harness)
+            @MainActor func offersRelaunch() -> Bool {
+                shell.updateSidebar()
+                return shell.sidebar.hitAreas.contains { $0.offer?.action == .recoverLead(.olderOptions) }
+            }
+            @MainActor func menu() throws -> NSMenu {
+                let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === lead.workspace })
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: nil)
+            }
+            XCTAssertFalse(offersRelaunch())
+            shell.setClaudeSafety(.sandbox, on: true, spaceID: lead.space)
+            XCTAssertTrue(offersRelaunch())
+            lead.workspace.notification = .finished
+            harness.perform([SidebarView.dismissRelaunchTitle], in: try menu())
+            XCTAssertFalse(offersRelaunch())
+            XCTAssertEqual(lead.workspace.notification, .finished, "its result is still unread")
+            XCTAssertNil(try menu().item(withTitle: SidebarView.dismissRelaunchTitle))
+            XCTAssertNotNil(try menu().item(withTitle: "Relaunch with New Options…"))
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.claudeLaunchMode = .manual }
+            XCTAssertTrue(offersRelaunch(), "other options")
+        }
+    }
+
     func testRelaunchFromTheLeadRowResumesItsConversation() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

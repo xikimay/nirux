@@ -554,7 +554,10 @@ extension NiruxShellView {
     /// a line of its own; "" for neither.
     private func taskListOpenLine(_ mission: Mission, of task: WorkspaceState, store: MissionStore) -> String {
         if let question = store.waitingQuestion(childWorkspaceID: task.id, childAgentUUID: mission.childAgentUUID)?.event {
-            let holder = question.handedToUserBecause == nil ? "asks you" : "asks the user (you handed it over)"
+            let isHanded = question.handedToUserBecause != nil
+            let notes = [isHanded ? "you handed it over" : nil, question.dismissedAt == nil ? nil : "the user put it aside, unanswered"]
+                .compactMap(\.self).joined(separator: "; ")
+            let holder = (isHanded ? "asks the user" : "asks you") + (notes.isEmpty ? "" : " (\(notes))")
             return "\n  \(holder), question \(question.id): \(MissionPromptText.listed(question.message, limit: Self.listedMessageLength))"
                 + (MissionPromptText.blockLine(of: question, accept: nil).map { "\n  " + $0 } ?? "")
         }
@@ -1019,6 +1022,10 @@ extension NiruxShellView {
     func handQuestionToUser(of workspace: WorkspaceState, in mission: Mission, because why: String, answer: @escaping LeadAnswer) {
         guard let question = mission.waitingQuestion else {
             return answer("“\(workspace.title)” has no question waiting: ask the user here, in this conversation.", true)
+        }
+        guard question.dismissedAt == nil else {
+            return answer("The user already put “\(workspace.title)”’s question aside, unanswered: their row won’t ask it again. "
+                + "Answer it yourself with reply, or ask the user here, in this conversation.", true)
         }
         guard MissionStore.shared.handToUser(questionID: question.id, because: why) != nil else {
             return answer("Nirux couldn’t hand the question over: try again.", true)

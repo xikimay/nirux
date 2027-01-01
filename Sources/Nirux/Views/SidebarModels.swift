@@ -255,12 +255,22 @@ struct SidebarMissionQuestion: Hashable {
     /// sits at its first one.
     /// `parentTitle` then names who answered ("you" for the user).
     var isAnswered = false
+    /// The user put it aside unanswered: it waits on nobody in particular (`handOff` is nil), and they can still answer it.
+    var isDismissed = false
+    /// Its child ended a turn since the user put it aside.
+    var hasMovedOn = false
     /// When the child asked (epoch seconds): its place in ⌘J's queue and
     /// the inbox once handed to the user.
     var askedAt: TimeInterval = 0
     func waitAge(now: Date = Date()) -> String? {
         guard askedAt > 0, handOff == nil, !isAnswered else { return nil }
         return SidebarView.cardAge(since: askedAt, now: now)
+    }
+
+    /// Its child ended its turn to wait for this one's answer, which is no news of its own. Once put aside, a question the turn ends on is another.
+    func silences(_ reason: AgentAttentionReason) -> Bool {
+        guard handOff == nil, reason.isTurnEnd, !hasMovedOn else { return false }
+        return !isDismissed || reason == .turnFinished
     }
 
     /// What blocks the child, and the answer it recommends (what it needs,
@@ -315,6 +325,7 @@ struct SidebarMissionQuestion: Hashable {
 
     /// The popover's line under the question.
     var explanation: String {
+        if isDismissed { return "You dismissed this question. Nobody has answered it yet." }
         switch handOff {
         case .parentClosed: return "“\(parentTitle)” closed. Answer here."
         case .parentUnavailable: return "“\(parentTitle)” has no supported agent running. Answer here."
@@ -549,6 +560,8 @@ struct WorkspaceInfo: Hashable {
     /// what a finished turn says beside its check.
     var turnStatusLine: String?
     var leadLaunchIssue: LeadLaunchIssue?
+    /// The user leaves the Lead on its older options: only its menu offers the relaunch.
+    var keepsOlderLeadOptions = false
     var offersAntigravityRelaunch = false
     /// The Lead's row: what waits there for the user.
     var leadReview = LeadReview()
@@ -722,8 +735,8 @@ enum SidebarHitRegion {
     case talkChoice(workspaceIndex: Int, questionID: String, allows: Bool)
     /// Yes, No or Reply… under the question a Claude turn ended on.
     case turnAnswer(workspaceIndex: Int, columnIndex: Int, question: SidebarTurnQuestion, answer: SidebarTurnAnswer)
-    /// Reply… or Accept under a Mission question's recommendation.
-    case missionAnswer(workspaceIndex: Int, columnIndex: Int, questionID: String, accepts: Bool)
+    /// Reply…, Accept or Dismiss under a Mission question.
+    case missionAnswer(workspaceIndex: Int, columnIndex: Int, questionID: String, answer: SidebarMissionAnswer)
     /// The rest of an Allow / Deny block: clicks there do nothing
     /// (a press meant for a button that just moved must not reach the card
     /// below).
@@ -844,10 +857,9 @@ enum SidebarHoverTarget: Hashable {
         "turn-answer|\(question.columnID.uuidString)|\(question.turnEndedAt)|\(answer.rawValue)"
     }
 
-    /// Key of a Mission question's Reply… or Accept button: its question,
-    /// wherever the card moves.
-    static func missionAnswerButtonKey(questionID: String, accepts: Bool) -> String {
-        "mission-answer|\(questionID)|\(accepts ? "accept" : "reply")"
+    /// Key of a Mission question's button: its question, wherever the card moves.
+    static func missionAnswerButtonKey(questionID: String, answer: SidebarMissionAnswer) -> String {
+        "mission-answer|\(questionID)|\(answer.rawValue)"
     }
 }
 
@@ -879,6 +891,11 @@ enum SidebarTurnAnswer: String, Hashable {
         case .reply, .dismiss: return nil
         }
     }
+}
+
+/// A button under a Mission question: Accept sends its recommendation as the user's answer.
+enum SidebarMissionAnswer: String, Hashable {
+    case reply, accept, dismiss
 }
 
 /// What the sidebar's navigator rows say (docs/design/glass-interface.md,

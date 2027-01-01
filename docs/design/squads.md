@@ -31,7 +31,7 @@ An agent added later reads the same handover file, and its first mail takes alon
 
 ## The user's place
 
-- **One question at a time for the squad.** The next one is refused until it is answered. It uses the Missions' question to the user: the amber row, ⌘J, the notification, the reply popover. Going to it brings the thread up, unless a dialog waits in that agent's terminal.
+- **One question at a time for the squad.** The next one is refused until it is answered. It uses the Missions' question to the user: the amber row, ⌘J, the notification, the reply popover. Going to it brings the thread up, unless a dialog waits in that agent's terminal. Dismissed, it stays open until the next one, which it no longer holds back, and only words to its asker answer it: a “yes” to all of them is not the yes to publish that one asked for, and the mail says so.
 - **20 messages without the user** stop the delivery, not the agents: they may finish what they do and say it, and the thread shows it. What was on its way waits too. The user writes, in the thread or in an agent's terminal, or presses Go On. Pause does the same at once.
 - **A turn's end is no news.** It neither marks the row done nor notifies, and no model writes a status line for it: the row tells the last message.
 

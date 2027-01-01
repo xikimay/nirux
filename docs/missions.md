@@ -17,9 +17,11 @@ The question comes to you instead when:
 - the parent read the question and ended its turn without answering;
 - nobody answered within the time set by **Settings › Agents › Flag unanswered requests after** (10 minutes by default; an hour when it is set to Never).
 
-The row then turns amber and reads `Needs you ·` followed by the question, on up to four lines. The Dock icon counts it, and a notification goes out while Nirux is in the background. The question stays with you until someone answers it or Nirux types it into the parent's prompt.
+The row then turns amber and reads `Needs you ·` followed by the question, on up to four lines. The Dock icon counts it, and a notification goes out while Nirux is in the background. The question stays with you until someone answers it, you dismiss it, or Nirux types it into the parent's prompt.
 
 Click the line, grey or amber, to read the whole question and answer it in a popover (`Cmd+Return` sends). Your answer reaches the child the way the parent's would.
+
+**Dismiss**, beside **Reply…** and as **Dismiss Question** in the row's menu, puts the question aside without answering it. The row and the count at the top stop asking, also after a relaunch, and only a new question from the child asks again. Neither the child nor the parent is told: the child still waits, the parent can still answer, and its `list_tasks` says you put the question aside. To answer it later, select the row and click `Dismissed · …`, or reply from the task's thread, which keeps it when a newer question takes the row.
 
 A question can tell its parent what blocks the child, and what it recommends:
 
@@ -29,7 +31,7 @@ A question can tell its parent what blocks the child, and what it recommends:
 
 The parent reads both under the question and can send the recommendation as its answer in one step. An access question has none to accept: the parent hands it to you, unless it can say what to do instead.
 
-When such a question comes to you, its row shows the recommendation under the question, with **Reply…** and **Accept**, which sends it as your answer (a recommendation too long to show whole there is accepted from the popover). The popover shows the kind over the question and the recommendation in a box with **Accept**, which stays off while you type an answer of your own. For an access question, the row and the box say what the child needs and where, with nothing to accept: answer in the field. When you answer a question its parent saw (typed into its prompt, or handed to you), the parent's Claude Code session that saw it hears your answer too; one started since doesn't.
+When such a question comes to you, its row shows the recommendation under the question, with **Dismiss**, **Reply…** and **Accept**, which sends it as your answer (a recommendation too long to show whole there is accepted from the popover). The popover shows the kind over the question and the recommendation in a box with **Accept**, which stays off while you type an answer of your own. For an access question, the row and the box say what the child needs and where, with nothing to accept: answer in the field. When you answer a question its parent saw (typed into its prompt, or handed to you), the parent's Claude Code session that saw it hears your answer too; one started since doesn't.
 
 Answers stay with the task. When its Claude Code agent starts a new conversation (a restart that couldn't resume, `/clear`) or compacts the one it has, Nirux gives it back the questions it asked since it last reported, the last ten: each answer it received (a long one cut; an access one isn't repeated, the agent uses it where it put it), "answered" when Nirux will type the answer into its prompt, else "still open", then the last three messages it was given since, which may change an answer. A `claude -p` the agent runs gets none, nor a Mission Nirux no longer carries (Mission handoffs turned off). The parent's `list_tasks` shows a task's last three answers, saying when the user gave one or accepted its recommendation; an access answer isn't repeated there.
 

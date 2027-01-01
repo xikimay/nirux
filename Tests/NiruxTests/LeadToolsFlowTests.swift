@@ -291,24 +291,6 @@ final class LeadToolsFlowTests: XCTestCase {
         }
     }
 
-    /// A question from `task`'s agent, as its `ask` records it.
-    private func ask(
-        _ text: String, from mission: Mission, kind: MissionEvent.QuestionKind? = nil, recommending recommendation: String? = nil
-    ) throws -> MissionEvent {
-        var question = MissionEvent(
-            id: UUID().uuidString, missionID: mission.id,
-            childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
-            kind: .question, message: text, timestamp: Date().timeIntervalSince1970
-        )
-        question.questionKind = kind
-        question.recommendation = recommendation
-        guard case .accepted = MissionStore.shared.process(question, enabled: false) else {
-            XCTFail("the Lead's task asks with handoffs off")
-            return question
-        }
-        return question
-    }
-
     /// A task's Mission parent is the column the Lead's Claude talks in:
     /// a `claude -p` run in front of an earlier terminal isn't it.
     func testTheLeadsMissionParentSkipsAHeadlessClaude() throws {
@@ -519,17 +501,7 @@ final class LeadToolsFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let lead = try makeLead(harness)
-            let workspaceID = UUID().uuidString
-            let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
-                id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
-                childWorkspaceID: workspaceID, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
-                branch: "feat/export", reportsToLead: true
-            ), enabled: true))
-            shell.addWorkspace(
-                title: "Export CSV", cwd: harness.repo, profileID: lead.space, workspaceID: workspaceID,
-                initialAgentUUID: mission.childAgentUUID, missionID: mission.id, reportsToLead: true
-            )
-            let task = try XCTUnwrap(shell.workspaces.first { $0.id == workspaceID })
+            let (task, mission) = try harness.addTask("Export CSV", of: lead)
             XCTAssertTrue(shell.activeWorkspace === task)
             if !shell.isSidebarExpanded { harness.runPaletteCommand("Show/Hide Sidebar") }
             harness.waitUntil("the sidebar to expand") { shell.sidebar.isExpanded }
@@ -958,37 +930,6 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertNil(lead.typedAt(question))
             XCTAssertEqual(lead.shell.pendingLeadNotices.count, 1)
         }
-    }
-
-    /// Clicks the question row on `task`'s card, as the user does: the
-    /// popover it opens.
-    private func openReply(
-        to task: WorkspaceState, in harness: UIFlowHarness, file: StaticString = #filePath, line: UInt = #line
-    ) throws -> (popover: NSPopover, controller: MissionReplyViewController) {
-        let shell = harness.shell
-        let sidebar = shell.sidebar
-        shell.updateSidebar()
-        sidebar.layoutSubtreeIfNeeded()
-        let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }, file: file, line: line)
-        let url = SidebarView.missionQuestionActionURL(workspaceIndex: index, columnIndex: 0)
-        let row = try XCTUnwrap(sidebar.hitAreas.first { area in
-            guard case .link(let link, _) = area.region else { return false }
-            return link == url
-        }, "the question's row", file: file, line: line)
-        sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: sidebar.contentDocumentView.convert(NSPoint(x: row.frame.midX, y: row.frame.midY), to: nil),
-            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
-        ), file: file, line: line))
-        let popover = try XCTUnwrap(shell.missionReplyPopover, "the popover", file: file, line: line)
-        let controller = try XCTUnwrap(popover.contentViewController as? MissionReplyViewController, file: file, line: line)
-        XCTAssertTrue(popover.isShown, file: file, line: line)
-        XCTAssertEqual(controller.replyView?.string, "", file: file, line: line)
-        XCTAssertTrue(harness.window.firstResponder === controller.replyView, "the main window's keys go to the field", file: file, line: line)
-        // Esc closes it at once, without waiting on an animation.
-        popover.animates = false
-        return (popover, controller)
     }
 
     /// set_task_context keeps a task's next step and blocker, shown on its
