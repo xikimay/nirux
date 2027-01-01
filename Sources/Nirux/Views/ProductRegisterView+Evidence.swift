@@ -9,6 +9,7 @@ extension ProductRegisterView {
 
         /// Those the ledger keeps of each session.
         var past: [String: [AgentSessionRecord.PullRequest]] = [:]
+        var openedAt: Date?
         /// Far away while GitHub is asked.
         var next: Date = .distantPast
     }
@@ -68,9 +69,11 @@ extension ProductRegisterView {
         guard let shell, date >= lookUps.next, lookUps.next == .distantPast || shell.sideEffects.appIsActive() else { return }
         lookUps.past = shell.productHistory(in: space.id)
         let tasks = register.items.filter { !$0.isClosed }
-        let snapshot = observations
+        var snapshot = observations
+        if lookUps.openedAt == nil { lookUps.openedAt = date }
+        snapshot.openedAt = lookUps.openedAt
         lookUps.next = .distantFuture
-        shell.readProductEvidence(tasks, snapshot: snapshot) { [weak self] news in
+        shell.readProductEvidence(tasks, snapshot: snapshot, at: date) { [weak self] news in
             guard let self, self.shell?.productRegister === self else { return }
             lookUps.next = Date().addingTimeInterval(LookUps.interval)
             notePullRequests(news: news)
@@ -146,7 +149,8 @@ extension ProductRegisterView {
             if let sha = GitHub.objectID(noted.head) {
                 let commit = repository.appendingPathComponent("commit/\(sha)")
                 let short = String(sha.prefix(8))
-                link(noted.tests.isEmpty ? "\(short)  ·  No CI reported" : short, commit)
+                let empty = item.isClosed || item.checkDates[pull.url] != nil ? "No CI reported" : "CI not read yet"
+                link(noted.tests.isEmpty ? "\(short)  ·  \(empty)" : short, commit)
                 for test in noted.tests {
                     let target = test.run.map { repository.appendingPathComponent("actions/runs/\($0)") } ?? commit
                     link("\(test.result.rawValue.capitalized)  ·  \(test.name)", target)

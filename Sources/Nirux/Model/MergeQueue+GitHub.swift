@@ -756,6 +756,7 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     /// and run; more than one page of either fails closed.
     static let checksQuery = """
     query($owner: String!, $name: String!, $oid: GitObjectID!) {
+      rateLimit { remaining resetAt }
       repository(owner: $owner, name: $name) {
         object(oid: $oid) {
           ... on Commit {
