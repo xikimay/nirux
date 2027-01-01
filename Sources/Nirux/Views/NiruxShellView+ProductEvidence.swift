@@ -6,14 +6,14 @@ extension NiruxShellView {
     }
 
     func readProductEvidence(
-        _ tasks: [ProductTask], snapshot: ProductEvidence,
+        _ tasks: [ProductTask], snapshot: ProductEvidence, at date: Date,
         completion: @escaping @MainActor @Sendable (ProductEvidence.News) -> Void
     ) {
         if let changelogStore, tasks.contains(where: { task in
             task.pullRequests.contains { $0.isMerged && $0.build == nil && changelogStore.carries(pullRequestAt: $0.url) != nil }
         }) { changelogStore.refresh() }
-        Self.offMain({ [lookup = mergeWaitLookUp, check = productCheck] in
-            snapshot.read(tasks, lookup: lookup, check: check)
+        Self.offMain({ [lookup = productLookup, check = productCheck] in
+            snapshot.read(tasks, at: date, lookup: lookup, check: check)
         }, then: completion)
     }
 
@@ -35,7 +35,7 @@ extension NiruxShellView {
             let tasks = saved.items.filter { !$0.isClosed && !$0.sessions.isEmpty }
             guard !tasks.isEmpty, productReads.insert(space).inserted else { continue }
             let snapshot = ProductEvidence(live: productLive(in: space), past: productHistory(in: space))
-            readProductEvidence(tasks, snapshot: snapshot) { [weak self] news in
+            readProductEvidence(tasks, snapshot: snapshot, at: now) { [weak self] news in
                 guard let self else { return }
                 productReads.remove(space)
                 guard productRegister?.space.id != space, profiles.contains(where: { $0.id == space }) else { return }

@@ -14,7 +14,7 @@ import time
 
 WORLD = Path(__file__).resolve().parent.parent / "github" / "world.json"
 CHECK_STATES = {"success": ("COMPLETED", "SUCCESS", "CLEAN"), "failure": ("COMPLETED", "FAILURE", "UNSTABLE"),
-                "pending": ("IN_PROGRESS", "", "BLOCKED")}
+                "pending": ("IN_PROGRESS", "", "BLOCKED"), "none": ("", "", "CLEAN")}
 
 
 class Refusal(Exception):
@@ -67,7 +67,7 @@ def fields(world, pull):
         "headRefName": pull["headRefName"], "headRefOid": pull["headRefOid"], "baseRefName": pull.get("baseRefName", "main"),
         "baseRefOid": world.get("mainTip", ""), "headRepositoryOwner": {"login": owner}, "headRepository": {"name": name},
         "isDraft": pull.get("isDraft", False), "mergeable": "MERGEABLE", "mergeStateStatus": merge_state, "reviewDecision": "",
-        "autoMergeRequest": None, "statusCheckRollup": [check], "additions": 1, "deletions": 0, "changedFiles": 1,
+        "autoMergeRequest": None, "statusCheckRollup": [check] if status else [], "additions": 1, "deletions": 0, "changedFiles": 1,
         "createdAt": pull["createdAt"], "mergedAt": pull.get("mergedAt"), "closedAt": pull.get("closedAt"), "mergeCommit": None,
         "commits": [], "reviews": [],
     }
@@ -93,6 +93,30 @@ def positional(args, index):
     return args[index] if len(args) > index and not args[index].startswith("-") else None
 
 
+def product_evidence(world, values):
+    query = values.get("query", "")
+    repository = f"{values.get('owner')}/{values.get('name')}"
+    if "rateLimit" not in query or repository.lower() != world["repository"].lower():
+        raise Refusal("fake gh: this GraphQL query isn't faked in a canary run")
+    if "pullRequest(number:" in query:
+        pull = find(world, values.get("number"))
+        result = {"pullRequest": shown(world, pull, "number,state,url,mergedAt,headRefOid")}
+    elif "checkSuites(" in query:
+        pull = next((p for p in world["pullRequests"] if p["headRefOid"] == values.get("oid")), None)
+        if pull is None:
+            raise Refusal("fake gh: unknown commit")
+        status, conclusion, _ = CHECK_STATES[pull.get("checks", "success")]
+        job = {"databaseId": 1, "name": "test", "status": status, "conclusion": conclusion or None}
+        page = {"hasNextPage": False}
+        suite = {"app": {"slug": "github-actions"}, "checkRuns": {"pageInfo": page, "nodes": [job]},
+                 "workflowRun": {"databaseId": pull["number"], "workflow": {"databaseId": 1, "name": "Tests"}}}
+        result = {"object": {"checkSuites": {"pageInfo": page, "nodes": [suite] if status else []}, "status": None}}
+    else:
+        raise Refusal("fake gh: this GraphQL query isn't faked in a canary run")
+    reset = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+    return {"data": {"repository": result, "rateLimit": {"remaining": 4999, "resetAt": reset}}}
+
+
 def answer(world, args):
     """(stdout, changed) for one gh command line; Refusal for what it doesn't serve."""
     command = args[:2]
@@ -115,6 +139,8 @@ def answer(world, args):
         return "[]", False
     if command == ["run", "rerun"]:
         return "", False
+    if command == ["api", "graphql"]:
+        return json.dumps(product_evidence(world, field_values(args))), False
     if args[:1] == ["api"] and option(args, "--method") == "PATCH":
         path = next((a for a in args[1:] if "/pulls/" in a), None)
         values = field_values(args)

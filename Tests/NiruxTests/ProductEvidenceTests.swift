@@ -112,7 +112,7 @@ final class ProductEvidenceTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let gitHub = GitHubStandIn()
-            shell.mergeWaitLookUp = gitHub.answer
+            shell.productLookup = gitHub.answer
             shell.sideEffects.appIsActive = { true }
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let date = Date(timeIntervalSinceNow: -600)
@@ -151,7 +151,7 @@ final class ProductEvidenceTests: XCTestCase {
             let shell = harness.shell
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             let gitHub = GitHubStandIn()
-            shell.mergeWaitLookUp = gitHub.answer
+            shell.productLookup = gitHub.answer
             shell.sideEffects.appIsActive = { true }
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let id = try checked(store, at: Date(timeIntervalSinceNow: -600))
@@ -181,7 +181,7 @@ final class ProductEvidenceTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let gitHub = GitHubStandIn()
-            shell.mergeWaitLookUp = gitHub.answer
+            shell.productLookup = gitHub.answer
             shell.sideEffects.appIsActive = { true }
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let date = Date(timeIntervalSinceNow: -600)
@@ -220,7 +220,7 @@ final class ProductEvidenceTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let gitHub = GitHubStandIn()
-            shell.mergeWaitLookUp = gitHub.answer
+            shell.productLookup = gitHub.answer
             let cache = FileManager.default.temporaryDirectory.appendingPathComponent("changelog-\(UUID().uuidString).json")
             defer { try? FileManager.default.removeItem(at: cache) }
             let published = try JSONEncoder().encode(Changelog(entries: [
@@ -254,7 +254,7 @@ final class ProductEvidenceTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let gitHub = GitHubStandIn()
-            shell.mergeWaitLookUp = gitHub.answer
+            shell.productLookup = gitHub.answer
             shell.sideEffects.appIsActive = { true }
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             _ = try checked(store, at: Date(timeIntervalSinceNow: -600))
@@ -367,6 +367,106 @@ final class ProductEvidenceTests: XCTestCase {
         }
     }
 
+    func testOnlyAReadCanReportNoCI() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            let id = try checked(store, at: Date())
+            let head = String(repeating: "a", count: 40)
+            try store.update { try $0.settle(id, [.init(number: 7, url: Self.url(7), state: .merged, head: head)], at: Date()) }
+            shell.sideEffects.appIsActive = { true }
+            shell.productCheck = { _, _ in nil }
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            @MainActor func shows(_ word: String) -> Bool {
+                UIFlowHarness.button(titled: "aaaaaaaa  ·  \(word)", in: view.inspector) != nil
+            }
+            harness.waitUntil("Product has no answer") { view.lookUps.next < .distantFuture && shows("CI not read yet") }
+            shell.productCheck = { _, _ in [] }
+            view.lookUpPullRequests(at: view.lookUps.next)
+            harness.waitUntil("the empty answer is shown") { shows("No CI reported") }
+            XCTAssertNotNil(try store.load().item(id)?.checkDates[Self.url(7)])
+        }
+    }
+
+    func testClosedTasksFromOlderJournalsKeepTheNoCILabel() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            let id = try checked(store, at: Date())
+            let head = String(repeating: "a", count: 40)
+            try store.update {
+                try $0.settle(id, [.init(number: 7, url: Self.url(7), state: .merged, head: head, tests: [])], at: Date())
+                try $0.record(.dropped(why: "Superseded"), on: id, at: Date())
+            }
+            shell.productCheck = { _, _ in
+                XCTFail("Closed tasks are not polled")
+                return nil
+            }
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            harness.waitUntil("closed task shown") {
+                view.lookUps.next < .distantFuture && UIFlowHarness.button(titled: "aaaaaaaa  ·  No CI reported", in: view.inspector) != nil
+            }
+        }
+    }
+
+    func testAnHourInFrontWithNoCI() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            let start = Date(), id = UUID()
+            try store.update { register in
+                try register.add(.init(title: "Offline"), id: id, at: start)
+                try register.started(.init(id: "mac", title: "Mac"), on: id, at: start)
+                for n in 1...120 {
+                    let head = String(format: "%040x", n)
+                    try register.settle(id, [.init(number: n, url: Self.url(n), state: .merged,
+                                                   mergedAt: start, head: head, tests: [])], at: start)
+                }
+            }
+            let github = GitHubStandIn()
+            shell.sideEffects.appIsActive = { true }
+            shell.productLookup = { _ in
+                XCTFail("Already merged")
+                return .success(nil)
+            }
+            shell.productCheck = { url, _ in
+                _ = github.answer(url)
+                return []
+            }
+            shell.nextProductRead = start
+            for minute in 0..<60 {
+                shell.refreshProductEvidence(at: start.addingTimeInterval(Double(minute) * 60))
+                harness.waitUntil("Product read completed") { shell.productReads.isEmpty }
+            }
+            XCTAssertEqual(Set(github.asked).count, 120)
+            XCTAssertEqual(github.asked.count, 360)
+            shell.refreshProductEvidence(at: start.addingTimeInterval(3600))
+            harness.waitUntil("Product read completed") { shell.productReads.isEmpty }
+            XCTAssertEqual(github.asked.count, 360)
+        }
+    }
+
+    func testAStaleSessionCannotRestartChecksOrHideAMergedHead() throws {
+        let id = UUID(), start = Date(), head = String(repeating: "a", count: 40)
+        var register = ProductRegister()
+        try register.add(.init(title: "Replies"), id: id, at: start)
+        try register.started(.init(id: "mac", title: "Mac"), on: id, at: start)
+        try register.settle(id, [.init(number: 7, url: Self.url(7), state: .merged, head: head)], at: start)
+        var task = try XCTUnwrap(register.item(id))
+        var stale = info(7, .open)
+        stale.headRefOid = head
+        let date = start.addingTimeInterval(3600)
+        for session in [stale, info(7, .merged)] {
+            let snapshot = ProductEvidence(live: ["mac": session], past: [:])
+            let news = snapshot.read([task], at: date, lookup: { _ in .success(nil) }, check: { _, _ in [] })
+            XCTAssertEqual(news.tests(Self.url(7), head) != nil, task.checkDates.isEmpty)
+            task.settle(snapshot.pulls(task, changelog: nil, news: news), at: date)
+            XCTAssertEqual(task.checkDates[Self.url(7)], date)
+        }
+    }
+
     func testMergedCommitStopsPollingTerminalChecksWithoutInventingSuccess() throws {
         let id = UUID(), now = Date(), head = String(repeating: "a", count: 40)
         var register = ProductRegister()
@@ -384,7 +484,7 @@ final class ProductEvidenceTests: XCTestCase {
             XCTAssertFalse(task.isProven)
             XCTAssertEqual(task.pullRequests.first?.tests.map(\.result), [result])
             for snapshot in [live, archived] {
-                let news = snapshot.read([task], lookup: { _ in
+                let news = snapshot.read([task], at: now, lookup: { _ in
                     XCTFail("Already merged")
                     return .success(nil)
                 }, check: { _, _ in [] })
@@ -434,7 +534,7 @@ final class ProductEvidenceTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let gitHub = GitHubStandIn()
-            shell.mergeWaitLookUp = gitHub.answer
+            shell.productLookup = gitHub.answer
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let date = Date(timeIntervalSinceNow: -600)
             let id = try checked(store, at: date)

@@ -9,8 +9,10 @@ struct ProductEvidence: Sendable {
 
     var live: [String: PRInfo]
     var past: [String: [AgentSessionRecord.PullRequest]]
+    var openedAt: Date?
 
     struct News: Sendable {
+        var readAt: Date?
         var found: [String: MergeWait.LookedUp] = [:]
         var tested: [String: (sha: String, runs: Tests)] = [:]
 
@@ -18,17 +20,6 @@ struct ProductEvidence: Sendable {
             guard let head, let test = tested[url], test.sha == head else { return nil }
             return test.runs
         }
-    }
-
-    static func check(_ url: String, _ head: String) -> Tests? {
-        guard let pull = CIFailure.pullRequest(url: url), pull.repository.hasPrefix(GitHub.host + "/"),
-              let sha = GitHub.objectID(head) else { return nil }
-        let repository = String(pull.repository.dropFirst(GitHub.host.count + 1))
-        let call = GitHub.CLI.Call(GitHubCLIQueueClient.checksArguments(repository: repository, sha: sha))
-        guard let checks = try? GitHub.CLI.run(call).flatMap(\.result).flatMap({ MergeQueue.parseChecks($0, sha: sha) }).get() else {
-            return nil
-        }
-        return tests(checks)
     }
 
     /// A separate all-skipped workflow can hide the job that actually checked this commit.
@@ -73,21 +64,50 @@ struct ProductEvidence: Sendable {
             .subtracting(item.sessions.compactMap { live[$0.id]?.url })
     }
 
-    func read(_ tasks: [ProductTask], lookup: Lookup, check: Check) -> News {
-        var news = News()
+    private func current(_ task: ProductTask) -> [PRInfo] {
+        task.sessions.compactMap { session in
+            guard let info = live[session.id] else { return nil }
+            if task.pullRequests.contains(where: { $0.url == info.url && $0.isMerged }),
+               info.state != .merged || GitHub.objectID(info.headRefOid) == nil { return nil }
+            return info
+        }
+    }
+
+    /// Missing several polls costs one read on return. A failed read leaves the same poll due.
+    private func due(_ pull: ProductTask.PullRequest, last: Date?, at date: Date) -> Bool {
+        guard pull.tests.isEmpty || pull.tests.contains(where: \.result.blocksAfterMerge) else { return false }
+        guard let last, last <= date else { return true }
+        if !pull.tests.isEmpty, let openedAt, openedAt <= date, openedAt.timeIntervalSince(last) >= MergeWait.lookUpInterval { return true }
+        let merged = pull.mergedAt ?? pull.firstSeen
+        let minutes = pull.tests.isEmpty ? [5, 30] : [5, 15, 30, 60, 120, 240, 480]
+        return minutes.contains { minute in
+            let due = merged.addingTimeInterval(TimeInterval(minute * 60))
+            return last < due && due <= date
+        }
+    }
+
+    func read(_ tasks: [ProductTask], at date: Date, lookup: Lookup, check: Check) -> News {
+        var news = News(readAt: date)
         var heads: [String: String] = [:]
+        var urls = Set<String>()
         for task in tasks {
+            let closed = task.pullRequests.filter { pull in
+                guard pull.standing == .closed, let last = task.checkDates[pull.url], last <= date else { return false }
+                return date.timeIntervalSince(last) < MergeWait.lookUpInterval
+            }
+            urls.formUnion(archived(task).subtracting(closed.map(\.url)))
             let merged = task.pullRequests.filter(\.isMerged)
-            for pull in merged where pull.tests.isEmpty || pull.tests.contains(where: \.result.blocksAfterMerge) {
+            for pull in merged where due(pull, last: task.checkDates[pull.url], at: date) {
                 heads[pull.url] = pull.head
             }
-            for info in task.sessions.compactMap({ live[$0.id] }) {
+            for info in current(task) {
                 guard let head = GitHub.objectID(info.headRefOid) else { continue }
-                if info.state == .merged && merged.contains(where: { $0.url == info.url && $0.head == head }) { continue }
+                if info.state == .closed, closed.contains(where: { $0.url == info.url && $0.head == head }) { continue }
+                if merged.contains(where: { $0.url == info.url && $0.head == head }) { continue }
                 heads[info.url] = head
             }
         }
-        for url in Set(tasks.flatMap(archived)).sorted() {
+        for url in urls.sorted() {
             if case .success(let found?) = lookup(url) {
                 news.found[url] = found
                 heads[url] = found.head
@@ -109,8 +129,8 @@ struct ProductEvidence: Sendable {
                 for pull in past[session.id] ?? [] { sources[pull.url, default: []].insert(session.id) }
             }
         }
-        var result = task.sessions.compactMap { live[$0.id] }.map {
-            Pull($0, build: build($0.url), tests: news.tests($0.url, $0.headRefOid))
+        var result = current(task).map { info in
+            Pull(info, build: build(info.url), tests: news.tests(info.url, GitHub.objectID(info.headRefOid)))
         }
         for url in archived(task).sorted() {
             if let found = news.found[url], let pull = Pull(found, at: url, build: build(url), tests: news.tests(url, found.head)) {
@@ -124,7 +144,10 @@ struct ProductEvidence: Sendable {
             result.append(.init(number: pull.number, url: pull.url, state: nightly == nil ? .merged : .carried,
                                 mergedAt: pull.mergedAt, head: pull.head, tests: tests, build: nightly))
         }
-        for index in result.indices { result[index].sources = sources[result[index].url] ?? [] }
+        for index in result.indices {
+            result[index].sources = sources[result[index].url] ?? []
+            if result[index].tests != nil { result[index].checkedAt = news.readAt }
+        }
         return result
     }
 }

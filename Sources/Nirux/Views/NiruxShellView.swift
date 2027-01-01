@@ -47,7 +47,9 @@ final class NiruxShellView: NSView {
     /// The workspace a crossing brings on screen.
     var crossingWorkspaceID: String?
     var startingProductSessions: Set<String> = []
-    var productCheck: ProductEvidence.Check = ProductEvidence.check
+    private let productGitHub = ProductEvidence.GitHubReads()
+    lazy var productLookup: ProductEvidence.Lookup = productGitHub.lookup
+    lazy var productCheck: ProductEvidence.Check = productGitHub.check
     var productReads: Set<String> = []
     var nextProductRead: Date = .distantPast
     var productPulls: [String: ProductPullIndex] = [:]

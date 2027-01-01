@@ -50,6 +50,7 @@ extension ProductTask {
             public var sources: Set<String> = []
             public let head: String?
             public let tests: [TestRun]?
+            public var checkedAt: Date?
             public let build: Int?
 
             public init(number: Int, url: String, state: State, mergedAt: Date? = nil,
