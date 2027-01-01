@@ -51,13 +51,13 @@ struct SidebarTurnAnswerClick: Equatable {
     let answer: SidebarTurnAnswer
 }
 
-/// Reply… or Accept clicked under a Mission question's recommendation,
-/// where the button was released.
+/// Reply…, Accept or Dismiss clicked under a Mission question, where the
+/// button was released.
 struct SidebarMissionAnswerClick: Equatable {
     let workspaceIndex: Int
     let columnIndex: Int
     let questionID: String
-    let accepts: Bool
+    let answer: SidebarMissionAnswer
 }
 
 /// A press on one of the sidebar's buttons and its release.
@@ -104,8 +104,8 @@ extension SidebarView {
             return SidebarHoverTarget.talkChoiceButtonKey(questionID: questionID, allows: allows)
         case let .turnAnswer(_, _, question, answer):
             return SidebarHoverTarget.turnAnswerButtonKey(question: question, answer: answer)
-        case let .missionAnswer(_, _, questionID, accepts):
-            return SidebarHoverTarget.missionAnswerButtonKey(questionID: questionID, accepts: accepts)
+        case let .missionAnswer(_, _, questionID, answer):
+            return SidebarHoverTarget.missionAnswerButtonKey(questionID: questionID, answer: answer)
         default:
             return nil
         }
@@ -163,14 +163,14 @@ extension SidebarView {
         return SidebarTurnAnswerClick(question: releasedQuestion, answer: releasedAnswer)
     }
 
-    /// Reply… or Accept, if a click makes one: the same rules, for the same
-    /// question and button (Accept answers for the user).
+    /// Reply…, Accept or Dismiss, if a click makes one: the same rules, for
+    /// the same question and button (Accept answers for the user).
     static func missionAnswerClick(_ click: SidebarButtonClick) -> SidebarMissionAnswerClick? {
-        guard case let (.missionAnswer(_, _, pressedQuestion, pressedAccepts),
-                        .missionAnswer(workspaceIndex, columnIndex, releasedQuestion, releasedAccepts))? = click.regions,
-              releasedQuestion == pressedQuestion, releasedAccepts == pressedAccepts else { return nil }
+        guard case let (.missionAnswer(_, _, pressedQuestion, pressedAnswer),
+                        .missionAnswer(workspaceIndex, columnIndex, releasedQuestion, releasedAnswer))? = click.regions,
+              releasedQuestion == pressedQuestion, releasedAnswer == pressedAnswer else { return nil }
         return SidebarMissionAnswerClick(
-            workspaceIndex: workspaceIndex, columnIndex: columnIndex, questionID: releasedQuestion, accepts: releasedAccepts
+            workspaceIndex: workspaceIndex, columnIndex: columnIndex, questionID: releasedQuestion, answer: releasedAnswer
         )
     }
 

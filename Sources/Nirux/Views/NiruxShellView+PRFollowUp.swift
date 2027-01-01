@@ -303,7 +303,7 @@ extension NiruxShellView {
         if case .waitsOnUser? = pty?.agentHold { waitsOnUser = true }
         let missions = MissionStore.shared
         let missionWaits = column.agentUUID.map {
-            missions.waitingQuestion(childWorkspaceID: workspace.id, childAgentUUID: $0) != nil
+            missions.isAsking(childWorkspaceID: workspace.id, childAgentUUID: $0)
         } == true || missions.pendingPromptDeliveries(now: now).contains { missionRecipient(of: $0) === column }
         return PRFollowUp.AgentState(
             refusal: pty.map { $0.missionPromptRefusal(runningSince: now, snapshot: snapshot) } ?? .noClaude,
@@ -407,7 +407,7 @@ extension NiruxShellView {
 
     /// What the task's row says: the round whose turn runs, or the stop on
     /// the pull request's head until the user takes it (a prompt of theirs
-    /// into one of its agents).
+    /// into one of its agents) or dismisses it.
     func followUpRow(of workspace: WorkspaceState) -> SidebarFollowUp? {
         guard let pullRequest = workspace.prInfo, pullRequest.state == .open, isFollowedTask(workspace),
               let entry = prFollowUpCenter.file.value.pullRequests[pullRequest.url]

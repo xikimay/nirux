@@ -56,6 +56,8 @@ public struct Squad: Codable, Equatable, Sendable {
     public private(set) var isPaused = false
     /// The question the user answered in its agent's own terminal.
     private var answeredElsewhere = 0
+    /// The question the user put aside. Older builds save none.
+    private var dismissedQuestion: Int?
 
     /// `seats`: each member's name, role and column, in their order.
     public init(shares: String, seats: [(name: String, role: String, agentUUID: String)]) {
@@ -117,13 +119,31 @@ public struct Squad: Codable, Equatable, Sendable {
     /// Nothing goes until the user says something, or Go On.
     public var isHeld: Bool { isPaused || hasTalkedLong }
 
-    /// The question to the user that waits for its answer: one at a time.
+    /// The question to the user that waits for its answer: one at a time. Put aside, only words to its asker answer it.
     public var openQuestion: Message? {
         guard let asked = messages.last(where: { $0.to == .user }), asked.number > answeredElsewhere,
               case .member(let name) = asked.from, member(named: name)?.hasLeft == false,
-              !messages.contains(where: { $0.number > asked.number && $0.from == .user && ($0.to == asked.from || $0.to == .everyone) })
+              !messages.contains(where: { $0.number > asked.number && $0.from == .user && ($0.to == asked.from || ($0.to == .everyone && asked.number != dismissedQuestion)) })
         else { return nil }
         return asked
+    }
+
+    public var isQuestionDismissed: Bool { openQuestion.map { $0.number == dismissedQuestion } ?? false }
+
+    /// What the squad waits on the user for: its question, or their word to go on after a long talk. A question they put aside comes last.
+    public var waitForUser: (message: Message, isQuestion: Bool)? {
+        let question = openQuestion.map { (message: $0, isQuestion: true) }
+        let goOn = isPaused ? nil : lastOfLongTalk.map { (message: $0, isQuestion: false) }
+        return isQuestionDismissed ? goOn ?? question : question ?? goOn
+    }
+
+    /// Who the user's words go to when they name nobody: the one who asks them something, else everyone.
+    public var listener: Party { isQuestionDismissed ? .everyone : openQuestion?.from ?? .everyone }
+
+    /// The user puts `waitForUser` aside, unanswered: after a long talk, the squad stays on pause.
+    public mutating func dismissWait() {
+        guard let wait = waitForUser else { return }
+        if wait.isQuestion { dismissedQuestion = wait.message.number } else { pause() }
     }
 
     /// The member `agentUUID` says `text` to a member by its name, "everyone" or "user".
@@ -145,7 +165,7 @@ public struct Squad: Codable, Equatable, Sendable {
             guard !member.hasLeft else { throw Refusal(message: "\(member.name) left the squad.") }
             to = .member(member.name)
         }
-        if to == .user, let open = openQuestion {
+        if to == .user, let open = openQuestion, !isQuestionDismissed {
             let asker = self.name(open.from)
             throw Refusal(message: open.from == .member(speaker.name)
                 ? "Your question to the user is still open: “\(open.text)” Wait for its answer."
@@ -154,20 +174,25 @@ public struct Squad: Codable, Equatable, Sendable {
         add(text, from: .member(speaker.name), to: to, isYesNo: isYesNo, at: at)
     }
 
-    /// The user's words: to who they name first ("@Critic …", "@everyone …"), else to the one whose question is open, else to everyone.
-    /// False when there are none.
-    @discardableResult
-    public mutating func sayAsUser(_ text: String, at: TimeInterval) -> Bool {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Who `text` names first: "@Critic …", "@everyone …".
+    public func addressee(of text: String) -> Party? {
         // The longest name first: "@Critic 2" isn't "@Critic".
-        let named = (present.map { Party.member($0.name) } + [.everyone]).sorted { name($0).count > name($1).count }.first { party in
+        (present.map { Party.member($0.name) } + [.everyone]).sorted { name($0).count > name($1).count }.first { party in
             text.range(of: "@" + name(party), options: [.caseInsensitive, .diacriticInsensitive, .anchored]).map {
                 $0.upperBound == text.endIndex || !(text[$0.upperBound].isLetter || text[$0.upperBound].isNumber)
             } == true
         }
+    }
+
+    /// The user's words: to who they name first, else to the `asker` they answer, else to `listener`.
+    /// False when there are none.
+    @discardableResult
+    public mutating func sayAsUser(_ text: String, answering asker: Party? = nil, at: TimeInterval) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let named = addressee(of: text)
         let words = named.map { String(text.dropFirst(name($0).count + 1)).trimmingCharacters(in: CharacterSet(charactersIn: ",: ")) } ?? text
         guard !words.isEmpty else { return false }
-        add(words, from: .user, to: named ?? openQuestion?.from ?? .everyone, isYesNo: false, at: at)
+        add(words, from: .user, to: named ?? asker ?? listener, isYesNo: false, at: at)
         goOn()
         return true
     }
@@ -239,8 +264,11 @@ public struct Squad: Codable, Equatable, Sendable {
             return room >= 0
         }.map(\.number))
         let left = unread.count - kept.count
+        // "Yes" to everyone could read as the yes it asked for.
+        let isUnanswered = isQuestionDismissed && openQuestion?.from == .member(member.name) && unread.contains { $0.from == .user }
         return (["[Nirux Squad] “\(shares)”"] + (left > 0 ? ["(\(left) earlier messages left out)"] : [])
-            + unread.filter { kept.contains($0.number) }.map { line($0, for: member) }).joined(separator: "\n")
+            + unread.filter { kept.contains($0.number) }.map { line($0, for: member) }
+            + (isUnanswered ? ["(Your question to the user still waits: none of this answers it.)"] : [])).joined(separator: "\n")
     }
 
     /// An agent's words are quoted, on one line, and can't close their quotes: they never read as the user's or as Nirux's.

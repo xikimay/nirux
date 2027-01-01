@@ -13,10 +13,10 @@ A squad is one task: a row in the sidebar, and one worktree of the repository, o
 
 ## The thread
 
-What they say to each other is in the thread, at the left, with who says it to whom. It stays there while the row of terminals scrolls. Write to all of them, or start with `@` and a name to write to one. Your message reaches them as soon as their prompt is free. While one asks you something, what you write answers it: start with `@everyone` to tell them all.
+What they say to each other is in the thread, at the left, with who says it to whom. It stays there while the row of terminals scrolls. Write to all of them, or start with `@` and a name to write to one. Your message reaches them as soon as their prompt is free. While one asks you something, what you write answers it: start with `@everyone` to tell them all. **Dismiss** on its row puts the question aside: what you write goes to all of them again. Until one of them asks you something else, you can still answer it, with its button in the thread or from its row.
 
 - **A question for you** turns amber in the thread, on the squad's row and in ⌘J. Answer in any of them. A squad has one open at a time.
-- **After 20 messages without you**, they stop and wait: **Go On** lets them continue, and so does anything you write, in the thread or in one of their terminals.
+- **After 20 messages without you**, they stop and wait: **Go On** lets them continue, and so does anything you write, in the thread or in one of their terminals. **Dismiss** pauses them instead.
 - **Pause**, in the thread's header, holds what they say until **Go On**. An agent already at work finishes its turn.
 
 The squad's row in the sidebar tells the last thing said, unless its pull request or its plan has more to say.

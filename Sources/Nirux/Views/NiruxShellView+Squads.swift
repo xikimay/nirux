@@ -209,12 +209,12 @@ extension NiruxShellView {
 
     /// False, and why on screen, when `text` is too long to reach a prompt whole.
     @discardableResult
-    func sayToSquad(_ text: String, in workspace: WorkspaceState) -> Bool {
+    func sayToSquad(_ text: String, answering asker: Squad.Party? = nil, in workspace: WorkspaceState) -> Bool {
         guard text.unicodeScalars.count <= Squad.maxUserTextLength else {
             showToast("A message holds at most \(Squad.maxUserTextLength) characters")
             return false
         }
-        guard workspace.squad?.sayAsUser(text, at: sideEffects.wallNow().timeIntervalSince1970) == true else {
+        guard workspace.squad?.sayAsUser(text, answering: asker, at: sideEffects.wallNow().timeIntervalSince1970) == true else {
             showToast("Type a message first")
             return false
         }
@@ -287,31 +287,46 @@ extension NiruxShellView {
 
     /// What a squad waits on the user for: a question of one of its agents, or their word to go on.
     func squadQuestion(in workspace: WorkspaceState) -> (column: ColumnState, question: SidebarMissionQuestion)? {
-        guard !workspace.isClosing, let squad = workspace.squad, let last = squad.openQuestion ?? squad.lastOfLongTalk,
-              case .member(let name) = last.from,
+        guard !workspace.isClosing, let squad = workspace.squad, let (last, asks) = squad.waitForUser, case .member(let name) = last.from,
               let column = workspace.columns.first(where: { $0.agentUUID == squad.member(named: name)?.agentUUID }) ?? workspace.columns.first
         else { return nil }
-        let asks = squad.openQuestion != nil
+        let isDismissed = asks && squad.isQuestionDismissed
         return (column, SidebarMissionQuestion(
-            questionID: "squad \(workspace.id) \(asks ? "asks" : "waits") \(last.number)", parentTitle: squad.shares,
+            questionID: Self.squadQuestionID(last, asks: asks, in: workspace), parentTitle: squad.shares,
             text: asks ? last.text : "\(Squad.longestTalk) messages without you: may they go on?",
-            handOff: .squad(asks ? "\(name) asks for the squad." : "Your squad waits for you."), askedAt: last.at,
+            handOff: isDismissed ? nil : .squad(asks ? "\(name) asks for the squad." : "Your squad waits for you."),
+            isDismissed: isDismissed, askedAt: last.at,
             kind: asks && !last.isYesNo ? nil : .decision, recommendation: asks ? (last.isYesNo ? "Yes" : nil) : "Go on"
         ))
+    }
+
+    private static func squadQuestionID(_ message: Squad.Message, asks: Bool, in workspace: WorkspaceState) -> String {
+        "squad \(workspace.id) \(asks ? "asks" : "waits") \(message.number)"
+    }
+
+    /// The squad that waits on the user for `questionID`, shown or put aside, and who asks it; no asker for their word to go on.
+    func squadWait(_ questionID: String) -> (workspace: WorkspaceState, asker: Squad.Party?)? {
+        for workspace in workspaces where !workspace.isClosing {
+            if let squad = workspace.squad, let asked = squad.openQuestion, Self.squadQuestionID(asked, asks: true, in: workspace) == questionID {
+                return (workspace, asked.from)
+            }
+            if squadQuestion(in: workspace)?.question.questionID == questionID { return (workspace, nil) }
+        }
+        return nil
     }
 
     /// The user's `reply` to a squad's question, nil for its recommendation; nil when `questionID` is no squad's.
     func answerSquad(_ questionID: String, reply: String?) -> Bool? {
         guard questionID.hasPrefix("squad ") else { return nil }
-        guard let workspace = workspaces.first(where: { squadQuestion(in: $0)?.question.questionID == questionID }) else {
+        guard let (workspace, asker) = squadWait(questionID) else {
             showToast("That question was already answered")
             return false
         }
-        if let reply = reply ?? (workspace.squad?.openQuestion == nil ? nil : "Yes.") {
-            return sayToSquad(reply, in: workspace)
+        guard let words = reply ?? asker.map({ _ in "Yes." }) else {
+            letSquadGoOn(workspace)
+            return true
         }
-        letSquadGoOn(workspace)
-        return true
+        return sayToSquad(words, answering: asker, in: workspace)
     }
 
     func letSquadGoOn(_ workspace: WorkspaceState) {
@@ -327,7 +342,7 @@ extension NiruxShellView {
             guard let index = workspace?.columns.firstIndex(where: { $0.agentUUID == agentUUID && !$0.isClosing }) else { return }
             self?.focusColumnByIndex(index)
         }
-        thread.onSay = { [weak self, weak workspace] text in workspace.flatMap { self?.sayToSquad(text, in: $0) } ?? false }
+        thread.onSay = { [weak self, weak workspace] text, asker in workspace.flatMap { self?.sayToSquad(text, answering: asker, in: $0) } ?? false }
         thread.onGoOn = { [weak self, weak workspace] in workspace.map { self?.letSquadGoOn($0) } }
         thread.onPause = { [weak self, weak workspace] in
             workspace?.squad?.pause()

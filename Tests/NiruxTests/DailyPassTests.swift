@@ -372,10 +372,11 @@ final class DailyPassTests: XCTestCase {
             DailyPass.TaskActivity(id: "1", title: "Login", waitsOnUser: "a login"),
             DailyPass.TaskActivity(id: "2", title: "Canary", question: .init(id: "q")),
             DailyPass.TaskActivity(id: "3", title: "Picker", question: .init(id: "q2", handedToUser: true)),
+            DailyPass.TaskActivity(id: "6", title: "Themes", question: .init(id: "q4", handedToUser: true, isDismissed: true)),
             DailyPass.TaskActivity(id: "4", title: "Awake", pullRequest: red),
             DailyPass.TaskActivity(id: "5", title: "Landed", question: .init(id: "q3"), mergedLately: true)
         ]
-        let line = "Overnight: landed #611; waiting on you: Login, Picker; on the Lead: Canary; red CI, on the task: Awake (#812)."
+        let line = "Overnight: landed #611; waiting on you: Login, Picker; on the Lead: Canary, Themes; red CI, on the task: Awake (#812)."
         XCTAssertEqual(DailyPass.morningLine(facts), line)
         XCTAssertTrue(DailyPass.digest(facts, timeZone: utc).text.contains("## Morning line\nOpen your answer to the user with this line, as it is:\n" + line))
         facts.repositories = []
@@ -840,20 +841,23 @@ final class DailyPassTests: XCTestCase {
         handed.question = .init(id: "q2", handedToUser: true)
         var asking = task("Asking", lastTurn: quiet - 40)
         asking.question = .init(id: "q1")
+        var dismissed = task("Dismissed", lastTurn: quiet - 35)
+        dismissed.question = .init(id: "q3", handedToUser: true, isDismissed: true)
         var stuck = task("Stuck", lastTurn: quiet - 30)
         stuck.waitsOnUser = "a permission for Bash"
         var subtask = task("Sub", lastTurn: quiet - 20)
         (subtask.notYours, subtask.parentTitle) = ("not yours (another agent started it)", "Parent")
         var theirs = task("Theirs", lastTurn: quiet - 10)
         theirs.notYours = "not yours (started by the user)"
-        let lines = forgotten([theirs, subtask, stuck, asking, handed, task("Mine", lastTurn: quiet)])
+        let lines = forgotten([theirs, subtask, stuck, dismissed, asking, handed, task("Mine", lastTurn: quiet)])
         let moves = lines.map { String($0[$0.range(of: " → ")!.upperBound...]) }
         XCTAssertEqual(moves, [
             "ask the user: it waits on their answer to question q2", "reply to its question q1",
+            "the user put its question q3 aside, unanswered: reply to it, or ask them what comes next",
             "ask the user: it waits on them (a permission for Bash)", "tell “Parent”, the task that started it", "ask the user",
             "tell it what comes next, or close_task if it was dropped"
         ])
-        XCTAssertTrue(lines[3].hasPrefix("- “Sub” · sub-task of “Parent” · branch feat/sub · not yours (another agent started it) · "), lines[3])
+        XCTAssertTrue(lines[4].hasPrefix("- “Sub” · sub-task of “Parent” · branch feat/sub · not yours (another agent started it) · "), lines[4])
     }
 
     /// A result is a task's last word when no question followed, nor a

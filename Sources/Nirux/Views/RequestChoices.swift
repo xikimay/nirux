@@ -9,8 +9,8 @@ import AppKit
 enum RequestChoice: Hashable {
     case permission(PermissionApproval.Behavior)
     case turn(SidebarTurnAnswer)
-    /// A task agent's question (Missions): the reply panel.
-    case missionReply
+    /// A task agent's question (Missions): Reply… opens the reply panel.
+    case mission(SidebarMissionAnswer)
     /// Nirux's own card.
     case ask(AskAnswer)
 
@@ -19,7 +19,7 @@ enum RequestChoice: Hashable {
         switch self {
         case .permission(let behavior): return "permission.\(behavior.rawValue)"
         case .turn(let answer): return "turn.\(answer.rawValue)"
-        case .missionReply: return "missionReply"
+        case .mission(let answer): return "mission.\(answer.rawValue)"
         case .ask(let answer): return "ask.\(answer)"
         }
     }
@@ -99,12 +99,17 @@ enum RequestChoices {
         return buttons
     }
 
-    /// Answers nothing: the question leaves the row; the agent still waits
-    /// at its prompt.
-    static func dismiss(_ question: SidebarTurnQuestion) -> RequestButton {
+    /// Dismiss under a turn's question.
+    static let dismissTurn = dismiss(.turn(.dismiss), "Claude still waits at its prompt.")
+
+    /// Dismiss under a Mission question.
+    static let dismissMission = dismiss(.mission(.dismiss), "No agent is told, and it still waits in its thread.")
+
+    /// Answers nothing: the question leaves the row.
+    private static func dismiss(_ choice: RequestChoice, _ whatStays: String) -> RequestButton {
         RequestButton(
-            choice: .turn(.dismiss), title: "Dismiss", accessibilityLabel: "Dismiss this question without answering it",
-            role: .quiet, toolTip: "Take this question off the row without answering it. Claude still waits at its prompt."
+            choice: choice, title: "Dismiss", accessibilityLabel: "Dismiss this question without answering it",
+            role: .quiet, toolTip: "Take this question off the row without answering it. \(whatStays)"
         )
     }
 
@@ -123,7 +128,14 @@ enum RequestChoices {
     }
 
     static func missionReply(_ question: SidebarMissionQuestion) -> RequestButton {
-        RequestButton(choice: .missionReply, title: "Reply…", accessibilityLabel: "Reply to: \(question.text)", role: .secondary)
+        RequestButton(choice: .mission(.reply), title: "Reply…", accessibilityLabel: "Reply to: \(question.text)", role: .secondary)
+    }
+
+    /// Sends `recommendation` as the user's answer.
+    static func missionAccept(_ recommendation: String) -> RequestButton {
+        RequestButton(
+            choice: .mission(.accept), title: "Accept", accessibilityLabel: "Accept the recommendation: \(recommendation)", role: .primary
+        )
     }
 }
 

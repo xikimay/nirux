@@ -295,6 +295,10 @@ New flow, built on the guarded typing `tell` already uses
   taken the question within the stuck-agent threshold, the child turns amber
   ("Needs you · " and the question). A popover shows the whole question with a
   multi-line reply field (⌘↩ sends). It replaces the `NSAlert`.
+- **Dismiss.** The user puts that question aside (`MissionEvent.dismissedAt`).
+  It gets no answer and stays waiting: the parent may still answer, and so may
+  the user, from the selected row or the thread. The row asks again for a new
+  question only, and `ask_user` refuses to hand over the dismissed one.
 - **Codex children** keep today's blocking `ask` (Codex reports no dialogs, so
   Nirux can't tell its prompt is free). Since 2026-11-19 a tell reaches them
   through Codex's own queue ([mission-tell.md](mission-tell.md)).
@@ -328,7 +332,8 @@ New flow, built on the guarded typing `tell` already uses
   Restart Lead… preselects the running agent when there is one. Choosing another agent
   starts a fresh conversation for this restart and keeps the saved preference.
   Relaunch resumes the current conversation with the space’s current options. The sidebar
-  offers it for a Claude Code or Codex Lead with older options. A running Antigravity Lead
+  offers it for a Claude Code or Codex Lead with older options, until the user dismisses that
+  offer for these options. A running Antigravity Lead
   offers it in the workspace menu.
   Claude Code is the default. Nirux launches Codex with a per-session MCP configuration and
   an initial prompt so it can establish which thread receives Mission messages. A manual

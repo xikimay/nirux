@@ -38,6 +38,7 @@ extension NiruxShellView {
         let leads = Dictionary(workspaces.filter(\.isLead).map { ($0.id, $0.profileID) }) { first, _ in first }
         let askQuestions = askQuestions
         let mergeReceipts = mergeReceipts
+        let ruleOffers = ruleOffers(inSpaces: Set(visibleIndices.map { workspaces[$0].profileID }))
         let built = visibleIndices.map { index in
             let workspace = workspaces[index]
             let isActive = index == activeWSIndex
@@ -85,7 +86,7 @@ extension NiruxShellView {
             )
             info.ask = askQuestions[workspace.id]
             info.mergeReceipts = mergeReceipts[workspace.id] ?? []
-            info.ruleOffer = ruleOffer(on: workspace)
+            info.ruleOffer = ruleOffers[workspace.id]
             info.handoff = rowHandoffOffer(of: workspace, isActive: isActive, snapshot: snapshot)
             info.finish = finish(of: workspace, missions: missions[workspace.id] ?? [], leads: leads, now: now)
             if info.finish != nil {
@@ -95,6 +96,7 @@ extension NiruxShellView {
             if workspace.isLead {
                 let foreground = leadTerminal.flatMap { foregroundProcesses[ObjectIdentifier($0)] }
                 info.leadLaunchIssue = leadLaunchIssue(in: workspace, foreground: foreground, snapshot: snapshot)
+                info.keepsOlderLeadOptions = info.leadLaunchIssue == .olderOptions && keepsOlderOptions(workspace, foreground: foreground)
                 info.offersAntigravityRelaunch = leadTerminal?.offersAntigravityRelaunch(foreground: foreground) == true
             }
             return info
@@ -541,7 +543,7 @@ extension NiruxShellView {
     ) -> Bool {
         if missionQuestion?.handOff != nil { return true }
         guard agentState == .needsAttention, !isQuietTurnEnd else { return false }
-        return missionQuestion == nil || reason?.isTurnEnd != true
+        return reason.map { missionQuestion?.silences($0) == true } != true
     }
 
     func clearAllAgentAttention() {

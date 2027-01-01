@@ -241,9 +241,12 @@ extension NiruxShellView {
         case let (.question(question), .turn(answer)):
             requestsState.replyFrom = panel(holding: button)
             answerFromCard(answer, to: question, button: button)
-        case let (.mission(question), .missionReply):
+        case let (.mission(question), .mission(answer)):
             requestsState.replyFrom = panel(holding: button)
-            showMissionReplyPopover(workspaceIndex: workspaceIndex, columnIndex: columnIndex, anchor: button, questionID: question.questionID)
+            answerMission(
+                SidebarMissionAnswerClick(workspaceIndex: workspaceIndex, columnIndex: columnIndex, questionID: question.questionID, answer: answer),
+                button: button
+            )
         default:
             break
         }

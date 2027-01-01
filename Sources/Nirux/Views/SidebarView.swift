@@ -74,12 +74,11 @@ final class SidebarView: NSView {
     /// (question, answer, the button): Yes, No or Reply… under a turn's
     /// question.
     var onTurnAnswer: ((SidebarTurnQuestion, SidebarTurnAnswer, NSView?) -> Void)?
-    /// Reply… or Accept under a Mission question's recommendation, and the
-    /// button, if a rebuild kept it.
+    /// Reply…, Accept or Dismiss under a Mission question, and the button, if
+    /// a rebuild kept it.
     var onMissionAnswer: ((SidebarMissionAnswerClick, NSView?) -> Void)?
-    /// "Dismiss Question" in a row's menu: (column id, when the question
-    /// was asked).
-    var onQuestionDismissed: ((UUID, TimeInterval) -> Void)?
+    /// A Dismiss in a row's menu.
+    var onDismiss: ((SidebarDismissal) -> Void)?
     /// Resume on the row of a restored agent that hasn't resumed yet:
     /// (workspaceIndex, columnIndex, column id).
     var onDeferredAgentResume: ((Int, Int, UUID) -> Void)?
@@ -1206,18 +1205,8 @@ final class SidebarView: NSView {
         if !isAgent || workspace?.gitBranch != nil { menu.addClosureItem(title: "Review Branch") { act(.reviewBranch) } }
         menu.addClosureItem(title: "Session Pull Requests…") { act(.sessionPullRequests) }
         addCIFailureItems(to: menu, pullRequest: workspace?.prInfo, flakyReason: workspace?.ciFlakyReason, act: act)
-        // The card's own Dismiss, for each question the row says: also
-        // while its card has no buttons to put it next to.
-        // From a column's own menu, that column's alone.
-        let asked = (workspace?.columns ?? []).compactMap { column -> (column: UUID, at: TimeInterval)? in
-            guard columnIndex == nil || column.index == columnIndex, let id = column.id, let at = column.questionAskedAt
-            else { return nil }
-            return (id, at)
-        }
-        if !asked.isEmpty {
-            menu.addClosureItem(title: Self.dismissQuestionTitle) { [weak self] in
-                for question in asked { self?.onQuestionDismissed?(question.column, question.at) }
-            }
+        for (title, dismissals) in workspace?.dismissals(ofColumn: columnIndex) ?? [] {
+            menu.addClosureItem(title: title) { [weak self] in dismissals.forEach { self?.onDismiss?($0) } }
         }
         if cleanup == .suggested { addWorktreeCleanupItem(to: menu, act: act) }
         if workspace?.isLead != true, offersLocalMerge?(workspaceIndex) == true {
@@ -1313,6 +1302,8 @@ final class SidebarView: NSView {
     static let turnOffLeadTitle = "Turn Off Lead…"
     static let addRuleTitle = "Add Rule to Brief…"
     static let dismissQuestionTitle = "Dismiss Question"
+    static let dismissFollowUpTitle = "Dismiss Follow-Up Notice"
+    static let dismissRelaunchTitle = "Dismiss Relaunch Notice"
     static let keepInTasksTitle = "Keep in Tasks"
 
     /// "Move Out of “<task>”": a sub-task becomes a task of its own.

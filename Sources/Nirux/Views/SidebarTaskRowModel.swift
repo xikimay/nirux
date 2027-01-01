@@ -351,9 +351,10 @@ extension WorkspaceInfo {
     }
 
     /// The column whose Mission question the status line shows: one still
-    /// unanswered first.
+    /// unanswered first, none the user put aside.
     static func questionColumn(in columns: [ColumnInfo]) -> ColumnInfo? {
-        columns.first { $0.missionQuestion.map { !$0.isAnswered } ?? false } ?? columns.first { $0.missionQuestion != nil }
+        let shown = columns.filter { $0.missionQuestion?.isDismissed == false }
+        return shown.first { $0.missionQuestion?.isAnswered == false } ?? shown.first
     }
 
     /// The command to allow, the question, else what the agent waits on.

@@ -19,7 +19,7 @@ enum LeadRecovery: Equatable {
     case relaunchAntigravity
 }
 
-struct LeadLaunchOptions {
+struct LeadLaunchOptions: Equatable {
     let claudeMode: ClaudeLaunchMode
     let codexMode: CodexLaunchMode
     let safety: ClaudeSpaceSettings.File?
@@ -99,6 +99,10 @@ extension NiruxShellView {
             .map { ["--settings=" + $0.path] } ?? []
         return !sameMode || passedSafety != expectedSafety || (!passedSafety.isEmpty && column.leadSafetyAtLaunch != current.safety)
             ? .olderOptions : nil
+    }
+
+    func keepsOlderOptions(_ lead: WorkspaceState, foreground: ForegroundProcess?) -> Bool {
+        lead.dismissedLeadOptions.map { $0.agent == foreground?.instance && $0.options == currentLeadOptions(in: lead) } ?? false
     }
 
     private static func hasNiruxTools(_ arguments: [String]) -> Bool {

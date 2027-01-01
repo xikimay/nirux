@@ -135,7 +135,7 @@ final class MergeRuleFlowTests: MergeQueueBoardTestCase {
             trains.go(until: "the train’s checks") { trains.queue.isRunning && trains.queue.engine?.train?.step == .waitingForChecks }
             XCTAssertEqual(try row(), 1)
             try agreeThreeTimes(trains)
-            XCTAssertNotNil(shell.ruleOffer(on: try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" })))
+            XCTAssertEqual(shell.ruleOffers(inSpaces: [trains.board.projectID]).count, 1)
             XCTAssertNil(offered(in: shell), "its row has the Undo first")
             shell.takeBackMerges(try XCTUnwrap(shell.mergeReceipts.values.first?.first?.id))
             XCTAssertEqual(try row(), 0, "an Undo is a no")
@@ -323,6 +323,70 @@ final class MergeRuleFlowTests: MergeQueueBoardTestCase {
         }
     }
 
+    // MARK: - Beside "full autonomy"
+
+    /// One card for both ways: the words take the place of the other, whose click gives nothing any more, and a Not Now to
+    /// theirs leaves the offer.
+    @MainActor
+    func testTheWordsTakeThePlaceOfTheOfferedCard() throws {
+        try withTrains { trains in
+            let shell = trains.shell, space = trains.board.projectID
+            try agreeThreeTimes(trains)
+            _ = try openRule(in: shell)
+            let offered = try XCTUnwrap(shell.askRequests.first)
+            try say("full autonomy", to: "widgets", asked: "Anything else?", in: shell)
+            XCTAssertEqual(try card(in: shell).lines.count, 2)
+            shell.answerRequest(offered, .ask(.yes), button: NSView())
+            XCTAssertEqual(shell.mergeRights(inSpace: space), [])
+            XCTAssertNil(self.offered(in: shell), "a card shows")
+            try answer(.no, in: shell)
+            XCTAssertNotNil(self.offered(in: shell))
+            _ = try openRule(in: shell)
+            try answer(.no, in: shell)
+            XCTAssertNil(self.offered(in: shell))
+            try say("full autonomy", to: "widgets", asked: "Anything else?", in: shell)
+            XCTAssertEqual(shell.askRequests.count, 1, "nor does a Not Now to the offer hold the words off")
+        }
+    }
+
+    /// A night that ended takes three new yeses; undone, it leaves the end of the rule before it, which takes one.
+    @MainActor
+    func testANightBringsNoOfferBack() throws {
+        try withTrains { trains in
+            let shell = trains.shell, space = trains.board.projectID, before = Date().addingTimeInterval(-3600)
+            allow(until: before, trains)
+            let row = try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" })
+            row.isLead = true
+            let night = { [self] () throws -> Date in
+                try say("full autonomy", to: "widgets", asked: "Anything else?", in: shell)
+                try answer(.yes, in: shell)
+                return try XCTUnwrap(end(of: .leadStartsQueue, trains))
+            }
+            let morning = try night()
+            XCTAssertGreaterThan(morning, Date())
+            shell.updateSidebar()
+            shell.undoSetupChange(try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == row.id }?.setupChange).id, workspaceID: row.id)
+            XCTAssertEqual(end(of: .leadStartsQueue, trains), before, "as it was, and over")
+            XCTAssertEqual(shell.mergeRights(inSpace: space), [])
+            try agree(to: 12, head: Self.a, trains)
+            XCTAssertEqual(offered(in: shell)?.heading?.hasPrefix("Merging without asking ended on "), true)
+
+            XCTAssertEqual(try night(), morning)
+            shell.sideEffects.wallNow = { morning }
+            shell.endRights()
+            try trains.shell.changeAsks(inSpace: space) { book in
+                let id = UUID().uuidString, asker = Ask.Asker(workspaceID: row.id, agentUUID: "")
+                _ = book.note(isYes: true, to: ["21@\(Self.a)"], of: NiruxShellView.mergeSubject(MQ.widgets), by: asker, id: id, at: morning.timeIntervalSince1970 + 1)
+                book.settle(id, yes: [], no: [], at: morning.timeIntervalSince1970 + 1)
+                book.noteTold(id, at: morning.timeIntervalSince1970 + 1)
+                book.noteSpared(id, by: .leadStartsQueue)
+            }
+            shell.sideEffects.wallNow = { morning.addingTimeInterval(2) }
+            XCTAssertEqual(try shell.askBook(ofSpace: space).yesesInARow(sparedBy: .leadStartsQueue, at: morning.addingTimeInterval(2)).count, 1)
+            XCTAssertNil(offered(in: shell))
+        }
+    }
+
     // MARK: - The end
 
     @MainActor
@@ -372,6 +436,9 @@ final class MergeRuleFlowTests: MergeQueueBoardTestCase {
             XCTAssertTrue(pane.uncountedRightsLabel.isHidden, "given with a click, and over")
             XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space).mergeRights, [])
             XCTAssertNil(offered(in: shell))
+            shell.sideEffects.wallNow = { end.addingTimeInterval(7 * 24 * 3600) }
+            shell.refreshSpaceSettingsLead()
+            XCTAssertEqual(pane.rightStateLabels[.leadStartsQueue]?.isHidden, true, "no news any more")
 
             shell.sideEffects.wallNow = Date.init
             allow(until: Date().addingTimeInterval(-1), trains)
@@ -420,8 +487,6 @@ final class MergeRuleFlowTests: MergeQueueBoardTestCase {
                 }
                 return (merges, nil)
             }
-            let began = Date().addingTimeInterval(-3600)
-            AgreementLog.shared.begin(spaceIDs: [trains.board.projectID], at: began.timeIntervalSince1970)
             allow(until: end, trains)
             let allowed = { shell.commandPalette?.filteredActions.first }, readMerges = shell.sideEffects.readMerges
             shell.sideEffects.readMerges = { _, _ in ([], .noAnswer("offline")) }
@@ -435,6 +500,9 @@ final class MergeRuleFlowTests: MergeQueueBoardTestCase {
             shell.showAgreements()
             waitUntil("what the right let through") { allowed()?.subtitle.contains("2 merges") == true }
             XCTAssertEqual(allowed()?.title, "Allowed now: the Lead starts the merge queue")
+            let began = try XCTUnwrap(AgreementLog.shared.lines.load(spaceID: trains.board.projectID).lazy.compactMap { line in
+                if case .began(let at) = line { Date(timeIntervalSince1970: at) } else { nil }
+            }.first)
             XCTAssertEqual(allowed()?.subtitle, "Until \(MergeRule.time(end)) · it let 2 merges through since \(MergeRule.day(began))")
             allowed()?.action()
             XCTAssertEqual(shell.spaceSettings?.selectedTab, .lead)

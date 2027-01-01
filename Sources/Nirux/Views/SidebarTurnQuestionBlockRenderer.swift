@@ -121,42 +121,16 @@ struct SidebarTurnQuestionBlockRenderer {
     let top: CGFloat
 
     /// Their words and order: `RequestChoices`, as the inbox's.
-    private static func answerButtons(_ question: SidebarTurnQuestion) -> [(answer: SidebarTurnAnswer, button: SidebarBadgeView)] {
-        RequestChoices.turn(question).compactMap { choice in
-            guard case .turn(let answer) = choice.choice else { return nil }
-            let button = choice.role == .primary
-                ? SidebarActionButton.primary(choice.title, label: choice.accessibilityLabel)
-                : SidebarActionButton.secondary(choice.title, label: choice.accessibilityLabel)
-            button.frame.size = NSSize(width: max(button.fittingWidth, answer == .reply ? 0 : 38), height: SidebarExpandedMetrics.buttonHeight)
-            return (answer, button)
-        }
-    }
-
-    private static func dismissButton(_ question: SidebarTurnQuestion) -> SidebarBadgeView {
-        let choice = RequestChoices.dismiss(question)
-        let button = SidebarActionButton.quiet(choice.title, label: choice.accessibilityLabel)
-        button.toolTip = choice.toolTip
-        button.frame.size = NSSize(width: button.fittingWidth, height: SidebarExpandedMetrics.buttonHeight)
-        return button
-    }
-
-    /// The buttons' line, or two: Dismiss goes under the answers where a narrow row can't hold them all.
-    static func buttonsHeight(_ question: SidebarTurnQuestion, width: CGFloat) -> CGFloat {
-        let metrics = SidebarExpandedMetrics.self
-        let answers = answerButtons(question).reduce(0) { $0 + $1.button.frame.width + metrics.buttonGap }
-        return dismissButton(question).frame.width - metrics.buttonPaddingX + metrics.labelInset + answers <= width
-            ? metrics.buttonHeight : 2 * metrics.buttonHeight + metrics.buttonGap
+    static func buttons(_ question: SidebarTurnQuestion) -> SidebarQuestionButtons {
+        SidebarQuestionButtons(answers: RequestChoices.turn(question), dismiss: RequestChoices.dismissTurn)
     }
 
     func render() -> SidebarApprovalBlockRenderer.Result {
         let metrics = SidebarExpandedMetrics.self
         let bottom = top - metrics.turnQuestionBlockHeight(for: question, width: width)
-        let buttonsHeight = Self.buttonsHeight(question, width: width)
-        var views: [NSView] = []
-        var hitAreas: [SidebarHitArea] = []
-        var buttons: [String: SidebarBadgeView] = [:]
 
         var y = top
+        var views: [NSView] = []
         let choices = SidebarQuestionText.choices(question.choices)
         if !choices.texts.isEmpty {
             views += choices.labels(x: x, width: width, top: y)
@@ -168,31 +142,11 @@ struct SidebarTurnQuestionBlockRenderer {
         asked.setAccessibilityLabel("Claude asks: \(question.text)")
         views.append(asked)
 
-        var right = x + width
-        for (answer, button) in Self.answerButtons(question).reversed() {
-            button.frame.origin = NSPoint(x: right - button.frame.width, y: bottom + buttonsHeight - metrics.buttonHeight)
-            right = button.frame.minX - metrics.buttonGap
-            views.append(button)
-            let region = SidebarHitRegion.turnAnswer(
-                workspaceIndex: workspaceIndex, columnIndex: columnIndex, question: question, answer: answer
-            )
-            if let key = SidebarView.armedButtonKey(for: region) { buttons[key] = button }
-            hitAreas.append(SidebarHitArea(frame: button.frame.insetBy(dx: -3, dy: -3), region: region))
+        let buttons = Self.buttons(question).render(x: x, width: width, bottom: bottom, workspaceIndex: workspaceIndex) { choice in
+            guard case .turn(let answer) = choice else { return nil }
+            return .turnAnswer(workspaceIndex: workspaceIndex, columnIndex: columnIndex, question: question, answer: answer)
         }
-        // Its word starts where the question's lines do.
-        let dismiss = Self.dismissButton(question)
-        dismiss.frame.origin = NSPoint(x: x + metrics.labelInset - metrics.buttonPaddingX, y: bottom)
-        views.append(dismiss)
-        let region = SidebarHitRegion.turnAnswer(
-            workspaceIndex: workspaceIndex, columnIndex: columnIndex, question: question, answer: .dismiss
-        )
-        if let key = SidebarView.armedButtonKey(for: region) { buttons[key] = dismiss }
-        hitAreas.append(SidebarHitArea(frame: dismiss.frame.insetBy(dx: 0, dy: -3), region: region))
-        // Between the buttons a click does nothing. On the question and its
-        // choices it is the row's: it selects the task, as on any line.
-        let buttonsArea = NSRect(x: x, y: bottom - 3, width: width, height: buttonsHeight + 6)
-        hitAreas.append(SidebarHitArea(frame: buttonsArea, region: .actionBlock(workspaceIndex: workspaceIndex)))
-        return SidebarApprovalBlockRenderer.Result(views: views, hitAreas: hitAreas, buttons: buttons)
+        return SidebarApprovalBlockRenderer.Result(views: views + buttons.views, hitAreas: buttons.hitAreas, buttons: buttons.buttons)
     }
 }
 

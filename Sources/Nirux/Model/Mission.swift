@@ -94,10 +94,12 @@ struct Mission: Codable, Equatable {
 
     var waitingQuestion: MissionEvent? {
         guard status == .active else { return nil }
-        return events.lazy.filter { question in
-            question.kind == .question && question.parentConsumedAt == nil
-                && !events.contains { $0.kind == .response && $0.inReplyTo == question.id }
-        }.min { $0.timestamp < $1.timestamp }
+        return events.lazy.filter(isWaiting).min { $0.isAsked(before: $1) }
+    }
+
+    func isWaiting(_ question: MissionEvent) -> Bool {
+        question.kind == .question && question.parentConsumedAt == nil
+            && !events.contains { $0.kind == .response && $0.inReplyTo == question.id }
     }
 
     /// The space's Lead that sent `instruction`, if one did.
@@ -178,6 +180,9 @@ struct MissionEvent: Codable, Equatable {
     /// On a question: when it stopped waiting because its child took a
     /// prompt after it, unanswered (`MissionStore.retireQuestions`).
     var retiredAt: TimeInterval?
+    /// On a question: when the user put it aside (Dismiss). It still waits for
+    /// its answer, from them or its parent.
+    var dismissedAt: TimeInterval?
     /// On an instruction: Nirux types it at the child's next free prompt
     /// until then (`MissionEventCLI.instructionLifetime` after it was sent).
     /// Nil on one an older build recorded, which had an hour.
@@ -240,6 +245,11 @@ struct MissionEvent: Codable, Equatable {
     static func acceptable(_ recommendation: String?, of kind: QuestionKind?) -> String? {
         guard let kind else { return recommendation }
         return [.decision, .specMismatch].contains(kind) ? recommendation : nil
+    }
+
+    /// Of two questions a child waits on, the one to show: the user has dealt with one they put aside.
+    func isAsked(before other: MissionEvent) -> Bool {
+        (dismissedAt == nil ? 0 : 1, timestamp) < (other.dismissedAt == nil ? 0 : 1, other.timestamp)
     }
 
     /// An instruction neither typed, given up nor withdrawn yet.
@@ -727,6 +737,22 @@ final class MissionStore {
         return commit(updated) ? updated[missionIndex] : nil
     }
 
+    /// The user's Dismiss on a question that still waits. False when it no longer does, or the ledger couldn't be saved.
+    func dismissQuestion(_ questionID: String, at now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard ensureLoaded() else { return false }
+        for (index, mission) in missions.enumerated() where mission.status == .active {
+            guard let question = mission.events.firstIndex(where: { $0.id == questionID && mission.isWaiting($0) }) else { continue }
+            var updated = missions
+            updated[index].events[question].dismissedAt = now
+            return commit(updated)
+        }
+        return false
+    }
+
+    func isWaiting(onQuestion questionID: String) -> Bool {
+        missions.contains { mission in mission.status == .active && mission.events.contains { $0.id == questionID && mission.isWaiting($0) } }
+    }
+
     func response(to questionID: String) -> MissionEvent? {
         missions.lazy.flatMap(\.events).first(where: {
             $0.kind == .response && $0.inReplyTo == questionID
@@ -959,12 +985,18 @@ final class MissionStore {
     }
 
     /// The oldest question this child asked that nobody answered yet, in an
-    /// active Mission: the child waits for it.
+    /// active Mission: the child waits for it. One the user put aside comes last.
     func waitingQuestion(childWorkspaceID: String, childAgentUUID: String) -> AcceptedEvent? {
         missions.lazy
             .filter { $0.childWorkspaceID == childWorkspaceID && $0.childAgentUUID == childAgentUUID }
             .compactMap { mission in mission.waitingQuestion.map { AcceptedEvent(mission: mission, event: $0) } }
-            .min { $0.event.timestamp < $1.event.timestamp }
+            .min { $0.event.isAsked(before: $1.event) }
+    }
+
+    /// Whether this child ended its turn to wait for an answer. Not to a
+    /// question the user put aside: what it says after is news again.
+    func isAsking(childWorkspaceID: String, childAgentUUID: String) -> Bool {
+        waitingQuestion(childWorkspaceID: childWorkspaceID, childAgentUUID: childAgentUUID).map { $0.event.dismissedAt == nil } ?? false
     }
 
     /// The instructions not typed nor given up yet, for the sweep that

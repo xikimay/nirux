@@ -389,13 +389,14 @@ extension NiruxShellView {
         if !store.ensureLoaded() {
             found.append(CloseObstacle(refusal: Self.closeLedgerError, loss: "Nirux couldn’t read its Missions"))
         }
-        let handedOver = columns.contains { column in
-            column.agentUUID.flatMap { store.waitingQuestion(childWorkspaceID: task.id, childAgentUUID: $0) }?
-                .event.handedToUserBecause != nil
-        }
-        if handedOver {
+        let handedOver = columns.lazy.compactMap { column in
+            column.agentUUID.flatMap { store.waitingQuestion(childWorkspaceID: task.id, childAgentUUID: $0) }?.event
+        }.first { $0.handedToUserBecause != nil }
+        if let handedOver {
             found.append(CloseObstacle(
-                refusal: "“\(title)” waits for the user's answer to the question you handed them: close it once they answered.",
+                refusal: handedOver.dismissedAt == nil
+                    ? "“\(title)” waits for the user's answer to the question you handed them: close it once they answered."
+                    : "The user put aside the question of “\(title)” you handed them, unanswered: answer it with reply, or ask them, before you close it.",
                 loss: "its question to you is dropped"
             ))
         }

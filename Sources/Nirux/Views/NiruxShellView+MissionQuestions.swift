@@ -94,12 +94,12 @@ extension NiruxShellView {
             else { continue }
             let parentEnd = missionEnd(mission, parent: true)
             let parentTitle = parentEnd?.workspace.title ?? "the parent agent"
+            let answer = store.pendingAnswer(childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID)?.event
+            // An answer on its way comes before a question put aside.
             guard let question = store.waitingQuestion(
                 childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID
-            )?.event else {
-                if let answer = store.pendingAnswer(
-                    childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID
-                )?.event {
+            )?.event, question.dismissedAt == nil || answer == nil else {
+                if let answer {
                     result[ObjectIdentifier(column)] = SidebarMissionQuestion(
                         questionID: answer.inReplyTo ?? answer.id,
                         parentTitle: answer.answeredByUser == true ? "you" : parentTitle,
@@ -157,7 +157,9 @@ extension NiruxShellView {
             )
             missionParentWatch[question.id] = watch
             result[ObjectIdentifier(column)] = SidebarMissionQuestion(
-                questionID: question.id, parentTitle: parentTitle, text: question.message, handOff: handOff,
+                questionID: question.id, parentTitle: parentTitle, text: question.message,
+                handOff: question.dismissedAt == nil ? handOff : nil, isDismissed: question.dismissedAt != nil,
+                hasMovedOn: question.dismissedAt.map { column.pty?.agentLastTurnEndedAt ?? 0 > $0 } ?? false,
                 askedAt: question.timestamp, kind: question.questionKind, recommendation: question.recommendation
             )
         }
@@ -205,7 +207,7 @@ extension NiruxShellView {
         }
         guard pty.mayAskParent(endingTurnAt: request.turnEndedAt) else { return false }
         // It asked with `--mission ask` meanwhile: it waits on that one.
-        if store.waitingQuestion(childWorkspaceID: mission.childWorkspaceID, childAgentUUID: agentUUID) != nil { return true }
+        if store.isAsking(childWorkspaceID: mission.childWorkspaceID, childAgentUUID: agentUUID) { return true }
         guard let message = TurnEndText.questionForParent(request.message, asking: question),
               let asked = store.accept(MissionEvent(
                   id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
@@ -232,8 +234,8 @@ extension NiruxShellView {
     /// A question that just came to the user lights its workspace (the
     /// ring, the Dock badge) and, with Nirux in the background, bounces the
     /// Dock icon and posts a notification: once per hand-off. A hand-off
-    /// that ended (answered, retired, typed into the parent's prompt) puts
-    /// that out.
+    /// that ended (answered, dismissed, retired, typed into the parent's
+    /// prompt) puts that out.
     func noteMissionQuestionHandOffs(_ questions: [ObjectIdentifier: SidebarMissionQuestion]) {
         var handedOff: [String: String] = [:]
         for workspace in workspaces {
@@ -268,11 +270,26 @@ extension NiruxShellView {
             missionReplyQuestionID = nil
             return
         }
-        guard !questions.values.contains(where: { $0.questionID == shown && !$0.isAnswered }) else { return }
+        // A newer question may have taken the row of one the user put aside.
+        guard !questions.values.contains(where: { $0.questionID == shown && !$0.isAnswered }),
+              !MissionStore.shared.isWaiting(onQuestion: shown), squadWait(shown) == nil
+        else { return }
         popover.close()
         missionReplyPopover = nil
         missionReplyQuestionID = nil
         showToast("That question was answered, or its task moved on")
+    }
+
+    /// A button under a question, on its row or its card.
+    func answerMission(_ click: SidebarMissionAnswerClick, button: NSView?) {
+        switch click.answer {
+        case .accept: _ = acceptMissionRecommendation(click.questionID)
+        case .reply:
+            showMissionReplyPopover(
+                workspaceIndex: click.workspaceIndex, columnIndex: click.columnIndex, anchor: button, questionID: click.questionID
+            )
+        case .dismiss: dismiss(.missionQuestion(id: click.questionID))
+        }
     }
 
     /// The card's question row was clicked: the whole question and a reply
@@ -326,7 +343,7 @@ extension NiruxShellView {
 
     func replyToThreadQuestion(_ id: String, in workspaceID: String, text: String) -> TaskThreadContentView.ReplyResult {
         if let isAnswered = answerSquad(id, reply: text) {
-            let isOpen = workspaces.contains { squadQuestion(in: $0)?.question.questionID == id }
+            let isOpen = squadWait(id) != nil
             return isAnswered ? .sent : isOpen ? .retry : .noLongerOpen
         }
         let store = MissionStore.shared

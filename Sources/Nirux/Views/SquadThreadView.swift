@@ -20,7 +20,8 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
 
     var onOpen: (_ agentUUID: String) -> Void = { _ in }
     /// False keeps the text in the field.
-    var onSay: (String) -> Bool = { _ in true }
+    /// The user's words, and whose question a button of the thread answers.
+    var onSay: (String, Squad.Party?) -> Bool = { _, _ in true }
     var onGoOn: () -> Void = {}
     var onPause: () -> Void = {}
     var onFocus: () -> Void = {}
@@ -55,6 +56,9 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         var asks: Int?
         var isHeld: Bool
         var isPaused: Bool
+        /// Go On under the last message: an answer to a question that asks lets them go on too.
+        var offersGoOn: Bool
+        var listener: Squad.Party
         var height: CGFloat
     }
 
@@ -179,16 +183,24 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
 
     @objc private func send() {
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, onSay(text) else { return }
+        guard !text.isEmpty, onSay(text, nil) else { return }
         field.stringValue = ""
         needsLayout = true
     }
 
     @objc private func pauseOrGoOn() { squad.isHeld ? onGoOn() : onPause() }
     @objc private func goOn() { onGoOn() }
-    @objc private func sayYes() { _ = onSay("Yes.") }
-    @objc private func sayNo() { _ = onSay("Not yet.") }
-    @objc private func reply() { window?.makeFirstResponder(field) }
+    @objc private func sayYes() { _ = onSay("Yes.", squad.openQuestion?.from) }
+    @objc private func sayNo() { _ = onSay("Not yet.", squad.openQuestion?.from) }
+    @objc private func reply() {
+        // What is written here goes to everyone once the question is put aside.
+        if squad.isQuestionDismissed, let asker = squad.openQuestion?.from, squad.addressee(of: field.stringValue) == nil {
+            field.stringValue = "@\(squad.name(asker)): \(field.stringValue)"
+        }
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.moveToEndOfDocument(nil)
+    }
+
     @objc private func showEarlier() {
         listed = .max
         show()
@@ -230,7 +242,8 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         let now = Shown(
             faces: .init(members: squad.present.map(\.name), asker: asker?.from, working: working, moves: moves, width: bounds.width),
             messages: messages, hidesEarlier: squad.messages.count > listed, asks: asker?.number, isHeld: squad.isHeld,
-            isPaused: squad.isPaused, height: scroll.contentSize.height
+            isPaused: squad.isPaused, offersGoOn: squad.isHeld && (asker == nil || squad.isQuestionDismissed), listener: squad.listener,
+            height: scroll.contentSize.height
         )
         guard now != shown, bounds.width > Self.textX * 2 else { return }
         let atEnd = isAtEnd || shown == nil, place = readersPlace
@@ -240,15 +253,13 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         pause.toolTip = now.isHeld ? "Go On" : "Pause: what they say waits"
         pause.setAccessibilityLabel(now.isHeld ? "Go On" : "Pause")
         field.placeholderAttributedString = NSAttributedString(
-            string: asker.map { "Answer \(squad.name($0.from)), or @ another" } ?? "Message the squad, or @ one agent",
+            string: now.listener == .everyone ? "Message the squad, or @ one agent" : "Answer \(squad.name(now.listener)), or @ another",
             attributes: [.font: Theme.Font.titleAtRest, .foregroundColor: Theme.Color.textSecondary]
         )
         showRows(messages, asks: now.asks)
         let names = squad.present.filter { working.contains($0.agentUUID) }.map(\.name)
         atWork.stringValue = "\(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(names.count == 1 ? "is" : "are") working"
         held.stringValue = now.isPaused ? "Paused. They wait." : "\(Squad.longestTalk) messages without you. They wait."
-        // An answer lets them go on.
-        let waits = now.isHeld && now.asks == nil
         var y = put(earlier, now.hidesEarlier, at: 10)
         for row in rows {
             row.view.frame.origin.y = y
@@ -256,8 +267,8 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         }
         y = put(starting, messages.isEmpty, at: y + 10)
         y = put(atWork, !names.isEmpty, at: y)
-        y = put(held, waits, at: y)
-        y = put(lets, waits, at: y - 6)
+        y = put(held, now.offersGoOn, at: y)
+        y = put(lets, now.offersGoOn, at: y - 6)
         // Few messages sit right above the composer, as in any conversation.
         let height = max(scroll.contentSize.height, y), down = height - y
         document.subviews.forEach { $0.frame.origin.y += down }

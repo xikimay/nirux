@@ -492,8 +492,8 @@ enum DailyPass {
         var waits: (onUser: [String], onLead: [String], redCI: [String]) {
             let open = tasks.filter { !$0.mergedLately }
             return (
-                open.filter { $0.waitsOnUser != nil || $0.question?.handedToUser == true }.map(\.title),
-                open.filter { $0.question.map { !$0.handedToUser } ?? false }.map(\.title),
+                open.filter { $0.waitsOnUser != nil || $0.question.map { $0.handedToUser && !$0.isDismissed } ?? false }.map(\.title),
+                open.filter { $0.question.map { !$0.handedToUser || $0.isDismissed } ?? false }.map(\.title),
                 open.filter { $0.pullRequest?.state == .open && $0.pullRequest?.ciStatus == "FAILURE" }
                     .map { "\($0.title) (#\($0.pullRequest?.number ?? 0))" }
             )

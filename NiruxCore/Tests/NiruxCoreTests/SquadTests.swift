@@ -153,6 +153,61 @@ struct SquadTests {
         #expect(squad.openQuestion?.text == "And now?")
     }
 
+    @Test func aQuestionPutAsideStaysOpenAndANewOneAsks() throws {
+        var squad = shop()
+        try squad.say("Put it online?", from: "m", to: "user", isYesNo: true, at: 1)
+        squad.dismissWait()
+        #expect(squad.isQuestionDismissed)
+        #expect(squad.openQuestion?.text == "Put it online?")
+        #expect(mails(&squad).isEmpty, "nobody is told")
+        #expect(try JSONDecoder().decode(Squad.self, from: JSONEncoder().encode(squad)).isQuestionDismissed)
+        try squad.say("Which currency?", from: "s", to: "user", at: 2)
+        #expect(!squad.isQuestionDismissed)
+        #expect(squad.waitForUser?.message.text == "Which currency?")
+        squad.sayAsUser("Euros.", at: 3)
+        #expect(squad.messages.last?.to == .member("Scout"))
+    }
+
+    @Test func aWordToGoOnDoesNotAnswerAQuestionPutAside() throws {
+        var squad = shop()
+        try squad.say("Put it online?", from: "m", to: "user", isYesNo: true, at: 1)
+        squad.dismissWait()
+        for _ in 0..<Squad.longestTalk { try squad.say("Look.", from: "c", to: "Scout", at: 2) }
+        #expect(squad.waitForUser?.isQuestion == false)
+        squad.sayAsUser("Yes.", at: 3)
+        #expect(squad.messages.last?.to == .everyone)
+        #expect(squad.openQuestion?.text == "Put it online?")
+        let told = mails(&squad)
+        #expect(told["m"]?.hasSuffix("the user → everyone: Yes.\n(Your question to the user still waits: none of this answers it.)") == true)
+        #expect(told["s"]?.hasSuffix("the user → everyone: Yes.") == true)
+        squad.sayAsUser("@Maker Yes.", at: 4)
+        #expect(squad.openQuestion == nil)
+    }
+
+    @Test func anAnswerGoesToItsAskerWhateverItStartsWith() throws {
+        var squad = shop()
+        squad.join(name: "Critic 2", role: "checks again", agentUUID: "c2")
+        for answer in ["2 retries", "2", "@2x only"] {
+            try squad.say("How many?", from: "c", to: "user", at: 1)
+            squad.dismissWait()
+            let asker = try #require(squad.openQuestion?.from)
+            squad.sayAsUser(answer, answering: asker, at: 2)
+            #expect(squad.messages.last.map { [$0.text, squad.name($0.to)] } == [answer, "Critic"])
+            #expect(squad.openQuestion == nil)
+        }
+    }
+
+    @Test func aLongTalkPutAsideStaysOnPause() throws {
+        var squad = shop()
+        for _ in 0..<Squad.longestTalk { try squad.say("Look.", from: "c", to: "Maker", at: 1) }
+        #expect(squad.waitForUser?.isQuestion == false)
+        squad.dismissWait()
+        #expect(squad.waitForUser == nil)
+        #expect(squad.isHeld && squad.isPaused)
+        squad.goOn()
+        #expect(!squad.isHeld)
+    }
+
     @Test func theUserNamesWhoTheyTalkTo() {
         var squad = shop()
         squad.join(name: "Critic 2", role: "checks again", agentUUID: "c2")

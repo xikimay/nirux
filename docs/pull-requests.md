@@ -59,7 +59,7 @@ The selected row shows the counts, people and bots apart. A click on them lists 
 
 It waits while the agent works, asks you something, has text in its prompt, or a Mission message waits for it; while you're on its terminal; while the checkout has uncommitted changes to tracked files (untracked files don't count) or isn't at the pull request's head; and while a merge queue holds the pull request or auto-merge is on. A review thread whose last comment is yours waits on its reviewer. One round runs at a time across tasks; the row reads `Auto follow-up 1/3 · failed checks` meanwhile.
 
-The row reads `Needs you · …` in amber with the reason when a fourth round would be due, when a round pushed nothing while its problem is still there, or when the checkout still isn't at the pull request's head 10 minutes after a round. No round goes until the pull request's head moves or the problem goes away; a prompt into the agent clears the amber line. Your own **Address** or **Ask Agent Why CI Failed** takes that feedback or failure out of its hands. Tasks only: never the main checkout or the Lead. A Claude Code resumed after a relaunch takes no round until it has taken a prompt, as with Mission messages. Its decisions go to the `followUp` log category.
+The row reads `Needs you · …` in amber with the reason when a fourth round would be due, when a round pushed nothing while its problem is still there, or when the checkout still isn't at the pull request's head 10 minutes after a round. No round goes until the pull request's head moves or the problem goes away; a prompt into the agent, or **Dismiss Follow-Up Notice** in the row's menu, clears the amber line. Your own **Address** or **Ask Agent Why CI Failed** takes that feedback or failure out of its hands. Tasks only: never the main checkout or the Lead. A Claude Code resumed after a relaunch takes no round until it has taken a prompt, as with Mission messages. Its decisions go to the `followUp` log category.
 
 ## Branch Review
 
@@ -136,6 +136,10 @@ Once you said yes to merges three times in a row, the agent's row offers **Alway
 Only routine merges count, those with nothing to warn you of. A `no`, an Undo or a Stop starts the count again. In a space with a Lead, it is the Lead that then starts the queue; without one, tasks queue their own pull request.
 
 [What you said no to](#saying-no) is still asked. **Space Settings › Lead** says until when it is on, and turns it off at any time; turned off then on again there, it has no end. When the 30 days are over, Nirux asks you again, a train under way stops before its merge, and your next yes offers **Always…** again, unless you said no to a merge in between.
+
+Before you leave for the night, type `full autonomy` to an agent, alone or in a longer message (`full autonomy until tomorrow, I'm off to bed`). The words allow nothing yet: they open a card already filled in, with what may merge without asking you until 9:00 in the morning. **Allow** gives it, and what was waiting for your click and can go then goes too. In a space with a Lead, tick **Allow without local code review** as well to let through what no local code review has read. A pull request with a warning, or that you said no to, still waits for you.
+
+The agent hears what you chose. **Not Now** allows nothing, and the words open the card again when you want it. Nirux knows them in English, French, Spanish, German, Italian and Portuguese, when you type them yourself: pasted, they open nothing. The space needs a [merge queue](#fill-in-the-merge-queue).
 
 ### Saying no
 

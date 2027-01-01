@@ -116,6 +116,9 @@ extension TaskThread {
                 if let at = event.handedToUserAt {
                     events.append(Event(time: at, kind: .handedToUser, by: parent, text: event.handedToUserBecause, ref: event.id))
                 }
+                if let at = event.dismissedAt {
+                    events.append(Event(time: at, kind: .questionDismissed, by: .user, ref: event.id))
+                }
                 if let at = event.retiredAt {
                     events.append(Event(time: at, kind: .questionRetired, ref: event.id))
                 }

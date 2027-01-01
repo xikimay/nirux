@@ -1,10 +1,10 @@
 # Agreements
 
-> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30; the receipt, typed answers to the card, tasks' proposals on it, the setup card, the mark, the gate before a merge and the rule on 2026-12-31.\
+> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30; the receipt, typed answers to the card, tasks' proposals on it, the setup card, the mark, the gate before a merge, the rule and “full autonomy” on 2026-12-31.\
 > **Differs today:** nothing known.\
 > **User guide:** [Pull requests](../pull-requests.md#what-you-agreed-to).
 
-Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. What lets a merge of Nirux's through, or keeps it back, is [the gate](#the-gate). Nirux asks for the merges a Lead or a task proposes, on [a card](#the-card), and says what it understood of the answer on [a receipt](#the-receipt). It asks for [what an agent may not set up alone](#the-setup-card) on a card too. Someone who keeps saying yes can stop being asked for a time, with [a rule](#the-rule).
+Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. What lets a merge of Nirux's through, or keeps it back, is [the gate](#the-gate). Nirux asks for the merges a Lead or a task proposes, on [a card](#the-card), and says what it understood of the answer on [a receipt](#the-receipt). It asks for [what an agent may not set up alone](#the-setup-card) on a card too. Someone who keeps saying yes can stop being asked for a time, with [a rule](#the-rule), or [until the morning](#until-the-morning).
 
 The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself, `Asks.tla` for the card, `Receipts.tla` for a yes from the word to the merge, and its Undo, `Gate.tla` for the gate, `Rule.tla` for a right that ends and for what offers it. Each `_Buggy` config there shows what breaks without one of the rules below.
 
@@ -58,7 +58,7 @@ When the user wrote again between a yes and the merge, without a yes or a no, th
 
 A Lead calls `queue_merge`, or a task `queue_pull_request`, in a space that keeps the Start for the user. Nirux used to open the merge queue's sheet over their work; it now puts one card in "Waiting for you", and the call returns at once, telling the Lead to end its turn. The user answers when they like: Merge, Not Now, or Review…, which opens the sheet on what they left ticked. The Lead gets the answer as a `[Nirux Mission]` line.
 
-With **Allow Lead to start the merge queue** on: no card, no wait, the sheet where it opened already, and a task's proposal goes to the Lead. With **Allow tasks to queue their own pull request** on, theirs leave by themselves, with no card either. Only what the user said no to is still [asked on the card](#the-gate).
+With **Allow Lead to start the merge queue** on: no card, no wait, the sheet where it opened already, and a task's proposal goes to the Lead. With **Allow tasks to queue their own pull request** on, theirs leave by themselves, with no card either. What an open card has when one is turned on [goes too](#what-waits-goes-too). Only what the user said no to is still [asked on the card](#the-gate).
 
 **What it shows.** The words are Nirux's; the Lead gives numbers. Each pull request is a line, with its title, its head, its checks and what the sheet would warn of (no code review yet, a check only a new run can turn green, a workflow file). A train that waits to be resumed, whose place the new queue would take, is named too. Several have a box each, ticked: one the user unticks is a no for that version. Under them, what a yes does: the base, the cadence, the post-merge workflow, and that a dry run merges nothing. All the pull requests can go, or the user isn't asked and the Lead hears which can't, and why.
 
@@ -101,7 +101,7 @@ A yes that stands serves the next `queue_merge` or `queue_pull_request` for the 
 
 **The click** sets what is ticked through the functions Settings and Space Settings use, starts the Lead as its menu does, and shows on the agent's row with Undo. The steps left keep a card of their own. What can't be saved is said to the user and to the agent. A setting that does nothing without another one is only asked with it, and only set with it. Once the task that asked is closed, the Lead's row has the card and the Undo.
 
-**While it waits**, Nirux compares it with the settings at each heartbeat. What is set or done leaves the card, and the agent hears it once. GitHub is done when `gh` has an account. The iPhone is one line that goes through what is left, in order (`PhoneStep`): the server, its token, a server that pairs iPhones, the phones' token, the pairing. Each time one is done, the agent hears it with the next. **Not Now** is a no to the rest of the way. The line is done when the server lists a paired phone. With Nirux in front, it reads all this every 30 seconds while the line waits, or every ten minutes once the Keychain or the server has refused its token. An agent's call, `read_setup` included, waits 20 seconds at most for it. In those ten minutes, `read_setup` asks the server again but not the Keychain, unless the user acted on it: a click on the line, a check or a save in Settings. A token the server refuses is a step to do. A server Nirux can't reach is not: `read_setup` says why it couldn't check, `change_setup` doesn't ask for it, and a line that waits already keeps its words. A line that now warns of more loses the tick the user had put. While `defaults.json` can't be read, the card stays as it is and the click sets nothing. After a relaunch the card is worded again from the catalogue, with the ticks it first had, as a merge's card is: a line written into `asks.json` that isn't in it shows nowhere.
+**While it waits**, Nirux compares it with the settings at each heartbeat. What is set or done leaves the card, and the agent hears it once. GitHub is done when `gh` has an account. The iPhone is one line that goes through what is left, in order (`PhoneStep`): the server, its token, a server that pairs iPhones, the phones' token, the pairing. Each time one is done, the agent hears it with the next. **Not Now** is a no to the rest of the way. The line is done when the server lists a paired phone. With Nirux in front, it reads all this every 30 seconds while the line waits, or every ten minutes once the Keychain or the server has refused its token. An agent's call, `read_setup` included, waits 20 seconds at most for it. In those ten minutes, `read_setup` asks the server again but not the Keychain, unless the user acted on it: a click on the line, a check or a save in Settings. A token the server refuses is a step to do. A server Nirux can't reach is not: `read_setup` says why it couldn't check, `change_setup` doesn't ask for it, and a line that waits already keeps its words. A line that now warns of more loses the tick the user had put. While `defaults.json` can't be read, the card stays as it is and the click sets nothing. After a relaunch the card is worded again from the catalogue, with the ticks it first had but for those the user took off, as a merge's card is: a line written into `asks.json` that isn't in it shows nowhere.
 
 **Where there is no card.** Turning the team off, which closes the Lead and the Board and asks for itself; keeping no conversation, which deletes some; setup scripts, environment variables. The Nirux Cloud server and the tokens are typed in Settings, which the iPhone's line opens: no tool takes one, and no agent sees one, nor the server's address.
 
@@ -157,7 +157,7 @@ Each one reaches the card, the yeses that stand, the noes kept, the receipt and 
 | "stop" | the yeses nothing used yet; no no kept |
 | the task closed or discarded | what it proposed leaves the card, unless the Lead asked for it too |
 | the space deleted | its card, yeses and noes go with it |
-| either switch turned on | nothing new is asked; an open card stays, and still works |
+| either switch turned on | nothing new is asked, and [what it covers](#what-waits-goes-too) of an open card goes; the rest stays, and still works |
 
 Not a word of the user's, but it counts: a push ends a yes nothing used, and brings the card back with the new head; a queue that has a pull request already takes it off the card; one that stopped by itself brings back what tasks proposed, but for what a yes still stands for, which waits for the Lead's call; merged or closed elsewhere, it leaves everything; a quit ends every yes.
 
@@ -200,13 +200,44 @@ After the third yes in a row to merges, the agent's row offers **Always…**. It
 
 **The end is kept beside the right**, in a field of its own of Nirux's record (`GivenRights`), never in `defaults.json`. A Nirux from before the ends doesn't know that field and loses the right: it can't keep it for good. Undo, a save of the Defaults tab and any other setting carry the end along. Only the user's own switch gives a right for good: turned off, then on again.
 
-**At the end**, nobody has to click. Each merge reads the end itself, so a train queued before it stops at the gate and stays open to resume. What shows follows from a deadline (`atWallTime`), and at the next launch when Nirux was closed: the switch goes off, the file loses the right, and Space Settings › Lead says until when it was on. The record keeps the end, so the first yes after it offers **Always…** again, unless a no came in between.
+**At the end**, nobody has to click. Each merge reads the end itself, so a train queued before it stops at the gate and stays open to resume. What shows follows from a deadline (`atWallTime`), and at the next launch when Nirux was closed: the switch goes off, the file loses the right, and Space Settings › Lead says until when it was on, for a week. The record keeps the end, so the first yes after it offers **Always…** again, unless a no came in between.
 
 **A shorter end the Keychain refuses** takes the right out at once, and out of the file: the Keychain still has the later end, which would hold again at the next launch.
 
 **What You Agreed To…** starts with what is allowed now in the space, until when, and how many merges it let through since when, as far as the log goes back, once GitHub was read whole. It says so of a right without an end too. The row opens the switch.
 
 To open such a card with other rights or another end: `NiruxShellView.openRule(_:sparing:by:inSpace:)` with a `MergeRule`.
+
+### Until the morning
+
+“Full autonomy”, typed to an agent, opens a card already filled in: the right above until 9:00, ticked, and in a space with a Lead, **Allow without local code review**, unticked, where it is off. The words give nothing, the click does. It is the rule's card, opened another way (`MergeRule.Way`), with the same record, switch and Undo. A space has one card for both: the one that opens takes the other's place. A **Not Now** to one puts off neither the other nor the words, whose card opens each time.
+
+**Which words.** Only a message the user typed whole, key by key, on one line: not one pasted, dictated, clicked, sent from the iPhone or by a Lead, nor one of Nirux's. `AutonomyPhrases` looks in each part of a sentence for a word for “full” next to one for “autonomy”, each in English, French, Spanish, German, Italian or Portuguese, in one language or two (“full autonomie”), with up to two typing mistakes in the second and one in the first. What stands around them doesn’t count: “finish it, then you do it all in full autonomy” opens the card as “full autonomy” does. Since the card gives nothing, one too many costs a click and one missed a night. “Full automatic” and “total economy” are other words. A question, a quote, a command or a negation of the words opens nothing (“I'm not here tonight” is none), nor does a message that also keeps a merge back (“but leave #12 alone”, “not yet”). It is no yes to what the agent had asked, and the log keeps none of its words.
+
+**Until when.** The next 9:00 at least four hours away, by the Mac's clock and time zone: at 23:30 or 3:00 the coming one, at 7:00 the next day's. The card says the day when it isn't today.
+
+**Where it shows.** On the row of that agent and in "Waiting for you", ahead of what agents ask, without a notification. The list doesn't open by itself, since it would take the keyboard from someone still typing. While the sidebar is folded, a toast says where the card is. Nothing opens in General, with the team off, or where no merge queue is set up.
+
+**On already.** When the queue starts without the user until then at least, a toast says so, once a day for a space, and no card opens. Otherwise the card has only what isn't on for as long, so no click shortens a right. The review's box can only be ticked beside the other: alone, that right does nothing.
+
+**After it.** The agent hears what may merge and until when, and so does the Lead when it is another one. After **Not Now**, it hears that nothing was allowed. The end is a rule's, but for one thing: a night brings **Always…** back after three new yeses, not at the first. Undo puts back what was there, the end of a rule that was over included. A relaunch brings an open card back until its 9:00, with what isn't on then. An end written into `asks.json` can't be later than what the words would give at that moment.
+
+**What the night let through** can be read: in `agreements.jsonl`, the intents let through by a setting (`isBySetting`) between the click and the end. The click is in `asks.json`: the ask of kind `rule` with lines in `@morning`, its answer in `yes`, its time in `endedAt`, and the end it gave in `option`.
+
+#### What waits goes too
+
+Once a right is on, by a card or by its switch, Nirux queues what it covers of the open merge card, with no other click. It does so itself, at its next heartbeat, since the agent that asked may be gone by then. It reads GitHub again, then starts by the same function as the Lead's own `queue_merge`: a new queue, or the train after the one running. Under the tasks' right, what a task proposed takes its usual way to the next train, which leaves ten minutes after the last request; its card stays until then, and a tick taken off meanwhile holds it.
+
+The card keeps a pull request until a queue holds it, so none is lost on the way. A repository has one queue, so an agent that calls `queue_merge` meanwhile merges nothing twice.
+
+These stay on the card, for the user:
+
+- what they unticked, or said no to, a moment before the words included. Neither a relaunch nor the Lead's own `queue_merge` gets past a box they unticked;
+- what the card warns of, and what no local code review read while that right is off;
+- all of it, while the Board has a list of their own or a train waits to be resumed: a new queue would take its place;
+- all of it, after a stop that needs a person (GitHub, a merge or a nightly that failed, a Stop), unless the user gave the right on a card since: the user or the Lead starts the next queue.
+
+What GitHub or the queue refuses is tried again every 5 minutes.
 
 ## Task starts and cleanups
 

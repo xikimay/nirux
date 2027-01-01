@@ -39,7 +39,10 @@ final class AskLinesView: FlippedView {
         let ticks = card.lines.filter { $0.button == nil }, own = card.lines.filter { $0.button != nil }
         let isAlone = ticks.count == 1 && ticks.allSatisfy { $0.startsTicked && $0.isTicked }
         if shown?.asAsked == card.asAsked, isAlone || ticks.isEmpty || !boxes.isEmpty {
-            for line in ticks { boxes[line.id]?.state = line.isTicked ? .on : .off }
+            for line in ticks {
+                boxes[line.id]?.state = line.isTicked ? .on : .off
+                boxes[line.id]?.isEnabled = card.canTick(line)
+            }
             return
         }
         subviews.forEach { $0.removeFromSuperview() }
@@ -47,19 +50,20 @@ final class AskLinesView: FlippedView {
         let about = [text(card.text, color: Theme.Color.textSecondary, toolTip: card.text)]
             + card.warnings.map { text($0.asWarning, color: .niruxWarning, toolTip: $0) }
         let title = text(Self.stepsTitle, font: Theme.Font.bodyEmphasized, color: Theme.Color.textPrimary, toolTip: Self.stepsTitle)
-        rows = ticks.map { isAlone ? Row(texts: [titleText($0)] + texts(of: $0)) : tickRow($0) }
+        rows = ticks.map { isAlone ? Row(texts: [titleText($0)] + texts(of: $0)) : tickRow($0, isEnabled: card.canTick($0)) }
             + (ticks.isEmpty ? [] : [Row(texts: about)])
             + (own.isEmpty ? [] : [Row(texts: [title])]) + own.map(stepRow)
         rows.flatMap(\.views).forEach(addSubview)
     }
 
-    private func tickRow(_ line: AskCard.Line) -> Row {
+    private func tickRow(_ line: AskCard.Line, isEnabled: Bool) -> Row {
         let box = TickBox(checkboxWithTitle: line.title, target: self, action: #selector(tick(_:)))
         box.acceptsPress = { [weak self] in self?.canAnswer?(.tick(line: line.id)) == true }
         box.font = Theme.Font.body
         box.lineBreakMode = .byTruncatingTail
         box.refusesFirstResponder = true
         box.state = line.isTicked ? .on : .off
+        box.isEnabled = isEnabled
         box.toolTip = Self.toolTip(line)
         box.setAccessibilityHelp(Self.help(line))
         boxes[line.id] = box

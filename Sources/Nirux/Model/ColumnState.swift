@@ -645,6 +645,16 @@ final class ColumnState {
         if let notice = deferredAgent?.notice { deferredAgentOverlay?.configure(notice) }
     }
 
+    /// The row stops saying what its agent had asked before a relaunch. The conversation still has it.
+    func dismissRestingQuestion() -> Bool {
+        guard deferredAgent?.asked != nil else { return false }
+        deferredAgent?.asked = nil
+        restoredColumn?.lastAgentQuestion = nil
+        // It waited for the user: no relaunch tells it to go on.
+        if restoredColumn?.lastAgentStatus == .working { restoredColumn?.lastAgentStatus = .idle }
+        return true
+    }
+
     /// Take the agent this column waits to start: its notice goes and the
     /// column no longer waits. Nil when nothing waits.
     func takeDeferredAgent() -> DeferredAgentLaunch? {

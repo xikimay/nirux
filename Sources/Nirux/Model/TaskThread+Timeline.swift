@@ -33,9 +33,10 @@ extension TaskThread {
                 }
             }
             for question in questions where question.isOpen {
-                let needsUser = question.handoff != nil || question.asked.recipient == .user
+                let isDismissed = question.dismissedAt != nil
+                let needsUser = !isDismissed && (question.handoff != nil || question.asked.recipient == .user)
                 let owner = (question.asked.recipient ?? .parentTask).rawValue
-                let label = needsUser ? "Needs you" : "Waiting on \(owner)"
+                let label = isDismissed ? "Dismissed" : needsUser ? "Needs you" : "Waiting on \(owner)"
                 let text = [question.asked.text, question.asked.note].compactMap { $0 }.map(Self.words).joined(separator: "\n")
                 current.append(Line(label: label, text: text, time: question.asked.time, needsUser: needsUser,
                                     questionID: question.asked.ref))
@@ -86,6 +87,7 @@ extension TaskThread {
             case .tell: label = "Instruction"
             case .result: label = "Result"
             case .handedToUser: label = "Handed to you"
+            case .questionDismissed: label = "You dismissed the question"
             case .questionRetired: label = "Question retired"
             case .review: label = "Review"
             case .findings: label = "Findings"
