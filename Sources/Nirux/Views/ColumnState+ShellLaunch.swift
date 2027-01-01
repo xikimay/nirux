@@ -117,10 +117,7 @@ extension ColumnState {
             return endShellLaunch("launch ended with its terminal")
         }
         guard !isRestartingShell else { return followShellLaunch(launch) }
-        if !launch.reachedCommand, FileManager.default.fileExists(atPath: launch.commandBegan.path) {
-            try? FileManager.default.removeItem(at: launch.commandBegan)
-            shellLaunch?.reachedCommand = true
-        }
+        noteCommandBegan()
         if pty.hasExited {
             return markDidNotStart(.terminalEnded)
         }
@@ -157,8 +154,17 @@ extension ColumnState {
         shellLaunch?.agentSince = since
     }
 
+    private func noteCommandBegan() {
+        guard let launch = shellLaunch, !launch.reachedCommand,
+              FileManager.default.fileExists(atPath: launch.commandBegan.path) else { return }
+        try? FileManager.default.removeItem(at: launch.commandBegan)
+        shellLaunch?.reachedCommand = true
+    }
+
     func markDidNotStart(_ why: ShellLaunch.NotStarted) {
         guard shellLaunch?.didNotStart == false else { return }
+        // A short command begins and ends between two checks.
+        noteCommandBegan()
         shellLaunch?.agentSince = nil
         shellLaunch?.notStarted = why
         onLaunchFailure?(self)
