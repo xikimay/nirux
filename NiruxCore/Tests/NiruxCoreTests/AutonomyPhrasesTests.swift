@@ -23,30 +23,48 @@ struct AutonomyPhrasesTests {
         "piena autonomia", "hai piena autonomia fino a domani", "autonomia totale, vado a letto", "lavora in completa autonomia", "ti lascio in piena autonomia",
         // pt
         "autonomia total", "você tem autonomia completa até amanhã", "trabalhe com total autonomia", "autonomia total, boa noite",
+        // Two languages.
+        "full autonomie", "en full autonomie", "go full autonomie", "total autonomie", "volle autonomy", "autonomie full", "complete autonomia",
+        // Typing mistakes.
+        "full autonmie", "ful autonomy", "full autonomi", "flul autonomy", "fulll autonomy", "full automony", "full auotnomy", "ful autnomie",
+        "complet autonomie", "totalement autonoe", "fully autonomus", "volle Autonommie",
+        // Whatever stands around.
+        "full autonomy to merge", "full autonomie pour fusionner", "full autonomy to merge what is ready", "full autonomy to merge what waits", "finish it, then you do it all in full autonomy",
+        "once the lamp page is done you may carry on in full autonomy with the rest of the list", "how about full autonomy tonight",
+        "full autonomy, merge it all but keep me posted", "full autonomy to merge I'll be back at nine", "t'as qu'à finir la lampe en full autonomie et merger",
+        // One too many costs a click.
+        "add a full autonomy card", "the full autonomy card is broken", "full autonomy isn't on", "the battery has full autonomy of 9 hours",
     ])
     func theUserGivesFullAutonomy(message: String) { #expect(Agreement.saysFullAutonomy(message)) }
 
     @Test(arguments: [
         // A negation.
-        "no full autonomy", "you don't have full autonomy", "not full autonomy yet", "full autonomy? no", "full autonomy, not yet", "full autonomy isn't on",
-        "without full autonomy", "pas d'autonomie complète", "tu n'as pas toute autonomie", "sans autonomie totale", "autonomie totale, pas encore",
-        "continue pas en autonomie totale", "tu peux pas être totalement autonome", "arbeite nicht in voller Autonomie", "work on it but never in full autonomy",
+        "no full autonomy", "you don't have full autonomy", "not full autonomy yet", "full autonomy? no", "full autonomy, not yet",
+        "without full autonomy", "don't finish the lamp page in full autonomie", "pas d'autonomie complète", "tu n'as pas toute autonomie",
+        "sans autonomie totale", "autonomie totale, pas encore", "continue pas en autonomie totale", "tu peux pas être totalement autonome",
+        "arbeite nicht in voller Autonomie", "work on it but never in full autonomy",
         "keep going, not in full autonomy", "do nothing in full autonomy", "trabaja nunca con total autonomía",
-        "no tienes autonomía total", "keine volle Autonomie", "du hast nicht volle Autonomie", "non hai piena autonomia", "não tem autonomia total",
+        "no tienes autonomía total", "no trabajes en autonomía total", "keine volle Autonomie",
+        "du hast nicht volle Autonomie", "non hai piena autonomia", "não tem autonomia total",
         // It keeps a merge.
-        "full autonomy, but don't merge", "full autonomy and don't merge anything", "full autonomy except merges", "full autonomy, leave #12 alone",
+        "full autonomy, but #12 waits", "full autonomy, I'll merge #12", "full autonomy, but don't merge",
+        "full autonomy and don't merge anything", "full autonomy except merges", "full autonomy, leave #12 alone",
+        "full autonomy to merge everything but #12", "full autonomy, merge all but the lamp page", "full autonomie pour merger sauf la #12",
         "full autonomy, but not #12", "Full autonomy tonight. Don't merge without me.", "full autonomy, ask me before merging", "full autonomy, nothing gets merged",
         "autonomie complète mais ne merge pas", "autonomie complète, laisse la #12", "autonomía total, pero sin fusionar", "volle Autonomie, aber nicht mergen",
         "piena autonomia ma non fare merge", "autonomia total mas não faça merge",
         // A question.
         "full autonomy?", "do you want full autonomy?", "what is full autonomy", "are you in full autonomy", "tu as toute autonomie ?", "¿autonomía total?",
-        "should I give you full autonomy", "you have full autonomy, right?",
+        "should I give you full autonomy", "you have full autonomy, right?", "what does full autonomie do", "est-ce que t'es en full autonomie",
         // A quote.
         "> full autonomy", "the user typed “full autonomy”", "\"full autonomy\" does nothing", "say 'full autonomy' to it", "« autonomie totale »",
         "`full autonomy`",
         // Something else.
-        "add a full autonomy card", "the full autonomy card is broken", "full autonomy is a bad name", "autonomy", "the battery has full autonomy of 9 hours",
-        "l'autonomie complète du vélo est de 80 km", "/full autonomy", "# full autonomy", "@lead full autonomy", "", "yes",
+        "autonomy", "full", "full merge autonomy", "full, autonomy", "/full autonomy", "# full autonomy", "@lead full autonomy", "", "yes",
+        // Words near those.
+        "full automatic", "fully automated", "total automation", "full automate", "totalement automatique", "volle Automatik", "full auto", "full automode",
+        "full anatomy", "total anatomy", "full economy", "total economy", "économie totale", "completely anonymous", "full authority", "full taxonomy",
+        "today autonomous cars", "ville autonome", "vol autonome", "entre autonomie et contrôle",
     ])
     func anythingElseDoesNot(message: String) { #expect(!Agreement.saysFullAutonomy(message)) }
 }

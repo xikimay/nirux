@@ -1,18 +1,45 @@
 import Foundation
 
-/// "Full autonomy", without accents or case, in English, French, Spanish, German, Italian and Portuguese, alone or in a
-/// longer message ("full autonomy tonight, I'm off to bed"). In its part of a sentence, nothing stands before it but words
-/// that give it, nor after it but until when or why; and no part keeps a merge back ("but don't merge").
+/// "Full autonomy" in a message: in one part of a sentence, a word for "full" beside one for "autonomy", each in any of six
+/// languages, typing mistakes included, whatever stands around. The card it opens gives nothing: one too many costs a click,
+/// one missed a night. A question, a quote, a command, a negation before it or a part that keeps a merge back opens none.
 enum AutonomyPhrases {
     static func areSaid(in message: String) -> Bool {
         guard let first = message.first, !notWords.contains(first) else { return false }
         let clauses = sentences(of: message).filter { $0.last != "?" }.flatMap(clauses)
-        guard let given = clauses.firstIndex(where: { matches(giving, $0) }) else { return false }
+        guard let given = clauses.firstIndex(where: gives) else { return false }
         return !clauses.contains { matches(aboutMerges, $0) && matches(keeping, $0) } && !clauses[given...].contains { matches(takenBack, $0) }
+    }
+
+    private static func gives(_ clause: String) -> Bool {
+        let words = clause.split(separator: " ")
+        return !matches(asking, clause) && zip(words, words.dropFirst()).enumerated().contains { index, pair in
+            (isFull(pair.0) && isAutonomy(pair.1) || isAutonomy(pair.0) && isFull(pair.1))
+                && !matches(negated, words[..<index].joined(separator: " "))
+        }
+    }
+
+    /// Another short word is a word of its own: "today" isn't "toda", nor "ville" "volle".
+    private static func isFull(_ word: Substring) -> Bool {
+        full.contains { isTyped(word, for: $0[...], mistakes: $0 == "full" || $0.count > 5 ? 1 : 0) }
+    }
+
+    private static func isAutonomy(_ word: Substring) -> Bool { autonomy.contains { isTyped(word, for: $0[...], mistakes: 2) } }
+
+    /// A mistake: a letter too many, one missing, one for another, or two swapped.
+    private static func isTyped(_ typed: Substring, for word: Substring, mistakes: Int) -> Bool {
+        if typed.first == word.first { return typed.isEmpty || isTyped(typed.dropFirst(), for: word.dropFirst(), mistakes: mistakes) }
+        guard mistakes > 0 else { return false }
+        return isTyped(typed.dropFirst(), for: word, mistakes: mistakes - 1)
+            || isTyped(typed, for: word.dropFirst(), mistakes: mistakes - 1)
+            || isTyped(typed.dropFirst(), for: word.dropFirst(), mistakes: mistakes - 1)
+            || typed.prefix(2).elementsEqual(word.prefix(2).reversed())
+            && isTyped(typed.dropFirst(2), for: word.dropFirst(2), mistakes: mistakes - 1)
     }
 
     private static func sentences(of message: String) -> [String] {
         let folded = message.replacingOccurrences(of: "’", with: "'").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .replacingOccurrences(of: #"\b(all|everything|anything) but (?=for |#|th(?:e|at|is|ose)\b)"#, with: "$1 except ", options: .regularExpression)
         let text = [quotes, unasked].reduce(folded) {
             $1.stringByReplacingMatches(in: $0, range: NSRange($0.startIndex..., in: $0), withTemplate: " ")
         }
@@ -53,53 +80,31 @@ enum AutonomyPhrases {
     ].joined(separator: "|") + #")\b"#)
     private static let separator = compiled(#"\s-+\s|[,;:()–—]|\b(?:and|but|then|et|mais|puis|y|pero|und|aber|ma|mas)\b"#)
 
-    /// After a verb: "arbeite nicht in voller Autonomie", but not "avance pas à pas en autonomie totale".
-    private static let negated = "not|never|nothing|dont|cant|cannot|wont|(?<!\\ba )pas(?! a pas)|jamais|rien|aucune?|nicht|nie|niemals|nichts|kein\\w*"
-        + "|nunca|jamas|nada|niente"
-    private static let giving = compiled("^(?!.*\\b(?:\(negated))\\b.*\\b(?:\(phrases))\\b)(?:(?:\(openers)) )*(?:(?:\(before)) )?(?:(?:\(asides)) )*(?:\(phrases))(?: mode)?(?: (?:\(after))(?: .*)?)?$")
+    /// Those a letter away too: "fully", "total", "entire", "absolue", "vollen".
+    private static let full = [
+        "full", "complete", "completely", "totale", "totally", "entirely", "absolute",
+        "pleine", "entiere", "toute", "completement", "totalement", "entierement", "pleinement",
+        "plena", "piena", "toda", "assoluta", "completamente", "totalmente", "plenamente",
+        "voll", "volle", "voller", "vollig", "vollstandige", "komplette",
+    ]
+    /// "autonome", "autonomo" and "autonom" are near enough.
+    private static let autonomy = ["autonomy", "autonomie", "autonomia", "autonomous", "autonomously"]
 
-    private static let openers = "ok|okay|yes|yep|great|good|perfect|alright|right|so|now|please|oui|d accord|parfait|bon|bien|allez|donc|vale|perfecto|venga"
-        + "|ja|gut|perfekt|also|va bene|perfetto|dai|sim|certo|perfeito"
-    private static let asides = "the|a|l|la|now|maintenant|ahora|jetzt|ora|adesso|agora"
-    private static let phrases = [
-        "(?:full|complete|total|entire|absolute) autonomy", "autonomy full",
-        "(?:pleine|totale|entiere|toute|absolue|complete) autonomie", "autonomie (?:pleine|totale|entiere|absolue|complete)",
-        "(?:completa|plena|toda|total|absoluta|piena|totale|assoluta) autonomia", "autonomia (?:completa|plena|total|absoluta|piena|totale|assoluta)",
-        "(?:volle[nr]?|vollstandige[nr]?|komplette[nr]?|totale[nr]?|absolute[nr]?) autonomie",
-        "(?:fully|completely|totally|entirely) autonomous(?:ly)?", "(?:completement|totalement|entierement|pleinement) autonomes?",
-        "(?:totalmente|completamente|plenamente|pienamente) autonom[oa]", "(?:voll|vollig|vollstandig|komplett|total) autonom",
-    ].joined(separator: "|")
-    private static let before = [
-        "you (?:now )?(?:have|have got|get|got)", "youve got", "(?:you are|youre)(?: now)?(?: in| on)?", "you can (?:go|be|work(?: in| with)?)",
-        "(?:i|im|i am)(?: now)? (?:give|giving|grant|granting) you", "i (?:leave|want) you(?: in| with| to be| to have)?", "give yourself", "lets go", "in", "with",
-        "(?:go|be|take|assume|stay|switch to|work|act|continue|keep going)",
-        "(?:go|work|act|stay|run|keep|carry|continue|proceed|finish|handle|do (?:it|this|that|all|everything|the rest))(?: .*)? (?:in|into|on|with|to)",
-        "(?:tu as|vous avez|tu es|vous etes)(?: en)?", "je (?:te|vous) (?:donne|laisse|fais)(?: en)?", "tu peux .*(?:en|etre)", "sois|vas y", "en|avec",
-        "(?:passe[zr]?|travaille[zr]?|continue[zr]?|avance[zr]?|reste[zr]?|bosse|fais|fini[st]|termine|gere|vas y|y)(?: .*)? (?:en|avec)",
-        "(?:tienes|te doy|trabaja|con|en|se)", "te dejo(?: con| en)?", "(?:trabaja|sigue|continua|avanza|termina|haz\\w*)(?: .*)? (?:con|en)",
-        "(?:du hast|du bist|ich gebe dir|arbeite|sei|in|mit)", "(?:arbeite|mach|erledige)(?: .*)? (?:in|mit)",
-        "(?:hai|ti do|sei|sii|lavora|in|con)", "ti lascio(?: in)?", "(?:lavora|continua|procedi|vai|finisci|fai)(?: .*)? (?:in|con)",
-        "(?:voce )?tem", "(?:te dou|dou te|seja|trabalhe|com|em)", "(?:trabalh[ea]|continu[ea]|siga|termine|faca|faz)(?: .*)? (?:com|em)",
-    ].joined(separator: "|")
-    /// Until when, why, or a goodbye.
-    private static let after = [
-        "until|till?|tonight|today|now|overnight|while|during|from now|since|because|so|as|please|pls|thanks?|good|bye|see|go|i|im|ill|ive|we|except|unless",
-        "(?:for|on|over|with) (?:now|tonight|today|the (?:night|evening|day|weekend|rest)|this (?:evening|weekend)|all|everything|it all|a (?:few|while)|\\d+)",
-        "jusqu\\w*|ce soir|cette nuit|pendant|durant|depuis|car|tant|maintenant|merci|stp|svp|bonne|a (?:demain|plus|tout)|je?|toute la nuit|sauf",
-        "(?:pour|sur) (?:tout|le reste|ce soir|la nuit|cette nuit|maintenant)",
-        "hasta|esta noche|hoy|ahora|mientras|durante|porque|gracias|buenas|me|yo|voy|toda la noche|salvo|excepto",
-        "(?:por|para|sobre) (?:favor|ahora|hoy|la noche|esta noche|todo|el resto)",
-        "bis|heute|jetzt|solange|wahrend|weil|bitte|danke|gute|ich|die ganze nacht|uber nacht|ausser", "fur (?:heute|jetzt|die nacht|alles|den rest)",
-        "fino|finche|stanotte|stasera|oggi|ora|adesso|mentre|perche|grazie|buona\\w*|io|vado|tutta la notte|tranne",
-        "(?:per|su) (?:favore|ora|adesso|oggi|la notte|stanotte|tutto|il resto)",
-        "ate|hoje|esta noite|agora|enquanto|obrigad[oa]|boa|eu|vou|exceto", "(?:por|para) (?:favor|agora|hoje|a noite|tudo|o resto)",
-    ].joined(separator: "|")
+    /// What stands before: a verb's negation anywhere ("arbeite nicht in voller Autonomie", but not "avance pas à pas en
+    /// autonomie totale"), or a "no" or a "without" of its own.
+    private static let negated = compiled(#"\b(?:not|never|nothing|(?:do|does|is|are|ca|wo|should|would|could)nt|cannot|nunca|jamas|nada|niente|nao"#
+        + #"|(?<!\ba )pas(?! a pas)|jamais|rien|aucune?|nicht|nie|niemals|nichts|kein\w*)\b"#
+        + #"|\b(?:no|non|without|sans|sin|ohne|senza|sem)(?: \w+)?(?: (?:the|in|en|em|con|com|l|la))?$"#)
+    /// A question typed without its mark.
+    private static let asking = compiled("^(?:what (?:is|does)|whats|why|how (?:is|do|does)|is|does|are (?:you|we)|do (?:you|we)|should (?:i|we)"
+        + "|pourquoi|quest ce|cest quoi|est ce|es tu|as tu)\\b")
 
     private static let takenBack = compiled("^(?:no|nope|nah|not (?:yet|now|today|tonight)|never ?mind|non(?: merci)?|pas (?:encore|maintenant|ce soir)"
         + "|todavia no|aun no|nein(?: danke)?|noch nicht|nicht jetzt|non ancora|nao|ainda nao)$")
     private static let aboutMerges = compiled(#"#\d|\b(?:merg\w*|land(?:ing)?|queue|ship|prs?|pull requests?|fus[io]\w*|mergen|gemergt|mescl\w*)\b"#)
     private static let keeping = compiled(#"\b(?:"# + [
-        "not|dont|never|no|nothing|none|without|cant|cannot|wont|shouldnt|stop|waits?|hold|leave|ask me|myself|ill|except|unless|apart from",
+        "not|dont|never|no|nothing|none|without|cant|cannot|wont|shouldnt|stop|(?<!\\b(?:what|that|which|everything|all) )waits?|hold|leave|ask me|myself"
+            + "|ill(?! be\\b)|except|unless|apart from",
         "pas|jamais|rien|aucune?|sans|arrete|attends|laisse|demande|moi meme|sauf|hormis|excepte",
         "nada|ningun[ao]?|nunca|jamas|sin|espera|deja|preguntame|salvo|excepto|menos",
         "nicht|nie|nichts|keine?n?|ohne|warte|lass|frag|ausser",

@@ -564,7 +564,7 @@ extension Agreement {
         AgreementPhrases.mergesAsked(in: question)
     }
 
-    /// Whether a message of the user's gives its agent full autonomy, in whole words Nirux knows: it opens a card, and gives nothing.
+    /// Whether a message of the user's gives its agent full autonomy: it opens a card, and gives nothing.
     public static func saysFullAutonomy(_ message: String) -> Bool { AutonomyPhrases.areSaid(in: message) }
 
     /// A pull request's head, and since when Nirux knew it.
