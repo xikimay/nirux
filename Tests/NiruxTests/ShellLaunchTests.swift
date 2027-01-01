@@ -329,8 +329,8 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertTrue(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()))
         XCTAssertFalse(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot { _, _ in EPERM }))
         pty.sendRaw("sleep 120 & shell_job=$!\n")
-        waitUntil("the job runs") { !NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
-        XCTAssertTrue(ProcessSnapshot().tree(of: shellPID).contains { $0.name == "sleep" })
+        waitUntil("the job runs") { ProcessSnapshot().tree(of: shellPID).contains { $0.name == "sleep" } }
+        XCTAssertFalse(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()))
         pty.sendRaw("kill \"$shell_job\"\n")
         waitUntil("the job ended") { NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
         column.launch(agent, agent: .claude, waitingFor: .onTerminal)
