@@ -357,32 +357,32 @@ final class MergeRuleFlowTests: MergeQueueBoardTestCase {
             allow(until: before, trains)
             let row = try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" })
             row.isLead = true
-            let night = { [self] in
+            let night = { [self] () throws -> Date in
                 try say("full autonomy", to: "widgets", asked: "Anything else?", in: shell)
                 try answer(.yes, in: shell)
                 return try XCTUnwrap(end(of: .leadStartsQueue, trains))
             }
-            let end = try night()
-            XCTAssertGreaterThan(end, Date())
+            let morning = try night()
+            XCTAssertGreaterThan(morning, Date())
             shell.updateSidebar()
             shell.undoSetupChange(try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == row.id }?.setupChange).id, workspaceID: row.id)
-            XCTAssertEqual(self.end(of: .leadStartsQueue, trains), before, "as it was, and over")
+            XCTAssertEqual(end(of: .leadStartsQueue, trains), before, "as it was, and over")
             XCTAssertEqual(shell.mergeRights(inSpace: space), [])
             try agree(to: 12, head: Self.a, trains)
             XCTAssertEqual(offered(in: shell)?.heading?.hasPrefix("Merging without asking ended on "), true)
 
-            XCTAssertEqual(try night(), end)
-            shell.sideEffects.wallNow = { end }
+            XCTAssertEqual(try night(), morning)
+            shell.sideEffects.wallNow = { morning }
             shell.endRights()
             try trains.shell.changeAsks(inSpace: space) { book in
                 let id = UUID().uuidString, asker = Ask.Asker(workspaceID: row.id, agentUUID: "")
-                _ = book.note(isYes: true, to: ["21@\(Self.a)"], of: NiruxShellView.mergeSubject(MQ.widgets), by: asker, id: id, at: end.timeIntervalSince1970 + 1)
-                book.settle(id, yes: [], no: [], at: end.timeIntervalSince1970 + 1)
-                book.noteTold(id, at: end.timeIntervalSince1970 + 1)
+                _ = book.note(isYes: true, to: ["21@\(Self.a)"], of: NiruxShellView.mergeSubject(MQ.widgets), by: asker, id: id, at: morning.timeIntervalSince1970 + 1)
+                book.settle(id, yes: [], no: [], at: morning.timeIntervalSince1970 + 1)
+                book.noteTold(id, at: morning.timeIntervalSince1970 + 1)
                 book.noteSpared(id, by: .leadStartsQueue)
             }
-            shell.sideEffects.wallNow = { end.addingTimeInterval(2) }
-            XCTAssertEqual(try shell.askBook(ofSpace: space).yesesInARow(sparedBy: .leadStartsQueue, at: end.addingTimeInterval(2)).count, 1)
+            shell.sideEffects.wallNow = { morning.addingTimeInterval(2) }
+            XCTAssertEqual(try shell.askBook(ofSpace: space).yesesInARow(sparedBy: .leadStartsQueue, at: morning.addingTimeInterval(2)).count, 1)
             XCTAssertNil(offered(in: shell))
         }
     }
