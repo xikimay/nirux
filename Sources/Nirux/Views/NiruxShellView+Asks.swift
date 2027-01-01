@@ -20,6 +20,8 @@ struct AskSubject {
     var review: ((_ ask: Ask, _ card: AskCard) -> Void)?
     /// The button of a line only the user can do (`AskCard.Line.button`): it answers nothing.
     var open: ((_ ask: Ask, _ line: String) -> Void)?
+    /// The user called for it, not an agent: it comes before the others.
+    var isUsersOwn = false
 }
 
 @MainActor
@@ -32,6 +34,8 @@ final class AsksState {
     var news: [String: String] = [:]
     /// Those whose agent heard in this run that they can't show again yet.
     var toldWaiting: Set<String> = []
+    /// When "full autonomy" last found it on already, by space.
+    var toldAllowed: [String: Date] = [:]
 
     func space(of askID: String) -> String? { books.first { $0.value[askID] != nil }?.key }
 }
@@ -112,7 +116,9 @@ extension NiruxShellView {
               let subject = asks.subjects[ask.subject.kind] else { return }
         defer { updateSidebar() }
         switch answer {
-        case .tick(let line): asks.books[spaceID]?.tick(line, of: id)
+        case .tick(let line):
+            // Kept in this run at least.
+            if (try? changeAsks(inSpace: spaceID) { $0.tick(line, of: id) }) == nil { asks.books[spaceID]?.tick(line, of: id) }
         case .review: subject.review?(ask, card.ticked)
         case .open(let line): if card.lines.contains(where: { $0.id == line && $0.button != nil }) { subject.open?(ask, line) }
         case .yes, .no:
@@ -248,11 +254,11 @@ extension NiruxShellView {
 
     // MARK: What shows them
 
-    /// Every open card, oldest first: shown even with its agent on screen,
-    /// since no terminal answers it.
+    /// Every open card, the user's own first, then the oldest: shown even with
+    /// its agent on screen, since no terminal answers it.
     var askRequests: [WaitingRequest] {
         asks.books.flatMap { spaceID, book in book.shown.map { (spaceID: spaceID, ask: $0.ask, card: $0.card) } }
-            .sorted { $0.ask.openedAt < $1.ask.openedAt }
+            .sorted { (isUsersOwn($0.ask) ? 0 : 1, $0.ask.openedAt) < (isUsersOwn($1.ask) ? 0 : 1, $1.ask.openedAt) }
             .map { shown in
                 let place = askPlace(of: shown.ask.asker, inSpace: shown.spaceID)
                 let title = place.map { requestTitle(of: $0.workspace) } ?? profiles.first { $0.id == shown.spaceID }?.name
@@ -264,8 +270,10 @@ extension NiruxShellView {
             }
     }
 
-    /// What each task's agent has open, for its row: the oldest.
+    private func isUsersOwn(_ ask: Ask) -> Bool { asks.subjects[ask.subject.kind]?.isUsersOwn == true }
+
+    /// What each task's agent has open, for its row: the first.
     var askQuestions: [String: String] {
-        Dictionary(askRequests.map { ($0.taskID, $0.prompt) }) { oldest, _ in oldest }
+        Dictionary(askRequests.map { ($0.taskID, $0.prompt) }) { first, _ in first }
     }
 }

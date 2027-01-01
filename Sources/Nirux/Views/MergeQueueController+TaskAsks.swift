@@ -42,6 +42,11 @@ extension MergeQueueController {
         moveTaskAsks(to: .proposed) { $0.stage == .due && numbers.contains($0.number) }
     }
 
+    /// The tasks' right covers these since: they leave by themselves.
+    func queueProposals(_ numbers: Set<Int>) {
+        moveTaskAsks(to: .due) { $0.stage == .proposed && numbers.contains($0.number) }
+    }
+
     /// Those a word on these heads is about: one the queue has, whatever it
     /// updated since, but none asked again at another head.
     func taskAsks(about numbers: Set<Int>, at heads: Set<String>) -> [MergeQueue.TaskAsk] {

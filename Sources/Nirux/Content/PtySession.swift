@@ -1315,6 +1315,8 @@ final class PtySession: @unchecked Sendable {
         let at: TimeInterval
         /// Nil unless they typed all of it, or clicked it.
         let text: String?
+        /// An agent proposes the words of a click.
+        var isClicked = false
         /// What the agent asked, the message its answer.
         let question: AgentStatusMachine.AskedQuestion?
     }
@@ -1336,7 +1338,7 @@ final class PtySession: @unchecked Sendable {
         let shown = isClicked ? agentQuestion(foreground: front) : nil
         let question = shown ?? state.machine.answeredQuestion(foreground: front)
         onUserMessage(UserMessage(
-            at: state.now.timeIntervalSince1970, text: isAnswer ? text : nil, question: isAnswer ? question : nil
+            at: state.now.timeIntervalSince1970, text: isAnswer ? text : nil, isClicked: isClicked, question: isAnswer ? question : nil
         ))
         return !dialogWaitsForKeys
     }

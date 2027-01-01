@@ -17,6 +17,7 @@ extension NiruxShellView {
         let note = Agreement.Note(at: message.at, message: message.text, place: place, question: question ?? .unknown)
         AgreementLog.shared.write([.note(note)], spaceID: workspace.profileID)
         followMergeWords(note, in: workspace)
+        if !message.isClicked, message.text.map(Agreement.saysFullAutonomy) == true { openMorningRule(toldTo: agentUUID, in: workspace) }
     }
 
     /// The user's words on their way to an agent without its keyboard.

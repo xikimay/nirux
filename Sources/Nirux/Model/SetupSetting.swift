@@ -9,7 +9,7 @@ struct SetupSetting {
         var space: SpaceDefaults
         var app: PersistedSettings
         var hasLead = false
-        /// Until when, of the rights to merge that are on: none for one given for good.
+        /// Until when, of the rights to merge: none for one given for good. One that is over has its end too, for Undo.
         var rightEnds: [MergeRight: Date] = [:]
     }
 
@@ -115,7 +115,9 @@ struct SetupSetting {
 
     private func end(_ values: Values) -> Date? { right.flatMap { values.rightEnds[$0] } }
 
-    func line(_ values: Values) -> String { line(value(values)) + (end(values).map { " until \(MergeRule.day($0))" } ?? "") }
+    func line(_ values: Values) -> String {
+        line(value(values)) + (value(values) == .flag(true) ? end(values).map { " until \(MergeRule.time($0))" } ?? "" : "")
+    }
 
     func line(_ value: Value) -> String { "\(title): \(label(value).shortModeName)" }
 

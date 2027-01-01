@@ -105,7 +105,7 @@ extension NiruxShellView {
     func setupValues(ofSpace spaceID: String) -> SetupSetting.Values {
         .init(
             space: spaceDefaults(spaceID), app: .effective(Persistence.load()?.settings), hasLead: leadWorkspace(inSpace: spaceID) != nil,
-            rightEnds: rightEnds(inSpace: spaceID)
+            rightEnds: rightEnds(inSpace: spaceID).merging(endedRights(inSpace: spaceID)) { $1 }
         )
     }
 
