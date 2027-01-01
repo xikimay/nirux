@@ -1604,7 +1604,8 @@ struct AgentStatusMachine {
 
     private static func isControlKey(_ keys: Data) -> Bool {
         if keys.count == 1, let byte = keys.first {
-            return (byte < 0x20 && byte != 0x1B && byte != 0x0D) || byte == 0x7F
+            // Tab can accept a suggestion without changing the visible text.
+            return (byte < 0x20 && byte != 0x09 && byte != 0x1B && byte != 0x0D) || byte == 0x7F
         }
         return extendedKey(keys)?.modifiers == 4
     }

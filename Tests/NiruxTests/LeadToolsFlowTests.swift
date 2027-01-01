@@ -796,6 +796,41 @@ final class LeadToolsFlowTests: XCTestCase {
         return resumed
     }
 
+    func testClaudeHintsAreFreeUntilTabOrRightAcceptsTheSuggestion() throws {
+        for accept in ["\t", "\u{1B}[C"] {
+            try UIFlowHarness.run { harness in
+                let standIn = AgentStandIn()
+                defer { standIn.remove() }
+                let lead = try resumedLead(harness, standIn: standIn)
+                let pty = lead.pty
+                lead.shell.switchToWorkspace(lead.workspaceIndex, column: lead.columnIndex)
+                lead.shell.relayout(animated: false)
+                harness.waitUntil("the Lead's surface") { TerminalScreenText.activeSurface(pty.terminalSession) != nil }
+                lead.turn()
+                let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+                @MainActor func refusal(_ screens: PtySession.MissionScreens? = nil) -> AgentPromptRefusal? {
+                    let now = Date().timeIntervalSince1970 + 5
+                    return pty.missionPromptRefusal(runningSince: now, snapshot: harness.shownReading(), now: now, screens: screens)
+                }
+                for hint in ["Try \"how does <filepath> work?\"", "Press up to edit queued messages", "run the tests"] {
+                    pty.terminalSession.receive(WorkingClaude.screen("\u{1B}[90m\(hint)\u{1B}[0m"))
+                    harness.waitUntil("the grey hint in the prompt") { pty.promptShows(hint, of: front) }
+                    XCTAssertNil(refusal(), hint)
+                }
+                pty.sendRaw(accept)
+                harness.waitUntil("the acceptance key") { standIn.input.contains(accept) }
+                pty.terminalSession.receive(WorkingClaude.screen("run the tests"))
+                harness.waitUntil("the accepted text") { pty.promptShows("run the tests", of: front) }
+                let pass = PtySession.MissionScreens()
+                XCTAssertEqual(refusal(pass), .draft)
+                pty.terminalSession.receive(WorkingClaude.screen())
+                harness.waitUntil("the cleared prompt") { pty.promptShows(nil, of: front) }
+                XCTAssertEqual(refusal(pass), .draft, "one screen for all messages in the same check")
+                harness.waitUntil("the next check sees an empty prompt") { refusal() == nil }
+            }
+        }
+    }
+
     func testARealDraftHoldsTwoQuestionsWithOneAlertUntilTheBoxEmpties() throws {
         try UIFlowHarness.run { harness in
             let standIn = AgentStandIn()

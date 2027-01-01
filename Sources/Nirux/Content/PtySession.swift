@@ -958,6 +958,34 @@ final class PtySession: @unchecked Sendable {
         return state.machine.promptFacts(now: now) + (facts ?? "")
     }
 
+    /// One wait check can examine the same terminal for several messages,
+    /// including a tell's notice and the row's Type it now offer.
+    final class MissionScreens {
+        struct Reading {
+            let prompt: ClaudePromptScreen?
+            let emptyBox: Bool
+        }
+        private var bySession: [ObjectIdentifier: Reading] = [:]
+
+        func read(_ pty: PtySession, agent: CodingAgent, checkingDraft: Bool) -> Reading {
+            let key = ObjectIdentifier(pty)
+            if let reading = bySession[key] { return reading }
+            let reading = pty.readMissionScreen(agent: agent, checkingDraft: checkingDraft)
+            bySession[key] = reading
+            return reading
+        }
+    }
+
+    private func readMissionScreen(agent: CodingAgent, checkingDraft: Bool) -> MissionScreens.Reading {
+        guard checkingDraft else { return .init(prompt: claudePromptScreen, emptyBox: false) }
+        guard !isPasting, readWritten() == true, terminalSession.pendingOutputByteCount == 0,
+              let surface = TerminalScreenText.activeSurface(terminalSession),
+              let screen = TerminalScreenText.strictActiveScreen(terminalSession, on: surface)
+        else { return .init(prompt: nil, emptyBox: false) }
+        return .init(prompt: agent == .claude ? ClaudePromptScreen(screen) : nil,
+                     emptyBox: MissionPromptBox.isEmpty(screen, agent: agent) == true)
+    }
+
     /// Why `acceptsMissionMessage` says no, nil when it says yes, at `now`.
     /// `seenByUser`: the user says its `claude` with no prompt yet sits at
     /// its prompt (see `ClaudeSessionRecord.Reading.allowsTypingOnSight`).
@@ -968,7 +996,7 @@ final class PtySession: @unchecked Sendable {
     func missionPromptRefusal(
         runningSince: TimeInterval, snapshot: ProcessSnapshot, seenByUser: Bool = false,
         agent: CodingAgent = .claude, now: TimeInterval = Date().timeIntervalSince1970,
-        record: (ProcessInstance) -> ClaudeSessionRecord.Reading = { sessionRecord(of: $0) }
+        screens: MissionScreens? = nil, record: (ProcessInstance) -> ClaudeSessionRecord.Reading = { sessionRecord(of: $0) }
     ) -> AgentPromptRefusal? {
         guard !hasExited else { return .noClaude }
         state.recordPendingTerminalInput()
@@ -986,24 +1014,19 @@ final class PtySession: @unchecked Sendable {
         // The last key (including our own paste) can still be on its way
         // to the screen. Never clear a draft on the strength of an old frame.
         let quiet = now - max(lastInputAt, lastDraftInputAt) >= AgentStatusMachine.quietBeforeQuickAnswer
-        let screen: String?
-        if held != nil {
-            guard quiet, !isPasting, readWritten() == true, terminalSession.pendingOutputByteCount == 0,
-                  let surface = TerminalScreenText.activeSurface(terminalSession) else { return held }
-            screen = TerminalScreenText.strictActiveScreen(terminalSession, on: surface)
-        } else {
-            screen = TerminalScreenText.activeScreen(terminalSession)
-        }
-        if agent == .claude, !seenByUser, let prompt = screen.flatMap(ClaudePromptScreen.init) {
+        if held != nil && !quiet { return held }
+        // A control key can recall text before the box redraws.
+        if held == nil, !quiet, let front, state.machine.missionInputAt(in: front, includingControls: true) != nil { return .verdict }
+        guard held != nil || (agent == .claude && !seenByUser) else { return nil }
+        let reading = screens?.read(self, agent: agent, checkingDraft: held != nil)
+            ?? readMissionScreen(agent: agent, checkingDraft: held != nil)
+        if agent == .claude, !seenByUser, let prompt = reading.prompt {
             if prompt.showsOffer { return .offer }
             if offerMayDraw(for: now) > 0 { return .verdict }
         }
-        if let screen, let empty = MissionPromptBox.isEmpty(screen, agent: agent) {
-            guard empty else { return .draft }
-            if held != nil { return refusal(emptyBox: true) }
-        }
-        // A control key can recall text before the box redraws.
-        if held == nil, !quiet, let front, state.machine.missionInputAt(in: front, includingControls: true) != nil { return .verdict }
+        // Suggestions and accepted drafts have identical plain text. A
+        // screen can clear a key-based hold, never establish one.
+        if held != nil, reading.emptyBox { return refusal(emptyBox: true) }
         return held
     }
 

@@ -208,7 +208,9 @@ extension NiruxShellView {
     /// gives it up, telling the sender, once its task closed, its Claude Code
     /// restarted on another conversation, or its day ran out. One whose day ran out long ago (an
     /// older build's, kept an hour) is given up silently.
-    func sweepWaitingInstructions(now: TimeInterval, snapshot: ProcessSnapshot, store: MissionStore = .shared) {
+    func sweepWaitingInstructions(
+        now: TimeInterval, snapshot: ProcessSnapshot, store: MissionStore = .shared, screens: PtySession.MissionScreens = .init()
+    ) {
         var held: [(delivery: MissionStore.AcceptedEvent, text: String)] = []
         var givenUp: [(delivery: MissionStore.AcceptedEvent, text: String)] = []
         // Read once, and only for a notice that names what holds a message.
@@ -233,7 +235,7 @@ extension NiruxShellView {
             let agent = mission.deliveryAgent
             let refusal = agent == .codex ? column.codexMissionRefusal(runningSince: since, snapshot: snapshot)
                 : column.pty?.missionPromptRefusal(
-                    runningSince: since, snapshot: snapshot, agent: agent ?? .claude, now: now, record: sessionRecord(of:)
+                    runningSince: since, snapshot: snapshot, agent: agent ?? .claude, now: now, screens: screens, record: sessionRecord(of:)
                 ) ?? .noClaude
             let holder = {
                 agent == nil ? "its agent hasn't collected it"
@@ -287,7 +289,8 @@ extension NiruxShellView {
         if let checkedAt = missionWaits.checkedAt, (0..<Self.missionWaitCheckInterval).contains(now - checkedAt) { return }
         missionWaits.checkedAt = now
         missionWaits.recordReadings = [:]
-        sweepWaitingInstructions(now: now, snapshot: snapshot, store: store)
+        let screens = PtySession.MissionScreens()
+        sweepWaitingInstructions(now: now, snapshot: snapshot, store: store, screens: screens)
         missionWaits.typedAt = missionWaits.typedAt.filter { now - $0.value < Self.typedTextGrace }
         var waiting: [UUID: (column: ColumnState, messages: [WaitingMessage])] = [:]
         func add(_ column: ColumnState?, _ message: WaitingMessage) {
@@ -340,7 +343,7 @@ extension NiruxShellView {
                 if let agent = foreground?.agent, agent != message.agent { return nil }
                 let refusal = pty.map {
                     $0.missionPromptRefusal(
-                        runningSince: message.runningSince, snapshot: snapshot, agent: message.agent, now: now, record: sessionRecord(of:)
+                        runningSince: message.runningSince, snapshot: snapshot, agent: message.agent, now: now, screens: screens, record: sessionRecord(of:)
                     )
                 } ?? .noClaude
                 guard refusal != .draft || missionWaits.typedAt[id] == nil else { return nil }
@@ -406,7 +409,7 @@ extension NiruxShellView {
             else { continue }
             let offersTypeNow = atFirstPrompt && oldest.refusal != nil
                 && pty?.missionPromptRefusal(
-                    runningSince: oldest.message.runningSince, snapshot: snapshot, seenByUser: true, now: now, record: sessionRecord(of:)
+                    runningSince: oldest.message.runningSince, snapshot: snapshot, seenByUser: true, now: now, screens: screens, record: sessionRecord(of:)
                 ) == nil
             shown[id] = SidebarWaitingMessages(
                 count: typable.count, since: oldest.message.sentAt, refusal: oldest.refusal,

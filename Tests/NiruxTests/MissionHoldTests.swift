@@ -6,6 +6,7 @@ final class MissionHoldTests: XCTestCase {
     func testOnlyAnUnambiguousEmptyAntigravityBoxClearsKeys() {
         func box(_ rows: String) -> Bool? { MissionPromptBox.isEmpty("────\n" + rows + "\n────", agent: .agy) }
         XCTAssertEqual(box("> "), true)
+        XCTAssertEqual(box("> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"), false)
         XCTAssertEqual(box("> text"), false)
         XCTAssertEqual(box(">\n  more"), false)
         XCTAssertNil(box("text"))

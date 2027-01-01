@@ -1217,7 +1217,7 @@ final class MissionTellTests: XCTestCase {
     }
 
     func testControlAloneIsNoMissionDraftAndNeverErasesText() {
-        for key in ["\u{0F}", "\u{15}", "\u{7F}", "\t", "\u{03}", "\u{1B}[117;5u", "\u{1B}[27;5;117~"] {
+        for key in ["\u{0F}", "\u{15}", "\u{7F}", "\u{03}", "\u{1B}[117;5u", "\u{1B}[27;5;117~"] {
             var machine = idleMachine()
             press(key, at: 10, into: &machine)
             XCTAssertNil(refusal(machine))
