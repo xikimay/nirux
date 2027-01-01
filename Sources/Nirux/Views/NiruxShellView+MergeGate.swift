@@ -29,7 +29,9 @@ extension NiruxShellView {
             return withheld
         }
         mergeAsks.yeses.use(parts.map { ($0.number, $0.heads) }, isRefused: false, in: key)
-        Self.noteMerges(parts, bySetting: bySetting, isRefused: false, in: key.repository, spaceID: key.projectID)
+        Self.noteMerges(
+            parts, bySetting: bySetting, isRefused: false, awaySince: absenceToTell(), in: key.repository, spaceID: key.projectID
+        )
         return nil
     }
 

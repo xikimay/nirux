@@ -247,7 +247,8 @@ struct AgreementsTests {
         var log = Agreement.Log([.began(at: 1), .note(sheet)])
         let lines: [Agreement.Line] = log.judge([merge(lamp)], at: 900).map(Agreement.Line.judged) + [
             .began(at: 1), .note(note("yes", at: 2, asked: [.init(lamp, head: "h1")])), .note(sheet),
-            .intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false)), .read(at: 900, repository: Self.repository),
+            .intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false, isBySetting: true, awaySince: 50)),
+            .merged(at: 200, [lamp]), .told(at: 800, [lamp]), .read(at: 900, repository: Self.repository),
         ]
         #expect(try JSONDecoder().decode([Agreement.Line].self, from: JSONEncoder().encode(lines)) == lines)
     }

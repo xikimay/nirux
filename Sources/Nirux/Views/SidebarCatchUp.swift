@@ -1,8 +1,9 @@
 import AppKit
+import NiruxCore
 
 /// What happened while the user was away (Settings › Notifications): the
-/// space's tasks whose last turn ended meanwhile, on a card above the task
-/// list. Activating Nirux clears the rows' "finished" marks; this keeps the
+/// space's tasks whose last turn ended meanwhile, and what merged without
+/// asking, on a card above the task list. Activating Nirux clears the rows' "finished" marks; this keeps the
 /// list until the user has opened each task or dismissed it.
 struct SidebarCatchUp: Hashable {
     /// What a listed task is now, in the order the card lists them.
@@ -53,11 +54,40 @@ struct SidebarCatchUp: Hashable {
         }
     }
 
-    /// Tasks of another space the list holds: shown there.
+    /// Tasks of another space the list holds, and what merged there: shown there.
     struct OtherSpace: Hashable {
         let profileID: String
         let name: String
         let count: Int
+        var merged = 0
+
+        var text: String {
+            (["Also in \(name)"] + (count == 0 ? [] : ["\(count)"]) + (merged == 0 ? [] : [Recap.title(merged)])).joined(separator: " · ")
+        }
+    }
+
+    /// What merged in the space without asking, told even while the tasks are folded.
+    struct Recap: Hashable {
+        let merged: [Agreement.PullRequest]
+        /// Pull requests on the space's open merge cards.
+        let waiting: Int
+        /// "Full autonomy ended at 9:00".
+        let end: String?
+
+        static func title(_ count: Int) -> String { "\(count) merged without asking" }
+
+        var title: String { Self.title(merged.count) }
+
+        /// "#12, #14", or "widgets #12, lamp #12".
+        var numbers: String {
+            let isOneRepository = Set(merged.map(\.repository)).count == 1
+            return merged.map { (isOneRepository ? "" : ($0.repository.split(separator: "/").last ?? "") + " ") + "#\($0.number)" }
+                .joined(separator: ", ")
+        }
+
+        var waits: String? { waiting == 0 ? nil : waiting == 1 ? "1 waits for you" : "\(waiting) wait for you" }
+
+        var details: [String] { [numbers] + [waits, end].compactMap { $0 } }
     }
 
     /// When the absence it lists began ("since 12:40").
@@ -67,6 +97,14 @@ struct SidebarCatchUp: Hashable {
     let rows: [Row]
     let otherSpaces: [OtherSpace]
     var isExpanded = false
+    var recap: Recap?
+
+    /// The other spaces on the card now.
+    var shownSpaces: [OtherSpace] { isExpanded ? otherSpaces : otherSpaces.filter { $0.merged > 0 } }
+
+    func looksLike(_ other: SidebarCatchUp) -> Bool {
+        !isExpanded && !other.isExpanded && count == other.count && recap == other.recap && shownSpaces == other.shownSpaces
+    }
 
     var count: Int { rows.count + otherSpaces.reduce(0) { $0 + $1.count } }
 
@@ -98,13 +136,17 @@ struct SidebarCatchUp: Hashable {
     }
 
     var accessibilityLabel: String {
-        "While you were away, \(since): \(count == 1 ? "1 task" : "\(count) tasks")"
+        let merged = (recap?.merged.count ?? 0) + otherSpaces.reduce(0) { $0 + $1.merged }
+        let what = (count == 0 && merged > 0 ? [] : [count == 1 ? "1 task" : "\(count) tasks"]) + (merged == 0 ? [] : [Recap.title(merged)])
+        return "While you were away, \(since): " + what.joined(separator: ", ")
     }
 }
 
 /// What a click on the card does.
 enum SidebarCatchUpAction: Hashable {
     case dismiss
+    /// The space's list of what it did in the user's name.
+    case agreements
     case toggle
     case open(workspaceID: String)
     case space(profileID: String)
@@ -120,6 +162,7 @@ struct SidebarCatchUpCardRenderer {
         static let headerHeight: CGFloat = 18
         static let rowHeight: CGFloat = 34
         static let lineHeight: CGFloat = 18
+        static let detailHeight: CGFloat = 14
         static let dismissSize: CGFloat = 16
         /// Between the card and the first task row.
         static let gapBelow: CGFloat = 6
@@ -133,8 +176,13 @@ struct SidebarCatchUpCardRenderer {
     let press: (SidebarCatchUpAction) -> Void
 
     static func height(of catchUp: SidebarCatchUp) -> CGFloat {
-        let detail = CGFloat(catchUp.rows.count) * Metrics.rowHeight + CGFloat(catchUp.otherSpaces.count) * Metrics.lineHeight
-        return Metrics.paddingTop + Metrics.headerHeight + (catchUp.isExpanded ? detail : 0) + Metrics.paddingBottom
+        let rows = catchUp.isExpanded ? CGFloat(catchUp.rows.count) * Metrics.rowHeight : 0
+        return Metrics.paddingTop + Metrics.headerHeight + (catchUp.recap.map(height) ?? 0) + rows
+            + CGFloat(catchUp.shownSpaces.count) * Metrics.lineHeight + Metrics.paddingBottom
+    }
+
+    private static func height(of recap: SidebarCatchUp.Recap) -> CGFloat {
+        Metrics.rowHeight + CGFloat(recap.details.count - 1) * Metrics.detailHeight
     }
 
     func render() -> (views: [NSView], hitAreas: [SidebarHitArea]) {
@@ -155,16 +203,21 @@ struct SidebarCatchUpCardRenderer {
         let textX = Row.textX
         let textWidth = card.maxX - Row.cardPaddingX - textX
         var y = card.maxY - Metrics.paddingTop - Metrics.headerHeight
-        let arrow = catchUp.isExpanded ? "⌄" : "›"
-        let header = label("While you were away · \(catchUp.count)  \(arrow)", font: Theme.Font.captionEmphasized, color: Theme.Color.textPrimary)
+        let folds = catchUp.count > 0
+        let header = label(
+            "While you were away" + (folds ? " · \(catchUp.count)  \(catchUp.isExpanded ? "⌄" : "›")" : ""),
+            font: Theme.Font.captionEmphasized, color: Theme.Color.textPrimary
+        )
         let toggleFrame = NSRect(x: card.minX, y: y, width: card.width - Metrics.dismissSize - Theme.Space.md, height: Metrics.headerHeight)
         header.frame = toggleFrame.insetBy(dx: Row.cardPaddingX, dy: 0)
         views.append(header)
-        let verb = catchUp.isExpanded ? "Hide" : "Show"
-        let toggle = pressable(frame: toggleFrame, label: "\(verb) details, \(catchUp.accessibilityLabel)", action: .toggle)
-        toggle.toolTip = catchUp.accessibilityLabel
-        views.append(toggle)
-        hitAreas.append(SidebarHitArea(frame: toggleFrame, region: .catchUp(.toggle)))
+        if folds {
+            let verb = catchUp.isExpanded ? "Hide" : "Show"
+            let toggle = pressable(frame: toggleFrame, label: "\(verb) details, \(catchUp.accessibilityLabel)", action: .toggle)
+            toggle.toolTip = catchUp.accessibilityLabel
+            views.append(toggle)
+            hitAreas.append(SidebarHitArea(frame: toggleFrame, region: .catchUp(.toggle)))
+        }
         let dismissFrame = NSRect(
             x: card.maxX - Theme.Space.xs - Metrics.dismissSize, y: y + (Metrics.headerHeight - Metrics.dismissSize) / 2,
             width: Metrics.dismissSize, height: Metrics.dismissSize
@@ -183,8 +236,30 @@ struct SidebarCatchUpCardRenderer {
         views.append(dismiss)
         hitAreas.append(SidebarHitArea(frame: dismissFrame.insetBy(dx: -3, dy: -1), region: .catchUp(.dismiss)))
 
-        guard catchUp.isExpanded else { return (views, hitAreas) }
-        for row in catchUp.rows {
+        if let recap = catchUp.recap {
+            let top = y
+            y -= Self.height(of: recap)
+            views.append(SidebarWorkspaceCardRenderer.stateIconView(
+                StateIcon(.merged), size: SidebarExpandedMetrics.stateIconSize, center: NSPoint(x: SidebarExpandedMetrics.markCenterX, y: top - 10)
+            ))
+            let title = label(recap.title, font: Theme.Font.body, color: Theme.Color.textPrimary)
+            title.frame = NSRect(x: textX, y: top - 18, width: textWidth, height: 16)
+            views.append(title)
+            for (index, text) in recap.details.enumerated() {
+                let color = text == recap.waits ? Theme.SidebarColor.waiting : Theme.SidebarColor.textSecondary
+                let line = label(text, font: Theme.Font.caption, color: color)
+                line.frame = NSRect(
+                    x: textX, y: top - 32 - CGFloat(index) * Metrics.detailHeight, width: textWidth, height: Metrics.detailHeight
+                )
+                views.append(line)
+            }
+            let frame = NSRect(x: card.minX, y: y, width: card.width, height: top - y)
+            let button = pressable(frame: frame, label: ([recap.title] + recap.details).joined(separator: ", "), action: .agreements)
+            button.toolTip = ([recap.title] + recap.details).joined(separator: "\n")
+            views.append(button)
+            hitAreas.append(SidebarHitArea(frame: frame, region: .catchUp(.agreements)))
+        }
+        for row in catchUp.isExpanded ? catchUp.rows : [] {
             y -= Metrics.rowHeight
             let frame = NSRect(x: card.minX, y: y, width: card.width, height: Metrics.rowHeight)
             views.append(SidebarWorkspaceCardRenderer.stateIconView(
@@ -204,8 +279,8 @@ struct SidebarCatchUpCardRenderer {
             views.append(button)
             hitAreas.append(SidebarHitArea(frame: frame, region: .catchUp(action)))
         }
-        for space in catchUp.otherSpaces {
-            let text = "Also in \(space.name) · \(space.count)"
+        for space in catchUp.shownSpaces {
+            let text = space.text
             let action = SidebarCatchUpAction.space(profileID: space.profileID)
             y -= Metrics.lineHeight
             let frame = NSRect(x: card.minX, y: y, width: card.width, height: Metrics.lineHeight)

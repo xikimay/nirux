@@ -218,7 +218,8 @@ extension SetupSetting {
                 PersistedSettings.stuckAgentMinuteChoices, unset: { _ in PersistedSettings.defaultStuckAgentMinutes }, as: { .number(Double($0)) }
             ),
             app(\.app.agentCirclingHint, "agentCirclingHint", "Show “Stuck?” for repeated Claude failures", .agents, .agentEitherWay),
-            app(\.app.showCatchUp, "showCatchUp", "Show finished turns after 15 minutes away", .notifications, .agentEitherWay),
+            // Off, it gives up what merged without asking.
+            app(\.app.showCatchUp, "showCatchUp", "Show what happened after 15 minutes away", .notifications, .agentTo(true)),
             app(\.app.warnQuotaForecast, "warnQuotaForecast", "Warn before and at Claude or Codex usage limits", .notifications, .agentEitherWay),
             // Each sends something of a task to a model.
             app(\.app.alertOnlyWhenClaudeAsks, "alertOnlyWhenClaudeAsks", "Only alert when Claude needs me", .notifications, .agentTo(false)),

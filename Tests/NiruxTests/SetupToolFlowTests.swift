@@ -21,7 +21,7 @@ final class SetupToolFlowTests: XCTestCase {
             XCTAssertTrue(before.contains("- Lead and team: on."), before)
             XCTAssertTrue(before.contains("- Merge queue: repo: The board isn’t configured yet"), before)
             XCTAssertTrue(before.contains("- The space's rules: none."), before)
-            XCTAssertTrue(before.contains("- showCatchUp (Show finished turns after 15 minutes away): true, you may set false"), before)
+            XCTAssertTrue(before.contains("- agentCirclingHint (Show “Stuck?” for repeated Claude failures): true, you may set false"), before)
             XCTAssertTrue(before.contains(AgentToolCLI.command(ChangeSetupTool.name)), before)
 
             let store = try XCTUnwrap(BoardConfigStore(spaceID: lead.space))

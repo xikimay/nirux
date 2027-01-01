@@ -15,6 +15,8 @@
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeGate.swift
 \* Models: Sources/Nirux/Model/MergeRule.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MergeRules.swift
+\* Models: NiruxCore/Sources/NiruxCore/AgreementRecap.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+Recap.swift
 \*
 \* One action an agent wants done on one object (merge a pull request, start a
 \* task), the user's answer to it, and what Nirux writes down about both.
@@ -57,7 +59,8 @@
 \*
 \* The card itself, its click, and what a quit leaves of both are in Asks.tla;
 \* a yes until its merge, and its Undo, in Receipts.tla; what lets a merge
-\* through, or keeps it back, in Gate.tla.
+\* through, or keeps it back, in Gate.tla; what the user is told once back, in
+\* Recap.tla.
 \* A call GitHub refuses gives its yes back when Nirux hears of it; when it
 \* quit meanwhile, a no said since still counts before that yes (LastNoSeen).
 EXTENDS Naturals

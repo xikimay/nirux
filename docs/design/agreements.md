@@ -1,23 +1,24 @@
 # Agreements
 
-> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30; the receipt, typed answers to the card, tasks' proposals on it, the setup card, the mark, the gate before a merge, the rule and “full autonomy” on 2026-12-31.\
+> **Design record:** first step built on 2026-12-28 for merges, on 2026-12-30 for task starts and cleanups; the card on 2026-12-30; the receipt, typed answers to the card, tasks' proposals on it, the setup card, the mark, the gate before a merge, the rule and “full autonomy” on 2026-12-31; what merged while the user was away on 2027-01-01.\
 > **Differs today:** nothing known.\
 > **User guide:** [Pull requests](../pull-requests.md#what-you-agreed-to).
 
-Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. What lets a merge of Nirux's through, or keeps it back, is [the gate](#the-gate). Nirux asks for the merges a Lead or a task proposes, on [a card](#the-card), and says what it understood of the answer on [a receipt](#the-receipt). It asks for [what an agent may not set up alone](#the-setup-card) on a card too. Someone who keeps saying yes can stop being asked for a time, with [a rule](#the-rule), or [until the morning](#until-the-morning).
+Agents merge pull requests, start tasks and clean them up for the user. For each of these acts, Nirux writes down which agreement of the user's it found, or that there was none, and lists them. The list observes only: it blocks nothing and approves nothing. What lets a merge of Nirux's through, or keeps it back, is [the gate](#the-gate). Nirux asks for the merges a Lead or a task proposes, on [a card](#the-card), and says what it understood of the answer on [a receipt](#the-receipt). It asks for [what an agent may not set up alone](#the-setup-card) on a card too. Someone who keeps saying yes can stop being asked for a time, with [a rule](#the-rule), or [until the morning](#until-the-morning), and hears [what merged meanwhile](#while-you-were-away) when they are back.
 
-The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself, `Asks.tla` for the card, `Receipts.tla` for a yes from the word to the merge, and its Undo, `Gate.tla` for the gate, `Rule.tla` for a right that ends and for what offers it. Each `_Buggy` config there shows what breaks without one of the rules below.
+The states are modeled in `Specs/Agreements/`: `Agreements.tla` for merges, `OwnActs.tla` for what Nirux does itself, `Asks.tla` for the card, `Receipts.tla` for a yes from the word to the merge, and its Undo, `Gate.tla` for the gate, `Rule.tla` for a right that ends and for what offers it, `Recap.tla` for what the user is told once they are back. Each `_Buggy` config there shows what breaks without one of the rules below.
 
 ## What is written down
 
 `<state dir>/projects/<space id>/agreements.jsonl`: 0600, kept 90 days, 16 MB at most, deleted with the space. It never leaves the Mac.
 
 - **A note** for each message the user sends an agent: when, to which agent, and whether it is a yes, a no or something else. It is written before the Enter reaches the agent, which could merge at once. The words are kept only for a recognised yes or no.
-- **An intent** for each merge the queue is about to ask GitHub for, written before the call, and again if GitHub refuses it. It says when the pull request's own task queued it, and when a setting let it through rather than a yes.
+- **An intent** for each merge the queue is about to ask GitHub for, written before the call, and again if GitHub refuses it. It says when the pull request's own task queued it, when a setting let it through rather than a yes, and since when the user was away, if they are to be told.
+- **What merged**, once the queue sees it, and **what the user was told** of it: the pull requests [the card](#while-you-were-away) named.
 - **An act** for each task Nirux starts or cleans up: its title, branch and pull request, who decided it and when, and an id of its own.
 - **A verdict** for each merge and each act, once.
 
-A version of Nirux from before acts were noted takes those lines for missing ones: its merges of that time read unclear, never "none".
+A version of Nirux from before a kind of line was noted takes those lines for missing ones: its merges of that time read unclear, never "none".
 
 A message counts however it is sent: typed, pasted, clicked in Nirux, answered from the iPhone, written in a squad's thread, a key that answers a dialog, the prompt a Claude is launched with in a shell, or sent from Remote Control. Those last two are noted once Nirux reads them in the conversation, a few seconds later. One Nirux types is not the user's: when it launched the agent, a first message within 30 seconds is taken for its own.
 
@@ -239,6 +240,24 @@ These stay on the card, for the user:
 
 What GitHub or the queue refuses is tried again every 5 minutes.
 
+### While you were away
+
+Back after 15 minutes or more, the user finds what merged without asking on the sidebar's card "While you were away", beside the tasks whose turn ended: "3 merged without asking", "#12, #14, #15", then "1 waits for you" and "Full autonomy ended at 9:00" when there is something to say. It shows with the tasks folded, and alone when no turn ended. A press opens **What You Agreed To…**. Another space has a line, which goes there. With nothing merged, the card is as it was.
+
+**The log remembers, not the card.** The stamp "the user was away" is written with the intent, before GitHub is asked, so a quit, a crash or an update loses nothing. Away is what the card already goes by: another app in front, another account, the screen locked or asleep. Only merges a setting let through count, never one the user said yes to.
+
+**Merged, and nothing less.** A call isn't a merge. The queue writes what it sees merged as it had confirmed it, even when GitHub said no to that call: an earlier one took effect. Someone else's merge, at another head, isn't told. When Nirux quit before the answer, or the queue stopped without being sure, GitHub is read once the user is back, as the list reads it: a merge it lists counts, and a call it doesn't list eleven minutes later didn't merge. Until GitHub can be read, the merge waits for the next card.
+
+**Told once.** × writes the pull requests the card named, and no others: one that merges at that moment comes on the next card. The press writes them once the list it opens has them: offline, the card stays. A card left alone is back after a relaunch.
+
+**When it comes.** At the first return after a launch too, however short: Nirux can't know how long the user was away before it. Any other return under 15 minutes brings nothing and forgets nothing. What merges while the user is there but was asked for before joins the card.
+
+**"Waits for you"** counts the pull requests on the space's open merge cards, as "Needs you" does, as of now. It doesn't bring the card by itself, nor does a right that ended.
+
+**Off**, in Settings › Notifications, nothing is stamped, and turning it off gives up what wasn't told: nothing piles up for when it is on again. So an agent may turn it on, and only the user's click turns it off.
+
+The logs are read off the main thread, at such a return and when an answer comes after it, never at a refresh of the sidebar.
+
 ## Task starts and cleanups
 
 GitHub doesn't list them: Nirux does them, and its log is all there is. They differ from a merge in five ways.
@@ -293,7 +312,7 @@ Typing never waits for the disk: an Enter goes on after 100 ms at most, and so d
 
 Codex and Antigravity say that they ask, not which keys answer, so any key typed in their dialog may. Nirux notes the first one of each dialog, before the agent has it, and no more for 5 seconds. A longer answer is noted again: a pull request may have opened meanwhile.
 
-One case is left open (`Agreements_Buggy_UnwrittenCrash`): the disk refuses a note and Nirux ends before a try that works. That message is lost, and a merge after it can read "none". So can a merge of the queue's when its repository was renamed before the list first read it.
+One case is left open (`Agreements_Buggy_UnwrittenCrash`): the disk refuses a note and Nirux ends before a try that works. That message is lost, and a merge after it can read "none". So can a merge of the queue's when its repository was renamed before the list first read it: [the card](#while-you-were-away) then goes with ×, not with the press.
 
 ## Reading the merges
 

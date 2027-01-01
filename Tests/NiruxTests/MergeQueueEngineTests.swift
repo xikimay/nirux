@@ -53,6 +53,7 @@ final class MergeQueueEngineTests: XCTestCase {
         world.pushRuns[c] = [MQ.run(10, head: c)]
         XCTAssertEqual(queue.run(world), .merge(number: 53, head: b, method: .merge))
         XCTAssertEqual(queue.engine.entries[0].step, .done)
+        XCTAssertTrue(queue.engine.entries[0].hasLanded)
         world.merge(53, as: d)
         world.pushRuns[d] = [MQ.run(11, head: d)]
         queue.mutated(.sent)
@@ -993,6 +994,7 @@ final class MergeQueueEngineTests: XCTestCase {
         XCTAssertEqual(queue.stopReason?.kind, .merge)
         XCTAssertTrue(queue.stopReason?.message.contains("untested base") == true)
         XCTAssertEqual(queue.engine.entries[0].mergeCommit, c)
+        XCTAssertTrue(queue.engine.entries[0].hasLanded)
     }
 
     func testAPullRequestMergedAtAnotherHeadStops() {
@@ -1004,6 +1006,7 @@ final class MergeQueueEngineTests: XCTestCase {
         queue.answer(world)
         XCTAssertTrue(queue.stopReason?.message.contains("outside the queue") == true)
         XCTAssertEqual(queue.engine.entries[0].mergeCommit, c)
+        XCTAssertFalse(queue.engine.entries[0].hasLanded)
     }
 
     // MARK: Post-merge workflow
