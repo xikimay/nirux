@@ -137,6 +137,12 @@ public struct Squad: Codable, Equatable, Sendable {
         return isQuestionDismissed ? goOn ?? question : question ?? goOn
     }
 
+    /// Who the user's words go to when they name nobody: the one whose question waits for them, else everyone.
+    public var listener: Party {
+        guard let wait = waitForUser, wait.isQuestion else { return .everyone }
+        return wait.message.from
+    }
+
     /// The user puts `waitForUser` aside, unanswered: after a long talk, the squad stays on pause.
     public mutating func dismissWait() {
         guard let wait = waitForUser else { return }
@@ -171,7 +177,7 @@ public struct Squad: Codable, Equatable, Sendable {
         add(text, from: .member(speaker.name), to: to, isYesNo: isYesNo, at: at)
     }
 
-    /// The user's words: to who they name first ("@Critic …", "@everyone …"), else to the one whose question is open, else to everyone.
+    /// The user's words: to who they name first ("@Critic …", "@everyone …"), else to `listener`.
     /// False when there are none.
     @discardableResult
     public mutating func sayAsUser(_ text: String, at: TimeInterval) -> Bool {
@@ -184,7 +190,7 @@ public struct Squad: Codable, Equatable, Sendable {
         }
         let words = named.map { String(text.dropFirst(name($0).count + 1)).trimmingCharacters(in: CharacterSet(charactersIn: ",: ")) } ?? text
         guard !words.isEmpty else { return false }
-        add(words, from: .user, to: named ?? openQuestion?.from ?? .everyone, isYesNo: false, at: at)
+        add(words, from: .user, to: named ?? listener, isYesNo: false, at: at)
         goOn()
         return true
     }

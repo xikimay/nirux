@@ -650,6 +650,8 @@ final class ColumnState {
         guard deferredAgent?.asked != nil else { return false }
         deferredAgent?.asked = nil
         restoredColumn?.lastAgentQuestion = nil
+        // It waited for the user: no relaunch tells it to go on.
+        if restoredColumn?.lastAgentStatus == .working { restoredColumn?.lastAgentStatus = .idle }
         return true
     }
 

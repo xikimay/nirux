@@ -143,7 +143,7 @@ final class SquadFlowTests: XCTestCase {
     /// Put aside from its row, a question waits unanswered in the thread, also after a relaunch; a talk left at its limit stays on pause.
     func testWhatASquadWaitsForIsPutAside() throws {
         try UIFlowHarness.run { harness in
-            let (squad, _, _) = try openSquad(harness)
+            let (squad, lead, _) = try openSquad(harness)
             let shell = harness.shell
             @MainActor func asks() throws -> Bool {
                 let row = try info(of: squad, harness)
@@ -170,6 +170,22 @@ final class SquadFlowTests: XCTestCase {
             try dismiss()
             XCTAssertFalse(try asks())
             XCTAssertEqual(squad.squad?.isPaused, true)
+
+            shell.focusWorkspace(id: squad.id)
+            let thread = try XCTUnwrap(squad.thread)
+            harness.waitUntil("Go On in the thread, beside the question put aside") {
+                thread.layoutSubtreeIfNeeded()
+                return UIFlowHarness.button(titled: "Go On", in: thread)?.isHidden == false
+            }
+            try XCTUnwrap(UIFlowHarness.button(titled: "Go On", in: thread)).performClick(nil)
+            XCTAssertEqual(squad.squad?.isHeld, false)
+
+            shell.focusWorkspace(id: lead.workspace.id)
+            XCTAssertFalse(try say("Ship it?", to: "user", from: "Maker", in: squad, harness).isError)
+            for _ in 0..<Squad.longestTalk { XCTAssertFalse(try say("Look.", to: "Critic", from: "Maker", in: squad, harness).isError) }
+            XCTAssertTrue(try asks())
+            shell.handleWorkspaceSidebarAction(.markInactive, workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === squad }))
+            XCTAssertFalse(try asks(), "archived, it asks neither its question nor the word to go on")
         }
     }
 

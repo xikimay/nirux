@@ -62,8 +62,16 @@ extension NiruxShellView {
     /// the turn end kept for a user away is seen, as when one is dismissed
     /// from its row.
     func dismissQuestions(in workspace: WorkspaceState) {
-        let handed = missionQuestionsHandedToUser.filter { $0.value == workspace.id }.keys
-        let asked = workspace.columns.filter { $0.pty?.dismissAgentQuestion() == true }.count + handed.compactMap(putAsideMissionQuestion).count
+        var asked = workspace.columns.filter { $0.pty?.dismissAgentQuestion() == true }.count
+        // One put aside may uncover the next.
+        while let question = questionHandedToUser(in: workspace), putAsideMissionQuestion(question) != nil { asked += 1 }
         if asked > 0, workspace.notification == .finished { workspace.notification = nil }
+    }
+
+    private func questionHandedToUser(in workspace: WorkspaceState) -> String? {
+        if let question = squadQuestion(in: workspace)?.question, question.handOff != nil { return question.questionID }
+        return MissionStore.shared.missions.lazy.filter { $0.childWorkspaceID == workspace.id }.flatMap(\.waitingQuestions).first {
+            $0.dismissedAt == nil && ($0.handedToUserBecause != nil || self.missionQuestionsHandedToUser[$0.id] != nil)
+        }?.id
     }
 }

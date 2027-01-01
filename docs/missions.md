@@ -21,7 +21,7 @@ The row then turns amber and reads `Needs you ·` followed by the question, on u
 
 Click the line, grey or amber, to read the whole question and answer it in a popover (`Cmd+Return` sends). Your answer reaches the child the way the parent's would.
 
-**Dismiss**, beside **Reply…** and as **Dismiss Question** in the row's menu, puts the question aside without answering it. The row and the count at the top stop asking, also after a relaunch, and only a new question from the child asks again. Neither the child nor the parent is told: the child still waits, the parent can still answer, and its `list_tasks` says you put the question aside. To answer it later, select the row and click `Dismissed · …`, or reply from the task's thread.
+**Dismiss**, beside **Reply…** and as **Dismiss Question** in the row's menu, puts the question aside without answering it. The row and the count at the top stop asking, also after a relaunch, and only a new question from the child asks again. Neither the child nor the parent is told: the child still waits, the parent can still answer, and its `list_tasks` says you put the question aside. To answer it later, select the row and click `Dismissed · …`, or reply from the task's thread, which keeps it when a newer question takes the row.
 
 A question can tell its parent what blocks the child, and what it recommends:
 

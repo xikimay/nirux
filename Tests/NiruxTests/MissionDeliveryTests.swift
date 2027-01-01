@@ -292,6 +292,9 @@ final class MissionDeliveryTests: XCTestCase {
             XCTAssertNotNil(reread.respond(to: question.id, message: "v2", enabled: true, now: 40))
             XCTAssertFalse(reread.dismissQuestion(question.id), "answered: nothing to put aside")
         }
+        XCTAssertEqual(
+            Set(reread.pendingPromptDeliveries(now: 41).map(\.event.inReplyTo)), [first.id, second.id], "answered late, it goes to its child"
+        )
         XCTAssertNil(reread.missions.first?.waitingQuestion)
     }
 
@@ -1067,6 +1070,12 @@ final class MissionDeliveryTests: XCTestCase {
         let long = try XCTUnwrap(questions(lead).last)
         XCTAssertTrue(long.hasPrefix("…") && long.hasSuffix("Shall I merge?"), long)
         XCTAssertLessThanOrEqual(long.count, TurnEndText.parentQuestionLength)
+
+        let aside = try task("aside")
+        XCTAssertTrue(ask("Shall I open it?", in: aside))
+        XCTAssertTrue(aside.store.dismissQuestion(try XCTUnwrap(aside.store.missions.first?.waitingQuestion?.id)))
+        XCTAssertTrue(ask("Also bench it?", in: aside))
+        XCTAssertEqual(questions(aside), ["Shall I open it?", "Also bench it?"], "the user put the first one aside")
 
         let typed = try task("typed")
         try takePrompt("user", typedByNirux: false, in: typed)

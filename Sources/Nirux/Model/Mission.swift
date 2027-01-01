@@ -93,9 +93,10 @@ struct Mission: Codable, Equatable {
     }
 
     var waitingQuestion: MissionEvent? {
-        guard status == .active else { return nil }
-        return events.lazy.filter(isWaiting).min { $0.isAsked(before: $1) }
+        waitingQuestions.min { $0.isAsked(before: $1) }
     }
+
+    var waitingQuestions: [MissionEvent] { status == .active ? events.filter(isWaiting) : [] }
 
     func isWaiting(_ question: MissionEvent) -> Bool {
         question.kind == .question && question.parentConsumedAt == nil
@@ -991,6 +992,12 @@ final class MissionStore {
             .filter { $0.childWorkspaceID == childWorkspaceID && $0.childAgentUUID == childAgentUUID }
             .compactMap { mission in mission.waitingQuestion.map { AcceptedEvent(mission: mission, event: $0) } }
             .min { $0.event.isAsked(before: $1.event) }
+    }
+
+    /// Whether this child ended its turn to wait for an answer. Not to a
+    /// question the user put aside: what it says after is news again.
+    func isAsking(childWorkspaceID: String, childAgentUUID: String) -> Bool {
+        waitingQuestion(childWorkspaceID: childWorkspaceID, childAgentUUID: childAgentUUID).map { $0.event.dismissedAt == nil } ?? false
     }
 
     /// The instructions not typed nor given up yet, for the sweep that

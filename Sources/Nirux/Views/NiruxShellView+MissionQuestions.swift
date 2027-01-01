@@ -206,7 +206,7 @@ extension NiruxShellView {
         }
         guard pty.mayAskParent(endingTurnAt: request.turnEndedAt) else { return false }
         // It asked with `--mission ask` meanwhile: it waits on that one.
-        if store.waitingQuestion(childWorkspaceID: mission.childWorkspaceID, childAgentUUID: agentUUID) != nil { return true }
+        if store.isAsking(childWorkspaceID: mission.childWorkspaceID, childAgentUUID: agentUUID) { return true }
         guard let message = TurnEndText.questionForParent(request.message, asking: question),
               let asked = store.accept(MissionEvent(
                   id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
@@ -269,7 +269,9 @@ extension NiruxShellView {
             missionReplyQuestionID = nil
             return
         }
-        guard !questions.values.contains(where: { $0.questionID == shown && !$0.isAnswered }) else { return }
+        // A newer question may have taken the row of one the user put aside.
+        guard !questions.values.contains(where: { $0.questionID == shown && !$0.isAnswered }), !MissionStore.shared.isWaiting(onQuestion: shown)
+        else { return }
         popover.close()
         missionReplyPopover = nil
         missionReplyQuestionID = nil

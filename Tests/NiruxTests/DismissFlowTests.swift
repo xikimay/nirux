@@ -52,8 +52,11 @@ final class DismissFlowTests: XCTestCase {
             let first = try ask("Keep the old date= parameter?", from: mission, kind: .decision, recommending: "Yes")
             XCTAssertFalse(try handOver().isError)
             XCTAssertEqual(try waitingQuestion(), first.message)
+            let column = try XCTUnwrap(task.columns.first)
+            XCTAssertTrue(task.endsTurnQuietly(column))
             pressDismiss(under: first, in: harness)
             XCTAssertNil(try waitingQuestion())
+            XCTAssertFalse(task.endsTurnQuietly(column), "what it says next is news")
             XCTAssertNil(task.notification)
             XCTAssertNil(store.response(to: first.id))
             XCTAssertNil(saved(first)?.parentConsumedAt)
@@ -79,6 +82,9 @@ final class DismissFlowTests: XCTestCase {
             shell.focusWorkspace(id: task.id)
             try harness.withApp {
                 let reply = try openReply(to: task, in: harness)
+                _ = try ask("Which encoding?", from: mission)
+                shell.updateSidebar()
+                XCTAssertTrue(reply.popover.isShown, "a newer question doesn't close what the user writes")
                 harness.press("y", keyCode: 0x10, [])
                 harness.press("\r", keyCode: 0x24, [.command])
                 XCTAssertEqual(store.response(to: first.id)?.message, "y", "answered from the open row")
@@ -86,7 +92,7 @@ final class DismissFlowTests: XCTestCase {
             }
 
             shell.focusWorkspace(id: lead.workspace.id)
-            let third = try ask("Which encoding?", from: mission)
+            let third = try XCTUnwrap(store.missions.flatMap(\.events).first { $0.message == "Which encoding?" })
             XCTAssertFalse(try handOver().isError)
             XCTAssertEqual(try waitingQuestion(), third.message)
             shell.handleWorkspaceSidebarAction(.markInactive, workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))

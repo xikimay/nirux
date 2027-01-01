@@ -982,7 +982,7 @@ extension WorkspaceState {
         // A prompt the user typed since retires its question (`onUserPrompt`):
         // its transcript line may be unread yet.
         col.pty?.readTranscriptPrompts()
-        return MissionStore.shared.waitingQuestion(childWorkspaceID: id, childAgentUUID: uuid) != nil
+        return MissionStore.shared.isAsking(childWorkspaceID: id, childAgentUUID: uuid)
             || MissionStore.shared.pendingAnswer(childWorkspaceID: id, childAgentUUID: uuid) != nil
     }
 

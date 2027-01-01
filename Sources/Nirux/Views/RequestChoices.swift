@@ -103,7 +103,7 @@ enum RequestChoices {
     static let dismissTurn = dismiss(.turn(.dismiss), "Claude still waits at its prompt.")
 
     /// Dismiss under a Mission question.
-    static let dismissMission = dismiss(.mission(.dismiss), "Its agent isn’t told, and you can still answer it from the open row.")
+    static let dismissMission = dismiss(.mission(.dismiss), "No agent is told, and it still waits in its thread.")
 
     /// Answers nothing: the question leaves the row.
     private static func dismiss(_ choice: RequestChoice, _ whatStays: String) -> RequestButton {

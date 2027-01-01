@@ -364,7 +364,7 @@ final class LazyRestoreTests: XCTestCase {
 
     /// What a kept agent had asked before the Quit is put aside from its row: its next launch says nothing of it.
     func testAKeptAgentsQuestionIsPutAside() throws {
-        var asking = Self.claude(Self.sessionB, status: .needsAttention, cwd: root)
+        var asking = Self.claude(Self.sessionB, status: .working, cwd: root)
         asking.lastAgentQuestion = "Shall I renew it?"
         var kept = workspace("kept", [asking])
         kept.isResident = true
@@ -380,7 +380,9 @@ final class LazyRestoreTests: XCTestCase {
             menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == SidebarView.dismissQuestionTitle }))
             XCTAssertNotEqual(try row().rowSummary.mark, .needsYou)
             XCTAssertTrue(try XCTUnwrap(shell.workspaces.last?.columns.first).isAwaitingResume)
-            XCTAssertNil(shell.persistedState().workspaces.last?.columns.first?.lastAgentQuestion)
+            let saved = try XCTUnwrap(shell.persistedState().workspaces.last?.columns.first)
+            XCTAssertNil(saved.lastAgentQuestion)
+            XCTAssertEqual(saved.lastAgentStatus, .idle, "the next launch doesn't tell it to go on")
         }
     }
 

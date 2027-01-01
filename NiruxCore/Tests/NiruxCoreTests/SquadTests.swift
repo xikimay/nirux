@@ -168,6 +168,17 @@ struct SquadTests {
         #expect(squad.messages.last?.to == .member("Scout"))
     }
 
+    @Test func aWordToGoOnDoesNotAnswerAQuestionPutAside() throws {
+        var squad = shop()
+        try squad.say("Put it online?", from: "m", to: "user", isYesNo: true, at: 1)
+        squad.dismissWait()
+        #expect(squad.listener == .member("Maker"))
+        for _ in 0..<Squad.longestTalk { try squad.say("Look.", from: "c", to: "Maker", at: 2) }
+        #expect(squad.waitForUser?.isQuestion == false)
+        squad.sayAsUser("Yes.", at: 3)
+        #expect(squad.messages.last?.to == .everyone)
+    }
+
     @Test func aLongTalkPutAsideStaysOnPause() throws {
         var squad = shop()
         for _ in 0..<Squad.longestTalk { try squad.say("Look.", from: "c", to: "Maker", at: 1) }
