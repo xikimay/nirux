@@ -1713,6 +1713,8 @@ final class PtySession: @unchecked Sendable {
             state.onProcessExit?()
             return
         }
+        // Else every later shell holds this terminal too, and closing it hangs nothing up.
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         state.ptyFd = fd
         state.childPid = pid
         state.hasExited = false
@@ -1793,13 +1795,13 @@ final class PtySession: @unchecked Sendable {
     func markClosed() { state.isClosed = true }
 
     deinit {
-        state.exitSource?.cancel()
-        state.readSource?.cancel()
-        // The column closed: its pastes are let go, on the main queue as
-        // ever (the last release may come from a paste's thread).
-        let state = state
-        DispatchQueue.main.async { state.expirePromptWatchers() }
-        if state.childPid > 0 {
+        // The last release may come from a paste's thread, as the main queue
+        // hears that the shell ended and clears its pid and sources.
+        DispatchQueue.main.async { [state] in
+            state.exitSource?.cancel()
+            state.readSource?.cancel()
+            state.expirePromptWatchers()
+            guard state.childPid > 0 else { return }
             kill(state.childPid, SIGTERM)
             Self.reapOnceEnded(state.childPid)
         }
