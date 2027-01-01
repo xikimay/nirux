@@ -831,6 +831,42 @@ final class LeadToolsFlowTests: XCTestCase {
         }
     }
 
+    func testCtrlPAfterATurnKeepsPasteAndEnterOutUntilTheRecalledPromptIsCleared() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let lead = try resumedLead(harness, standIn: standIn)
+            let shell = lead.shell, pty = lead.pty
+            shell.switchToWorkspace(lead.workspaceIndex, column: lead.columnIndex)
+            shell.relayout(animated: false)
+            harness.waitUntil("the Lead's surface") { TerminalScreenText.activeSurface(pty.terminalSession) != nil }
+            lead.turn()
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            pty.sendRaw("\u{10}")
+            harness.waitUntil("Ctrl-P") { standIn.typed.contains("\u{10}") }
+            pty.terminalSession.receive(WorkingClaude.screen("the previous prompt"))
+            harness.waitUntil("the recalled prompt after the redraw guard expires") {
+                Date().timeIntervalSince1970 - pty.lastDraftInputAt >= AgentStatusMachine.quietBeforeQuickAnswer
+                    && pty.promptShows("the previous prompt", of: front)
+            }
+            let question = try ask("Keep the old date?", from: lead.mission)
+            XCTAssertEqual(pty.missionPromptRefusal(runningSince: question.timestamp, snapshot: harness.shownReading()), .draft)
+            shell.typeMissionMessages()
+            XCTAssertFalse(shell.missionWaits.typing.contains(question.id))
+            XCTAssertNil(lead.typedAt(question))
+            pty.sendRaw("\u{15}")
+            harness.waitUntil("Ctrl-U") { standIn.typed.contains("\u{15}") }
+            let input = standIn.typed.replacingOccurrences(of: "\u{0C}", with: "")
+            XCTAssertTrue(input.contains("\u{10}\u{15}"), "neither paste nor Enter between recall and clear")
+            pty.terminalSession.receive(WorkingClaude.screen())
+            harness.waitUntil("the cleared prompt is free") {
+                pty.promptShows(nil, of: front) && pty.acceptsMissionMessage(runningSince: question.timestamp, snapshot: harness.shownReading())
+            }
+            shell.typeMissionMessages()
+            harness.waitUntil("the question and its Enter") { standIn.input.contains("Keep the old date?") && lead.typedAt(question) != nil }
+        }
+    }
+
     func testARealDraftHoldsTwoQuestionsWithOneAlertUntilTheBoxEmpties() throws {
         try UIFlowHarness.run { harness in
             let standIn = AgentStandIn()

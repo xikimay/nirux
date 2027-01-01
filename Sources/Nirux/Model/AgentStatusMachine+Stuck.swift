@@ -129,7 +129,7 @@ extension AgentStatusMachine {
             // Typed since it started, when its hooks would have said a prompt
             // went in: not a screen of its own, unless the user's word passed
             // those keys.
-            let typed = !emptyBox && reportsHooks(since: startedAt) && lastNonControlDraftAt >= startedAt + 1
+            let typed = !emptyBox && reportsHooks(since: startedAt) && lastMissionDraftAt >= startedAt + 1
                 && !keysLeftNoText(since: foreground.instance, seenByUser: seenByUser)
             return typed ? .draft : .noPromptYet
         }
@@ -185,7 +185,7 @@ extension AgentStatusMachine {
     /// Antigravity consumes the previous prompt when its turn starts.
     /// Claude Code's box can empty independently of the turn.
     func missionInputAt(in foreground: ForegroundProcess, includingControls: Bool = false) -> TimeInterval? {
-        let key = includingControls ? lastDraftInputAt : lastNonControlDraftAt
+        let key = includingControls ? lastDraftInputAt : lastMissionDraftAt
         let since: TimeInterval
         if foreground.interactiveAgent == .agy {
             since = agyTurn.flatMap { $0.process == foreground.instance ? $0.startedAt : nil } ?? 0

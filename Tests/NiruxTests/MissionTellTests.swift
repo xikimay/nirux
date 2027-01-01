@@ -1121,6 +1121,11 @@ final class MissionTellTests: XCTestCase {
         var suggested = machine
         suggested.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 8), keys: Data("\u{1B}[C".utf8))
         XCTAssertEqual(seen(suggested), .draft, "Right takes in a suggested prompt")
+        for key in ["\u{1B}[45;6u", "\u{1B}[27;6;45~"] {
+            var undone = machine
+            press(key, at: 8, into: &undone)
+            XCTAssertEqual(seen(undone), .draft, "Ctrl-Shift-minus may restore an edit")
+        }
         var givenBack = machine
         givenBack.notePromptGivenBack(now: t0 + 8)
         XCTAssertEqual(seen(givenBack), .draft, "a prompt Esc gave back to its box")
@@ -1216,8 +1221,35 @@ final class MissionTellTests: XCTestCase {
         XCTAssertTrue(isFree(machine))
     }
 
-    func testControlAloneIsNoMissionDraftAndNeverErasesText() {
-        for key in ["\u{0F}", "\u{15}", "\u{7F}", "\u{03}", "\u{1B}[117;5u", "\u{1B}[27;5;117~"] {
+    func testControlsThatCanRestoreOrInsertTextHoldUntilTheBoxIsKnownEmpty() {
+        let agy = ForegroundProcess(instance: claudeProcess, name: "agy", arguments: ["agy"])
+        var idle = AgentStatusMachine()
+        _ = idle.tick(fgName: "agy", isUserFocused: true, now: Date(timeIntervalSince1970: t0))
+        for (offset, state) in [AgentProgramStatus.State.working, .done].enumerated() {
+            _ = idle.noteProgramStatus(
+                AgentProgramStatus(state: state, kind: nil, message: nil, agent: .agy), from: claudeProcess,
+                isUserFocused: true, now: Date(timeIntervalSince1970: t0 + Double(offset))
+            )
+        }
+        XCTAssertNil(idle.promptRefusal(foreground: agy, runningSince: t0 + 100, agent: .agy))
+        // History, restore, yank, image paste, undo, search, editor and newline.
+        for letter in "pnsyv_rgxj".utf8 {
+            let raw = String(UnicodeScalar(letter & 0x1F))
+            for key in [raw, "\u{1B}[\(letter);5u", "\u{1B}[27;5;\(letter)~"] {
+                var machine = idleMachine(), other = idle
+                press(key, at: 10, into: &machine)
+                press(key, at: 10, into: &other)
+                XCTAssertEqual(machine.lastDraftKind, "control", key.debugDescription)
+                XCTAssertEqual(refusal(machine), .draft, key.debugDescription)
+                XCTAssertEqual(other.promptRefusal(foreground: agy, runningSince: t0 + 100, agent: .agy), .draft, key.debugDescription)
+                XCTAssertNil(machine.promptRefusal(foreground: claude(), runningSince: t0 + 100, emptyBox: true))
+                XCTAssertNil(other.promptRefusal(foreground: agy, runningSince: t0 + 100, agent: .agy, emptyBox: true))
+            }
+        }
+    }
+
+    func testHarmlessControlsNeitherStartAMissionDraftNorEraseEarlierText() {
+        for key in ["\u{0C}", "\u{0F}", "\u{15}", "\u{7F}", "\u{03}", "\u{1B}[117;5u", "\u{1B}[27;5;117~"] {
             var machine = idleMachine()
             press(key, at: 10, into: &machine)
             XCTAssertNil(refusal(machine))

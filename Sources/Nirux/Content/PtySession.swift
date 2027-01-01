@@ -1015,7 +1015,7 @@ final class PtySession: @unchecked Sendable {
         // to the screen. Never clear a draft on the strength of an old frame.
         let quiet = now - max(lastInputAt, lastDraftInputAt) >= AgentStatusMachine.quietBeforeQuickAnswer
         if held != nil && !quiet { return held }
-        // A control key can recall text before the box redraws.
+        // Even a shortcut that leaves no draft can trigger a redraw.
         if held == nil, !quiet, let front, state.machine.missionInputAt(in: front, includingControls: true) != nil { return .verdict }
         guard held != nil || (agent == .claude && !seenByUser) else { return nil }
         let reading = screens?.read(self, agent: agent, checkingDraft: held != nil)
@@ -1658,12 +1658,11 @@ final class PtySession: @unchecked Sendable {
         state.writeToPty(data)
     }
 
-    /// Whether ghostty writes the user's text (see `PtyState.noteTerminalWrite`):
-    /// terminal replies (device attributes, focus and mouse reports…) all
-    /// start with ESC; a bracketed paste does too, with its own marker.
+    /// Terminal replies start with ESC. So do bracketed pastes and
+    /// extended control keys, which can put text in the prompt.
     static func isUserText(_ data: Data) -> Bool {
         guard let first = data.first else { return false }
-        return first != 0x1B || data.starts(with: [0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E]) // ESC[200~
+        return first != 0x1B || data.starts(with: "\u{1B}[200~".utf8) || AgentStatusMachine.isControlKey(data)
     }
 
     func sendRaw(_ string: String, typedByNirux: Bool = false) {
@@ -2004,8 +2003,7 @@ private final class PtyState: @unchecked Sendable {
     /// noted on the main queue like every other, at the time it was written;
     /// arrows from a wheel scroll count as what may be at the prompt.
     func noteTerminalWrite(_ data: Data) {
-        guard PtySession.isUserText(data) || data == TypedInput.pasteEnd || AgentStatusMachine.isUpDownArrows(data)
-                || AgentStatusMachine.isPromptShortcut(data) else { return }
+        guard PtySession.isUserText(data) || data == TypedInput.pasteEnd || AgentStatusMachine.isUpDownArrows(data) else { return }
         let time = now
         pendingTerminalInput.withLock { $0.append((data, time)) }
         if Thread.isMainThread {
@@ -2025,7 +2023,7 @@ private final class PtyState: @unchecked Sendable {
         for (data, time) in writes {
             noteInput(data, at: time)
             if data == TypedInput.pasteEnd { continue }
-            if PtySession.isUserText(data) || AgentStatusMachine.isPromptShortcut(data) {
+            if PtySession.isUserText(data) {
                 machine.noteKeystroke(now: now, keys: data)
             } else {
                 machine.notePromptRecall(now: now)

@@ -281,9 +281,9 @@ struct AgentStatusMachine {
     /// The same, typed while no dialog was believed open: text that may sit
     /// in the agent's prompt as a draft.
     private(set) var lastDraftInputAt: TimeInterval = 0
-    /// A control byte alone can open a view (so quick answers still wait),
-    /// but isn't evidence of a Mission draft. It can't erase earlier text.
-    private(set) var lastNonControlDraftAt: TimeInterval = 0
+    /// The last key that could start a Mission draft. A redraw or deletion
+    /// does not prove that earlier text is gone.
+    private(set) var lastMissionDraftAt: TimeInterval = 0
     private(set) var usedCloudShortcutThisTurn = false
     /// The last of those that may have left text (`mayLeaveText`): an Enter
     /// or a move after it takes nothing away (one may accept an `@file`
@@ -1455,7 +1455,7 @@ struct AgentStatusMachine {
         return extendedKey(keys).map { ($0.code == 27 && $0.modifiers == 0) || ($0.code == 99 && $0.modifiers == 4) } ?? false
     }
 
-    static func isPromptShortcut(_ keys: Data) -> Bool {
+    private static func isPromptShortcut(_ keys: Data) -> Bool {
         if keys.count == 1 { return keys.first == 7 || keys.first == 26 }
         return extendedKey(keys).map { $0.modifiers == 4 && ($0.code == 103 || $0.code == 122) } ?? false
     }
@@ -1602,12 +1602,29 @@ struct AgentStatusMachine {
         return !(keys.count == 3 && (last == 0x42 || last == 0x44))
     }
 
-    private static func isControlKey(_ keys: Data) -> Bool {
+    /// Only known shortcuts can be ignored. Others may recall, restore,
+    /// paste or edit a prompt, even when the log just says "control".
+    private static func mayStartMissionDraft(_ keys: Data?) -> Bool {
+        guard let keys else { return true }
+        let byte: Int
+        if keys.count == 1, let raw = keys.first {
+            byte = Int(raw)
+        } else if let key = extendedKey(keys), key.modifiers == 4, (0x61...0x7A).contains(key.code) {
+            byte = key.code - 0x60
+        } else {
+            return true
+        }
+        // Ctrl-C (cancel), H (backspace), L (redraw), O (transcript), U (delete), and Backspace.
+        return ![0x03, 0x08, 0x0C, 0x0F, 0x15, 0x7F].contains(byte)
+    }
+
+    static func isControlKey(_ keys: Data) -> Bool {
         if keys.count == 1, let byte = keys.first {
             // Tab can accept a suggestion without changing the visible text.
             return (byte < 0x20 && byte != 0x09 && byte != 0x1B && byte != 0x0D) || byte == 0x7F
         }
-        return extendedKey(keys)?.modifiers == 4
+        guard let key = extendedKey(keys) else { return false }
+        return key.modifiers & 4 != 0
     }
 
     /// What kind of key a write was, for the log: never its characters.
@@ -1674,16 +1691,17 @@ struct AgentStatusMachine {
             usedCloudShortcutThisTurn = true
         }
         if inFront == nil, !answersAgy, !sendsPaste, Self.mayLeaveDraft(keys, turnInFlight: promptTurnInFlight) {
-            noteDraft(at: time, kind: Self.keyKind(keys), mayLeaveText: Self.mayLeaveText(keys), control: keys.map(Self.isControlKey) ?? false)
+            noteDraft(at: time, kind: Self.keyKind(keys), mayLeaveText: Self.mayLeaveText(keys),
+                      mayStartMissionDraft: Self.mayStartMissionDraft(keys))
         }
         // Typing at the shell an agent left: the user took over.
         midTurnExit = nil
     }
 
-    private mutating func noteDraft(at time: TimeInterval, kind: String, mayLeaveText: Bool, control: Bool = false) {
+    private mutating func noteDraft(at time: TimeInterval, kind: String, mayLeaveText: Bool, mayStartMissionDraft: Bool = true) {
         lastDraftInputAt = time
         lastDraftKind = kind
-        if !control { lastNonControlDraftAt = time }
+        if mayStartMissionDraft { lastMissionDraftAt = time }
         if mayLeaveText { lastTextInputAt = time }
     }
 
@@ -2188,7 +2206,7 @@ struct AgentStatusMachine {
         lastUserInputAt = 0
         usedCloudShortcutThisTurn = false
         lastDraftInputAt = 0
-        lastNonControlDraftAt = 0
+        lastMissionDraftAt = 0
         lastTextInputAt = 0
         lastDraftKind = nil
         lastEventName = nil
