@@ -1,4 +1,9 @@
 --------------------------- MODULE MissionMailbox ---------------------------
+\* Models: NiruxCore/Sources/NiruxCore/Squad.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+Squads.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+KeptSquads.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+LeadWords.swift
+\* SquadMail models ownership and invalidation above this transport.
 \* Models: NiruxCore/Sources/NiruxCore/MissionDelivery.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MissionHooks.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MissionWorkspaces.swift
