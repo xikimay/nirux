@@ -264,11 +264,34 @@ final class SquadFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let (squad, _, _) = try openSquad(harness)
             XCTAssertFalse(try say("The cart page is up.", to: "Critic", from: "Maker", in: squad, harness).isError)
-            let saved = try XCTUnwrap(harness.shell.persistedState().workspaces.first { $0.id == squad.id })
-            let data = try JSONEncoder().encode(saved)
-            let read = try JSONDecoder().decode(PersistedWorkspace.self, from: data)
-            XCTAssertEqual(read.squad, squad.squad)
-            XCTAssertNotNil(read.squad?.member(named: "Critic")?.mail)
+            let shell = harness.shell
+            let mail = try XCTUnwrap(squad.squad?.member(named: "Critic")?.mail)
+            XCTAssertTrue(shell.saveState())
+            shell.pendingLeadNotices.removeAll()
+            shell.restoreState()
+            let restored = try XCTUnwrap(shell.workspaces.first { $0.id == squad.id })
+            XCTAssertFalse(restored === squad)
+            shell.typeMissionMessages()
+            XCTAssertEqual(shell.pendingLeadNotices.filter { $0.id == mail.id }.count, 1)
+            let prompts = restored.columns.map { _ in AgentStandIn() }
+            defer { prompts.forEach { $0.remove() } }
+            for (prompt, column) in zip(prompts, restored.columns) {
+                column.onAgentAttention = { _ in }
+                prompt.launch(in: column)
+                harness.waitUntil("restored terminal") { column.pty?.runningAgent(snapshot: harness.shownReading()) == .claude }
+                try column.takeTurn([.sessionStart, .userPromptSubmit, .stop])
+            }
+            let critic = try XCTUnwrap(restored.columns.firstIndex { $0.seat?.name == "Critic" })
+            harness.waitUntil("pending mail read") {
+                shell.typeMissionMessages()
+                return prompts[critic].input.contains("Maker → you: “The cart page is up.”")
+                    && restored.squad?.member(named: "Critic")?.read == mail.upTo
+            }
+            try restored.columns[critic].takeTurn([.userPromptSubmit, .stop])
+            shell.typeMissionMessages()
+            XCTAssertEqual(prompts.map(\.input).joined().components(separatedBy: "The cart page is up.").count, 2)
+            XCTAssertFalse(shell.pendingLeadNotices.contains { $0.id == mail.id })
+            XCTAssertNil(Persistence.load()?.workspaces.first { $0.id == squad.id }?.squad?.member(named: "Critic")?.mail)
         }
     }
 
