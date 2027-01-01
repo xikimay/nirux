@@ -473,14 +473,15 @@ final class AgentHookInstallerTests: XCTestCase {
         }
         let conversations = (0..<2).map { _ in UUID().uuidString.lowercased() }
         XCTAssertFalse(try answer(to: conversations[0]).contains(ResidentTools.wakeMe), "its task isn't kept")
-        AgyRoleHook.mirror(kept: ["w1", "w2"], stateDirectory: state)
+        AgyRoleHook.mirror(tasks: ["w1", "w2"], stateDirectory: state)
+        try Data(#"{"workspaces":[{"id":"w1","isResident":true}]}"#.utf8).write(to: state.appendingPathComponent("state.json"))
         for conversation in conversations {
             XCTAssertEqual(try answer(to: UUID().uuidString.lowercased(), root: conversation), "", "a subagent")
             let told = try answer(to: conversation)
             for tool in ResidentTools.names { XCTAssertTrue(told.contains("--agent-tool \(tool) \(conversation)"), told) }
             XCTAssertEqual(try answer(to: conversation), "")
         }
-        AgyRoleHook.mirror(kept: ["w2"], stateDirectory: state)
+        AgyRoleHook.mirror(tasks: ["w2"], stateDirectory: state)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: state.appendingPathComponent(AgyRoleHook.folderName).path), ["w2"])
     }
 

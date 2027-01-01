@@ -193,7 +193,7 @@ extension NiruxShellView {
         for persistedColumn in persistedWS.columns where !waiting && persistedWS.squad?.sharedBrief == nil {
             restoreColumn(
                 persistedColumn,
-                in: workspace,
+                in: workspace, isSquadMember: persistedColumn.agentUUID.flatMap { persistedWS.squad?.member($0) } != nil,
                 spacesWithTheirOwnBoard: claims.spacesWithTheirOwnBoard,
                 restoredBoardSpaces: &claims.boardSpaces,
                 restoredReviewWorktrees: &claims.reviewWorktrees,
@@ -233,7 +233,7 @@ extension NiruxShellView {
 
     private func restoreColumn(
         _ persistedColumn: PersistedColumn,
-        in workspace: WorkspaceState,
+        in workspace: WorkspaceState, isSquadMember: Bool,
         spacesWithTheirOwnBoard: Set<String>,
         restoredBoardSpaces: inout Set<String>,
         restoredReviewWorktrees: inout [String],
@@ -272,7 +272,7 @@ extension NiruxShellView {
             let effectiveCwd = Self.existingDirectory(persistedColumn.cwd) ?? workspace.cwd
             let resumeTarget = Self.agyRestoreTarget(
                 sessionID: persistedColumn.agySessionID,
-                cwd: effectiveCwd,
+                cwd: effectiveCwd, allowContinue: !isSquadMember,
                 claimedSessionIDs: &claimedSessionIDs.agy,
                 claimedContinueCwds: &claimedSessionIDs.agyContinueCwds
             )
@@ -412,13 +412,15 @@ extension NiruxShellView {
     /// fresh (`nil`), as does a duplicate exact session ID.
     static func agyRestoreTarget(
         sessionID: String?,
-        cwd: String,
+        cwd: String, allowContinue: Bool = true,
         claimedSessionIDs: inout Set<String>,
         claimedContinueCwds: inout Set<String>
     ) -> AgentResumeTarget? {
         if let sessionID, UUID(uuidString: sessionID) != nil {
             return claimedSessionIDs.insert(sessionID).inserted ? .session(sessionID) : nil
         }
+        // The latest conversation in a squad's folder may belong to another member.
+        guard allowContinue else { return nil }
         let url = URL(fileURLWithPath: cwd).standardizedFileURL
         let key = url.path.realPath ?? url.path
         return claimedContinueCwds.insert(key).inserted ? .picker : nil
@@ -432,7 +434,8 @@ extension NiruxShellView {
         projectStore.save(workspaceStore.profiles)
         var state = persistedState(snapshot: snapshot)
         if quitsByUser { state.quitByUser = true }
-        AgyRoleHook.mirror(kept: Set(workspaces.lazy.filter { $0.isResident && !$0.isClosing }.map(\.id)))
+        let roles = workspaces.lazy.filter { !$0.isClosing && ($0.isResident || ($0.squad != nil && !$0.isThreadOnly)) }
+        AgyRoleHook.mirror(tasks: Set(roles.map(\.id)))
         return Persistence.save(state)
     }
 

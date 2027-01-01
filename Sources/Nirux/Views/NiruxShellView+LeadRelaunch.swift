@@ -110,10 +110,7 @@ extension NiruxShellView {
         for argument in arguments where argument.hasPrefix(prefix) {
             let data = Data(argument.dropFirst(prefix.count).utf8)
             guard let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let servers = config["mcpServers"] as? [String: [String: Any]],
-                  let server = servers[NiruxMCPServer.serverName],
-                  let command = server["command"] as? String, (command as NSString).lastPathComponent == "Nirux",
-                  server["args"] as? [String] == ["--hook", "claude", "--mcp"] else { continue }
+                  NiruxMCPServer.localServer(in: config) != nil else { continue }
             return true
         }
         return false

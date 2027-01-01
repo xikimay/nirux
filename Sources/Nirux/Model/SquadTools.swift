@@ -38,17 +38,21 @@ enum SquadTools {
     static let creationNames = [createSquad, listAgents]
     static let names = creationNames + [say]
     /// New terminals need Nirux's tools at launch.
-    static let agents: [CodingAgent] = [.claude, .codex]
+    static let agents: [CodingAgent] = [.claude, .codex, .agy]
     static let maxNameLength = 24
     static let maxRoleLength = Squad.maxRoleLength
     /// Open at once, for one task.
     static let maxPerTask = 3
     static let unavailable = "Resume the original conversation or finish a turn so Nirux can identify it. For Codex, start with a prompt or resume a thread."
-    static let agySetup = """
+    static var agySetup: String {
+        let path = AgentHookInstaller.defaultExecutablePath
+        let command = (path as NSString).lastPathComponent == "Nirux" ? path.shellQuoted : #""$NIRUX_CLI_PATH""#
+        return """
 
-        Antigravity needs the nirux MCP server. If missing, run in a Nirux terminal, then reconnect before joining:
-        agy mcp add nirux -- "$NIRUX_CLI_PATH" --hook claude --mcp
+        Antigravity needs the nirux MCP server. If missing, run this once in a Nirux terminal:
+        agy mcp add nirux -- \(command) --hook claude --mcp
         """
+    }
 
     /// What New Squad… starts from.
     static let suggested = [
@@ -140,7 +144,8 @@ enum SquadTools {
                 They work in one folder, each in its own terminal, and start at once: a new worktree of the repository, or a new folder \
                 without one. They speak in the squad's thread, which the user reads and writes in: they don't report to you, and you \
                 relay nothing between them. When the user turned "Starts tasks without asking" off, it opens the New Squad sheet filled \
-                in for the user to start instead.
+                in for the user to start instead. For agy the user must have the nirux MCP server enabled. If missing, \
+                give them the setup command from the error and wait for them to retry. Never edit their configuration.
                 """,
             properties: [
                 "shares": [

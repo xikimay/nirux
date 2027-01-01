@@ -82,6 +82,15 @@ enum NiruxMCPServer {
         return instructions + "\n\n" + taskInstructions + (context.tasksManageSpaces ? "\n\n" + taskSpaceInstructions : "") + role
     }
 
+    static let serverArguments = ["--hook", "claude", "--mcp"]
+
+    static func localServer(in config: [String: Any]) -> [String: Any]? {
+        guard let servers = config["mcpServers"] as? [String: Any], let server = servers[serverName] as? [String: Any],
+              let command = server["command"] as? String, (command as NSString).lastPathComponent == "Nirux",
+              server["args"] as? [String] == serverArguments else { return nil }
+        return server
+    }
+
     /// `--mcp-config=<this server>` and `--allowedTools=<its tools>` for
     /// `claude`, unquoted. The config goes inline, not in a file: Claude
     /// refuses to start when a config file is missing, and a column
@@ -91,7 +100,7 @@ enum NiruxMCPServer {
     /// Lead's act through the app, which refuses what it may not do and asks
     /// the user before deleting a space.
     static func claudeArguments(executable: String) -> [String] {
-        let server: [String: Any] = ["type": "stdio", "command": executable, "args": ["--hook", "claude", "--mcp"]]
+        let server: [String: Any] = ["type": "stdio", "command": executable, "args": serverArguments]
         let config = json(["mcpServers": [serverName: server]]).flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
         let allowed = toolNames.map { "mcp__\(serverName)__\($0)" }.joined(separator: ",")
         return ["--mcp-config=" + config, "--allowedTools=" + allowed]
@@ -111,10 +120,14 @@ enum NiruxMCPServer {
     /// (`CIStatusTool.callTime`).
     static let codexToolTimeout = 900
 
+    static let terminalIdentity = [
+        "NIRUX_WORKSPACE_ID", "NIRUX_AGENT_UUID", "NIRUX_PROFILE_ID", "NIRUX_STATE_DIR",
+        LeadChannel.environmentKey, NiruxLaunchAuthorization.environmentKey
+    ]
+
     /// Codex forwards only named environment variables to stdio servers.
     static func codexArguments(executable: String) -> [String] {
-        let context = ["NIRUX_WORKSPACE_ID", "NIRUX_AGENT_UUID", "NIRUX_PROFILE_ID", "NIRUX_STATE_DIR",
-                       LeadChannel.environmentKey, NiruxLaunchAuthorization.environmentKey, "CLAUDE_CONFIG_DIR"]
+        let context = terminalIdentity + ["CLAUDE_CONFIG_DIR"]
         let variables = context.map(SpaceBrief.tomlBasicString).joined(separator: ",")
         let config = "\(codexServerKey)={command=\(SpaceBrief.tomlBasicString(executable)),"
             + #"args=["--hook","claude","--mcp"],env_vars=["# + variables + "],tool_timeout_sec=\(codexToolTimeout)}"

@@ -1,7 +1,7 @@
 # Squads
 
 > **Design record:** built on 2026-12-29.\
-> **Updated 2027-01-01** for kept agents in their own workspaces.\
+> **Updated 2027-01-01** for kept agents and new Antigravity members.\
 > **User guide:** [Squads](../squads.md).
 
 A squad is a group of agents with a role each, around one thing they share. Talking to each other is what makes it one: a Mission is a parent and a child, a kept agent's question is one question and one answer; a squad is a conversation.
@@ -45,11 +45,19 @@ A notice addresses the recipient’s workspace and terminal. Its `squadID` ident
 
 ## The tools
 
-`create_squad` starts a task as `start_task` does, with `agents`: each model, and each CLI but the space's own, is checked first, and the New Squad sheet asks the user when the space wants to be asked. That sheet and Add an Agent… check the same, and stay open with the reason when one can't start. A squad reports to nobody. So that agents don't multiply, a task opens three at most, a sub-task none, and a squad's members none.
+`create_squad` starts a task as `start_task` does. Each new seat resolves its CLI and optional model before the workspace opens. Claude and Codex may use the space’s default via the user’s shell. Antigravity always requires validation, even as the default. New Squad… and Add an Agent… run the same checks, including on acceptance of a proposal. A failed check keeps the sheet open and starts nobody. A squad reports to nobody. So that agents don't multiply, a task opens three at most, a sub-task none, and a squad's members none.
 
 `list_squad_agents` offers eligible kept terminals in the caller’s space. The opaque `kept_id` binds each seat to the space, workspace, terminal and conversation without showing session IDs. The sheet and tool resolve the whole list again before creating a thread. Only the Lead may start a kept squad under its space’s automatic-start setting. A task always proposes the members to the user, including when it proposes itself. The sheet names the requester. No introduction or wake is sent before approval. Add Existing Agent… works with either kind of squad.
 
-Some clients cache the initial MCP tool list. Nirux advertises `say` to kept agents in advance and signals changes through `watchListing` when their role changes. The app checks both the live conversation and the caller’s thread ID or Antigravity root ID. Without metadata, the MCP server must have been started by the current foreground CLI or its child. A server’s launch-time Claude session variable can be stale after a switch. Every member can read targeted messages. MCP instructions, the role hook and introductions restrict `say` to squad work and keep personal replies private. A cached tool grants no access. Claude Code and Codex receive the server at launch. Antigravity needs the [user-configured nirux server](../squads.md#antigravity). Its role hook supplements the first mail.
+Some clients cache the initial MCP tool list. Nirux advertises `say` to kept agents in advance and signals changes through `watchListing` when their role changes. For kept agents, the app checks both the live conversation and the caller’s thread ID or Antigravity root ID. Without metadata, the MCP server must have been started by the current foreground CLI or its child. A server’s launch-time Claude session variable can be stale after a switch. Every member can read targeted messages. MCP instructions, the role hook and introductions restrict `say` to squad work and keep personal replies private. A cached tool grants no access. Claude Code and Codex receive the server at launch.
+
+### New Antigravity members
+
+Antigravity reads the [user-configured nirux server](../squads.md#antigravity) from `~/.gemini/config/mcp_config.json`. In agy 1.6.7, `--settings` rejects `mcpServers` and the CLI has no `--mcp-config` flag. Before starting any seat, check the installed CLI, the enabled local server and its command, tool and environment overrides. Never write configuration into the shared checkout.
+
+The first seat determines the handover filename and runs any setup script. Each member starts with its own `-i` brief. Both fresh and resumed Antigravity seats use `--no-server` to keep the embedded server and its inherited Nirux identity local to the terminal. Worktree trust, mode, effort and model follow the ordinary launch path. A classic seat belongs to its terminal. Check the caller’s root ID against the known live conversation or check the client process when metadata is missing. The first call can precede SessionStart. The PreInvocation hook supplies the role once because agy ignores MCP instructions. Only kept agents get the resident tools and wakes.
+
+Restore a recorded conversation by ID. If that ID is missing or already in use, open a fresh conversation with the seat’s brief. Never run `--continue` for a classic member because a different member may have used the same folder last. [SquadTerminals](../../Specs/MissionMailbox/SquadTerminals.tla) checks both the sender and the history a member gets when two processes share a folder.
 
 ## Left out
 

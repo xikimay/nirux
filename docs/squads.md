@@ -12,7 +12,7 @@ Write a brief that all of them may read. Each gets the brief and the other membe
 
 To start from scratch, choose **New agents**.
 
-- **New Squad…**, in the Workspaces menu or ⌘P. Say what they share and what they do, choose where they work, then who is in it. Nirux suggests three roles; change them, remove them, or add your own, from two to eight agents, each Claude Code or Codex. Two different ones disagree more usefully.
+- **New Squad…**, in the Workspaces menu or ⌘P. Say what they share and what they do, choose where they work, then who is in it. Nirux suggests three roles. Choose two to eight agents. Each can be Claude Code, Codex or [Antigravity](#antigravity), in any order. They can all use the same CLI.
 - Or ask an agent: “open a squad on the cart page, one who builds and one who checks”. The space's Lead and any task's agent have a `create_squad` tool. When a space has **Starts tasks without asking** off, it fills in the New Squad sheet and you start it.
 
 Each squad has its own row in the sidebar. New agents share one worktree or new folder. A squad of existing agents has only a thread. It creates no folder and runs no setup script.
@@ -23,13 +23,30 @@ Only the Lead can bring kept agents together automatically, and only with **Star
 
 ### Antigravity
 
-An existing Antigravity agent needs the **nirux** MCP server. Run `agy mcp list` in a Nirux terminal. If nirux is missing and you want to add it to your Antigravity configuration, run this there.
+Both new and kept Antigravity members use the **nirux** MCP server for `say`. Sign in to Antigravity and run `agy mcp list` in a Nirux terminal. If nirux is missing, copy the setup command from the sheet or run the following in a terminal where `$NIRUX_CLI_PATH` points to Nirux.
 
 ```sh
 agy mcp add nirux -- "$NIRUX_CLI_PATH" --hook claude --mcp
 ```
 
-Reconnect the server in the agent’s session before joining. If a shared Antigravity server lacks the terminal’s Nirux identity, use `agy --no-server` in that terminal when resuming the conversation. Nirux never edits this configuration for you. On any CLI that cached an older tool list, reconnect nirux if `say` is missing after an upgrade.
+This registers a local server for your Antigravity account on this Mac. Nirux leaves that configuration to you. If the server is disabled, run `agy mcp enable nirux`. Check that `say` is enabled in `/mcp`. Leave the Nirux terminal’s identity variables out of the server’s `env`.
+
+**New agents** use `agy --no-server` so each terminal starts its own server, even in the same folder. Update Antigravity if `agy --help` lacks this option. Nirux checks setup before creating the group or adding a new member. Fix the issue shown in the sheet and try again. Trust and tool approvals still use your settings.
+
+For `create_squad`, set an entry’s `agent` to `"agy"`. Omit `agent` for the space’s default. If you also specify `model`, use an ID from `agy models`. For example, in a space that uses Antigravity, both entries below start Antigravity.
+
+```json
+{
+  "shares": "Shop",
+  "brief": "Check the cart and payment flow.",
+  "agents": [
+    {"name": "Maker", "role": "builds the cart", "agent": "agy"},
+    {"name": "Critic", "role": "checks payments"}
+  ]
+}
+```
+
+**Existing agents** keep their running sessions. Reconnect nirux before joining if you just added the server or the tool list is stale. If the shared server lacks the right terminal identity, resume that conversation with `agy --no-server --conversation <id>`.
 
 ## The thread
 
@@ -43,13 +60,13 @@ The squad's row in the sidebar tells the last thing said, unless its pull reques
 
 ## Their terminals
 
-Membership follows one conversation in one terminal. If you switch CLI, start fresh or use `/resume` to change conversations, messages wait. Return to the original conversation to receive them. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
+For a kept agent, membership follows one conversation in one terminal. If you switch CLI, start fresh or use `/resume` to change conversations, messages wait. Return to the original conversation to receive them. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
 
 Click a face in the thread to go straight to that agent’s terminal. Use **⋯ → Add Existing Agent…** in either kind of squad. **Remove … from Squad** ends that agent’s access and cancels pending mail. Its earlier messages keep their name. Closing the squad leaves the kept agents and their conversations open.
 
 For agents started together, each has a column at the right, all on one row: scroll it with two fingers, or go along it with ⌘← and ⌘→. From the first terminal, ⌘← goes to the thread.
 
-**Add an Agent…**, in the thread's ⋯ menu, puts one more at the end of the row. Closing an agent's column takes it out of the squad; the thread keeps what it said.
+**Add an Agent…** in the thread’s ⋯ menu starts a new Claude Code, Codex or Antigravity member at the end of the row. Closing its column removes the member and keeps its earlier messages in the thread. After a relaunch, a new Antigravity member resumes its exact conversation. If Nirux couldn’t record that conversation, it opens a fresh one with the member’s brief to avoid picking up another member’s history.
 
 ## Good to know
 

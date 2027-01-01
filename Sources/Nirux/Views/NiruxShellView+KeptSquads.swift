@@ -34,14 +34,22 @@ extension NiruxShellView {
     }
 
     func squadCaller(_ request: LeadChannel.Request, in owner: WorkspaceState) -> Bool {
-        guard let member = owner.squad?.member(request.agentUUID) else { return false }
-        guard let kept = member.kept else { return true }
-        guard let expected = kept.conversation, let target = squadRecipient(member, in: owner),
-              target.workspace.id == request.workspaceID, !cloudHolds(target.workspace) else { return false }
+        guard let member = owner.squad?.member(request.agentUUID), let target = squadRecipient(member, in: owner),
+              target.workspace.id == request.workspaceID else { return false }
         let snapshot = ProcessSnapshot()
-        guard let front = target.column.pty?.foregroundProcess(snapshot: snapshot), target.column.deferredAgent == nil,
-              matchesSquadConversation(member, column: target.column, foreground: front) else { return false }
-        if let thread = request.callerThreadID { return expected.matches(thread) }
+        let foreground = target.column.pty?.foregroundProcess(snapshot: snapshot)
+        if let kept = member.kept {
+            guard !cloudHolds(target.workspace), target.column.deferredAgent == nil,
+                  matchesSquadConversation(member, column: target.column, foreground: foreground) else { return false }
+            if let thread = request.callerThreadID { return kept.conversation?.matches(thread) == true }
+        } else {
+            guard foreground?.interactiveAgent == .agy else { return true }
+            // The first call can precede SessionStart. Once known, the root must agree with this terminal.
+            if let thread = request.callerThreadID {
+                return squadConversation(of: target.column, foreground: foreground)?.matches(thread) ?? !thread.isEmpty
+            }
+        }
+        guard let front = foreground else { return false }
         // A metadata-free stdio server must belong to this live CLI. Its launch environment can outlive /resume.
         guard let caller = request.callerProcess else { return false }
         return snapshot.ownsEmitter(caller, foreground: front)

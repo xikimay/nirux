@@ -47,7 +47,7 @@ extension NiruxShellView {
     }
 
     /// `seats`, each with its CLI, and its model as that CLI names it; `selection`: the first one's. The space's own agent
-    /// isn't looked for, as in start_task: the user's shell may find one that Nirux doesn't.
+    /// may be on the shell's path alone. Antigravity needs a checked CLI and MCP setup even as the default.
     private func checkAgents(
         of seats: [SquadSeat], inSpace spaceID: String,
         then: @escaping @MainActor (_ seats: [SquadSeat], _ selection: TaskAgentSelection) -> Void, refused: @escaping @MainActor (String) -> Void
@@ -56,9 +56,16 @@ extension NiruxShellView {
         let selections = seats.map { TaskAgentSelection(agent: $0.agent ?? agent, model: $0.model) }
         let validate = sideEffects.validateTaskAgent
         let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
+        let needsAgy = selections.contains { $0.agent == .agy }
+        let agy = needsAgy ? sideEffects.taskExecutable(.agy, environment) : nil
+        let home = environment["HOME"] ?? sideEffects.homeDirectory()
         Task { @MainActor in
             do {
-                let checked = try await Task.detached { try selections.map { $0 == own ? own : try validate($0, environment) } }.value
+                let checked = try await Task.detached {
+                    let checked = try selections.map { $0 == own && $0.agent != .agy ? own : try validate($0, environment) }
+                    if needsAgy { try AgySquad.check(executable: agy, home: home, environment: environment) }
+                    return checked
+                }.value
                 then(zip(seats, checked).map { SquadSeat(name: $0.name, role: $0.role, agent: $1.agent, model: $1.model) }, checked[0])
             } catch { refused(error.localizedDescription) }
         }
@@ -109,6 +116,10 @@ extension NiruxShellView {
         sideEffects.launchAgent(column, command, agent, setup)
     }
 
+    func squadHandover(in workspace: WorkspaceState) -> String? {
+        HandoverFile.filenames.first { FileManager.default.fileExists(atPath: workspace.cwd + "/" + $0) }
+    }
+
     /// One more agent, in a column at the end of the row.
     func addToSquad(_ seat: SquadSeat, in workspace: WorkspaceState) {
         guard let squad = workspace.squad, !workspace.isClosing, !workspace.isInactive, !workspace.isThreadOnly,
@@ -121,7 +132,7 @@ extension NiruxShellView {
         workspace.squad?.join(name: seat.name, role: seat.role, agentUUID: agentUUID)
         relayout(animated: true)
         saveState()
-        let handover = HandoverFile.filenames.first { FileManager.default.fileExists(atPath: workspace.cwd + "/" + $0) }
+        let handover = squadHandover(in: workspace)
         let pending = SpaceSetupScript.pending(in: workspace.id)
         launch(
             seat, in: column, of: workspace, handover: handover, worktreeBranch: workspace.gitBranch,

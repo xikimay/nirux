@@ -1,9 +1,6 @@
 import Foundation
 
-/// Tells each Antigravity conversation of a kept agent, once, its role and
-/// its tools: agy reads no MCP server's instructions. The state folder has a
-/// folder for each kept task, so agy's hook command starts the receiver
-/// nowhere else, and in it a file for each conversation told.
+/// agy ignores MCP instructions. Tell each kept or squad conversation its role once.
 enum AgyRoleHook {
     static let folderName = "kept-agents"
 
@@ -11,13 +8,12 @@ enum AgyRoleHook {
         stateDirectory.appendingPathComponent(folderName, isDirectory: true).appendingPathComponent(id, isDirectory: true)
     }
 
-    /// Leaves a folder for each of `kept` alone.
-    static func mirror(kept: Set<String>, stateDirectory: URL = Persistence.stateDirectory) {
+    static func mirror(tasks: Set<String>, stateDirectory: URL = Persistence.stateDirectory) {
         let files = FileManager.default
         let root = stateDirectory.appendingPathComponent(folderName, isDirectory: true)
         let there = Set((try? files.contentsOfDirectory(atPath: root.path)) ?? [])
-        for id in there.subtracting(kept) { try? files.removeItem(at: root.appendingPathComponent(id)) }
-        for id in kept.subtracting(there) {
+        for id in there.subtracting(tasks) { try? files.removeItem(at: root.appendingPathComponent(id)) }
+        for id in tasks.subtracting(there) {
             try? files.createDirectory(
                 at: folder(ofTask: id, stateDirectory: stateDirectory), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
             )
@@ -40,12 +36,13 @@ enum AgyRoleHook {
               !TurnEndText.isHeadless(environment), !CodingAgent.agy.isHeadless(launch) else { return answer }
         let told = folder(ofTask: task, stateDirectory: stateDirectory).appendingPathComponent(conversation)
         guard FileManager.default.fileExists(atPath: told.deletingLastPathComponent().path),
+              let saved = Persistence.savedWorkspace(task, stateDirectory: stateDirectory, conversation: .init(cli: .agy, id: conversation)),
               (try? Data().write(to: told, options: .withoutOverwriting)) != nil,
               payload["rootConversationId"] as? String ?? conversation == conversation else { return answer }
-        let role = environment["NIRUX_AGENT_UUID"].flatMap {
-            Persistence.savedWorkspace(task, stateDirectory: stateDirectory, conversation: .init(cli: .agy, id: conversation))?.squadRoles[$0]
-        }
-        let instructions = [AgentToolCLI.instructions(for: conversation), role].compactMap(\.self).joined(separator: "\n")
+        let role = environment["NIRUX_AGENT_UUID"].flatMap { saved.squadRoles[$0] }
+        let resident = saved.isResident ? AgentToolCLI.instructions(for: conversation) : nil
+        let instructions = [resident, role].compactMap(\.self).joined(separator: "\n")
+        guard !instructions.isEmpty else { return answer }
         return AgyMessageHook.adding([["systemMessage": ["systemMessage": instructions]]], to: answer)
     }
 }

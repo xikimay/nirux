@@ -44,6 +44,7 @@ extension NiruxShellView {
                 return answer("You are in no squad. Nothing was said.", true)
             }
             guard squadCaller(request, in: owner) else {
+                if owner === caller { return answer("Reconnect nirux in this Antigravity terminal. Its conversation didn’t match. Nothing was said.", true) }
                 return answer("Resume the conversation that joined the squad, or ask the user to remove and re-add this agent. Nothing was said.", true)
             }
             return say(arguments, from: request.agentUUID, in: owner, answer: answer)

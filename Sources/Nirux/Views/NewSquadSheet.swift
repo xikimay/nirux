@@ -4,6 +4,7 @@ private extension NSTextField {
     /// Why a sheet can't go on, until something in it changes.
     static func problem() -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: "")
+        label.isSelectable = true
         (label.font, label.textColor, label.isHidden) = (Theme.Font.caption, Theme.Color.error, true)
         return label
     }
@@ -24,6 +25,9 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
     /// Its CLI and model as given: the model goes with that CLI alone.
     private let given: TaskAgentSelection
     private let candidates: [SquadCandidate]?
+    var selectedAgent: CodingAgent? {
+        candidates == nil ? SquadTools.agents[safe: agent.indexOfSelectedItem] : candidate?.agent
+    }
     var candidate: SquadCandidate? { candidates?[safe: agent.indexOfSelectedItem - 1] }
     private let faceHost = NSView()
     private lazy var remove = ColumnHeaderButton(symbol: "minus.circle", toolTip: "Remove")
@@ -82,7 +86,7 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
         guard let name = AgentText.clean(name.stringValue, maxLength: SquadTools.maxNameLength),
               let role = AgentText.clean(role.stringValue, maxLength: SquadTools.maxRoleLength) else { return nil }
         if candidates != nil { return candidate.map { SquadSeat(name: name, role: role, keptID: $0.id) } }
-        let chosen = SquadTools.agents[safe: agent.indexOfSelectedItem]
+        let chosen = selectedAgent
         return SquadSeat(name: name, role: role, agent: chosen, model: chosen == given.agent ? given.model : nil)
     }
 
@@ -217,7 +221,6 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         if existing {
             note.stringValue = candidates.isEmpty ? "No available kept agents. " + SquadTools.unavailable
                 : "Every member sees all squad messages. Private chats stay separate. Missing an agent? " + SquadTools.unavailable
-            if rows.contains(where: { $0.candidate?.agent == .agy }) { note.stringValue += SquadTools.agySetup }
             let picked = rows.compactMap { $0.candidate?.kept.workspaceID }
             if Set(picked).count < picked.count {
                 problem.tell("Choose each kept agent once.")
@@ -227,6 +230,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         } else {
             note.stringValue = "They talk to each other without asking you. Nirux tells them to ask you before they publish, pay or send."
         }
+        if rows.contains(where: { $0.selectedAgent == .agy }) { note.stringValue += SquadTools.agySetup }
         _ = rows.reduce(into: [AgentCharacter]()) { $0.append($1.showFace(apartFrom: $0)) }
         more.isEnabled = rows.count < min(Squad.sizes.upperBound, existing ? candidates.count : Squad.sizes.upperBound)
         create.isEnabled = choice != nil
@@ -317,6 +321,7 @@ final class SquadAgentSheet: NSPanel {
 
     let row: SquadSeatRow
     private let squad: Squad
+    private let note = NSTextField(wrappingLabelWithString: SquadTools.agySetup)
     private lazy var add = NSButton.sheetButton("Add", target: self, action: #selector(addPressed), key: "\r")
     private let problem = NSTextField.problem()
 
@@ -332,8 +337,6 @@ final class SquadAgentSheet: NSPanel {
         let foot = NSStackView(views: [
             NSView(), NSButton.sheetButton("Cancel", target: self, action: #selector(cancelPressed), key: "\u{1b}"), add,
         ])
-        let note = NSTextField(wrappingLabelWithString: SquadTools.agySetup)
-        note.isHidden = existing?.contains(where: { $0.agent == .agy }) != true
         note.font = Theme.Font.caption
         note.isSelectable = true
         let stack = NSStackView(views: [title, row, note, problem, foot])
@@ -361,6 +364,7 @@ final class SquadAgentSheet: NSPanel {
 
     private func check() {
         problem.tell(nil)
+        note.isHidden = row.selectedAgent != .agy
         _ = row.showFace(apartFrom: squad.members.map(\.character))
         add.isEnabled = seat != nil
     }
