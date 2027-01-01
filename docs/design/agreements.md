@@ -226,7 +226,7 @@ To open such a card with other rights or another end: `NiruxShellView.openRule(_
 
 #### What waits goes too
 
-Once a right is on, by a card or by its switch, Nirux queues what it covers of the open merge card, with no other click. It does so itself, at its next heartbeat, since the agent that asked may be gone by then. It reads GitHub again, then starts by the same function as the Lead's own `queue_merge`: a new queue, or the train after the one running. Under the tasks' right, what a task proposed takes its usual way to the next train, which leaves ten minutes after the last request; its card stays until then.
+Once a right is on, by a card or by its switch, Nirux queues what it covers of the open merge card, with no other click. It does so itself, at its next heartbeat, since the agent that asked may be gone by then. It reads GitHub again, then starts by the same function as the Lead's own `queue_merge`: a new queue, or the train after the one running. Under the tasks' right, what a task proposed takes its usual way to the next train, which leaves ten minutes after the last request; its card stays until then, and a tick taken off meanwhile holds it.
 
 The card keeps a pull request until a queue holds it, so none is lost on the way. A repository has one queue, so an agent that calls `queue_merge` meanwhile merges nothing twice.
 
@@ -234,7 +234,8 @@ These stay on the card, for the user:
 
 - what they unticked, or said no to, a moment before the words included;
 - what the card warns of, and what no local code review read while that right is off;
-- all of it, while the Board has a list of their own or a train waits to be resumed: a new queue would take its place.
+- all of it, while the Board has a list of their own or a train waits to be resumed: a new queue would take its place;
+- all of it, after a stop that needs a person (GitHub, a merge or a nightly that failed, a Stop), unless the Lead asked for it since: the user or the Lead starts the next queue.
 
 What GitHub or the queue refuses is tried again every 5 minutes.
 

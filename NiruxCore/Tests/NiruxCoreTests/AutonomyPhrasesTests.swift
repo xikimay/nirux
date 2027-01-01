@@ -13,7 +13,7 @@ struct AutonomyPhrasesTests {
         // fr
         "autonomie complète", "tu as toute autonomie", "je te laisse en autonomie totale, bonne nuit", "pleine autonomie jusqu'à demain",
         "continue en autonomie complète", "tu as l’autonomie complète ce soir", "sois totalement autonome", "autonomie complète, n'attends pas pour merger",
-        "je vais dormir, autonomie totale", "autonomie complète et merge sans me demander",
+        "avance pas à pas en autonomie totale", "je vais dormir, autonomie totale", "autonomie complète et merge sans me demander",
         // es
         "autonomía total", "tienes plena autonomía hasta mañana", "te doy autonomía completa", "trabaja con total autonomía", "trabaja totalmente autónomo",
         "autonomía total, fusiona sin preguntar",
@@ -30,6 +30,8 @@ struct AutonomyPhrasesTests {
         // A negation.
         "no full autonomy", "you don't have full autonomy", "not full autonomy yet", "full autonomy? no", "full autonomy, not yet", "full autonomy isn't on",
         "without full autonomy", "pas d'autonomie complète", "tu n'as pas toute autonomie", "sans autonomie totale", "autonomie totale, pas encore",
+        "continue pas en autonomie totale", "tu peux pas être totalement autonome", "arbeite nicht in voller Autonomie", "work on it but never in full autonomy",
+        "keep going, not in full autonomy", "do nothing in full autonomy", "trabaja nunca con total autonomía",
         "no tienes autonomía total", "keine volle Autonomie", "du hast nicht volle Autonomie", "non hai piena autonomia", "não tem autonomia total",
         // It keeps a merge.
         "full autonomy, but don't merge", "full autonomy and don't merge anything", "full autonomy except merges", "full autonomy, leave #12 alone",

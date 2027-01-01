@@ -604,7 +604,7 @@ extension NiruxShellView {
             return endMergeAsk(ask, saying: news + (rest.isEmpty ? "" : " Their yes to \(MergeVersion.names(rest)) didn't outlast Nirux's restart: "
                 + "queue_merge asks again."))
         }
-        if let card, goesByRights(ask, card, in: controller, now: now) { return }
+        if card != nil, goesByRights(ask, in: controller, now: now) { return }
         guard now - (triedAt ?? 0) >= (card == nil ? TaskQueueHold.retry : Self.mergeAskReadInterval) else { return }
         if card == nil { mergeAsks.triedAt[ask.id] = now }
         let cannot = { [self] (reason: String) in
@@ -628,19 +628,22 @@ extension NiruxShellView {
 
     /// What the space's rights let through now leaves the card for the queue, here rather than by its agent, who may be gone. The
     /// card has it until the queue does. Whether something is on its way.
-    private func goesByRights(_ ask: Ask, _ card: AskCard, in controller: MergeQueueController, now: TimeInterval) -> Bool {
+    private func goesByRights(_ ask: Ask, in controller: MergeQueueController, now: TimeInterval) -> Bool {
         let key = controller.key, rights = mergeRights(inSpace: key.projectID)
         guard !rights.isEmpty, !pendingQueuePreflights.contains(key), let place = mergeAskPlace(of: ask, onProblem: { _ in }),
-              let shown = mergeAsks.shown[key]?.keeping(Self.ticked(card)), shown.confirmation.settings == place.settings else { return false }
+              let shown = mergeAsks.shown[key], shown.confirmation.settings == place.settings else { return false }
         dueByTasksRight(shown, in: controller)
         let covered = coveredByLeadsRight(shown, in: controller), asked = Self.versions(ask.lines).map(\.number)
         if let last = mergeAsks.triedByRights[ask.id], last.numbers == covered, last.rights == rights, now - last.at < TaskQueueHold.retry { return false }
-        let replacesNoTrain = { controller.takesAdditions || controller.resumableTrain == nil }, cadence = Self.cadence(of: ask)
-        guard !covered.isEmpty, replacesNoTrain(), mergeAskProblem([], of: asked, cadence: cadence, in: controller) == nil else { return false }
+        guard !covered.isEmpty, mayGoOn(controller, for: ask) else { return false }
+        // Another Nirux may have run this queue since.
+        controller.refreshSavedForLead()
+        let cadence = Self.cadence(of: ask)
+        guard mayGoOn(controller, for: ask), mergeAskProblem([], of: asked, cadence: cadence, in: controller) == nil else { return false }
         let isRead = readMergeAsk([], with: asked.filter(covered.contains), of: asked, cadence: cadence, by: ask.asker, at: place) { [self] reading in
-            guard case .ready(let offer) = reading, replacesNoTrain(), openMergeAsk(in: key)?.id == ask.id,
-                  let card = asks.books[key.projectID]?.cards[ask.id] else { return }
-            let goes = offer.keeping(coveredByLeadsRight(offer.keeping(Self.ticked(card)), in: controller))
+            controller.refreshSavedForLead()
+            guard case .ready(let offer) = reading, mayGoOn(controller, for: ask), openMergeAsk(in: key)?.id == ask.id else { return }
+            let goes = offer.keeping(coveredByLeadsRight(offer, in: controller))
             guard !goes.numbers.isEmpty else { return }
             if let refusal = startByLeadsRight(
                 goes.reading, numbers: goes.confirmation.entries.map(\.number), cadence: cadence, joining: controller.takesAdditions, in: controller
@@ -651,14 +654,25 @@ extension NiruxShellView {
         return isRead
     }
 
-    private static func ticked(_ card: AskCard) -> Set<Int> { Set(versions(card.ticked.lines.map(\.id)).map(\.number)) }
+    /// By itself, a queue takes no train's place, and starts after a stop that needs a person only for a Lead that asked since.
+    private func mayGoOn(_ controller: MergeQueueController, for ask: Ask) -> Bool {
+        guard !controller.takesAdditions, let saved = controller.saved else { return true }
+        return saved.resumableTrain == nil
+            && (!saved.needsAPerson || (isLeads(ask.asker) && saved.savedAt.timeIntervalSince1970 < ask.openedAt))
+    }
+
+    /// The user said no to it, or its box is unticked on the open card: no right lets it through.
+    func isKeptBack(_ number: Int, in key: MergeQueueKey) -> Bool {
+        let card = openMergeAsk(in: key).flatMap { asks.books[key.projectID]?.cards[$0.id] }, unticked = card?.lines.filter { !$0.isTicked } ?? []
+        return isMergeRefused(number, in: key) || Self.versions(unticked.map(\.id)).contains { $0.number == number }
+    }
 
     private func coveredByLeadsRight(_ offer: MergeAskOffer, in controller: MergeQueueController) -> Set<Int> {
         let rights = mergeRights(inSpace: controller.projectID)
         guard rights.contains(.leadStartsQueue) else { return [] }
         let tasks = rights.contains(.leadSkipsLocalReview) ? [] : controller.local.reviewTasks(), required = BoardStages.Rules().requiredReviews
         return offer.routine.intersection(offer.confirmation.entries.filter { entry in
-            MergeQueue.missingReviews(branch: entry.branch, tasks: tasks, required: required).isEmpty && !isMergeRefused(entry.number, in: controller.key)
+            MergeQueue.missingReviews(branch: entry.branch, tasks: tasks, required: required).isEmpty && !isKeptBack(entry.number, in: controller.key)
         }.map(\.number))
     }
 
@@ -667,7 +681,7 @@ extension NiruxShellView {
     private func dueByTasksRight(_ offer: MergeAskOffer, in controller: MergeQueueController) -> Bool {
         guard whyOnlyProposed(controller, settings: offer.confirmation.settings) == nil, offer.confirmation.cadence == .train else { return false }
         let due = Set(offer.reading.candidates.filter { candidate in
-            offer.routine.contains(candidate.number) && !isMergeRefused(candidate.number, in: controller.key)
+            offer.routine.contains(candidate.number) && !isKeptBack(candidate.number, in: controller.key)
                 && reviewGap(of: candidate, in: controller) == nil
                 && controller.taskAsks.contains { $0.number == candidate.number && $0.stage == .proposed }
         }.map(\.number))

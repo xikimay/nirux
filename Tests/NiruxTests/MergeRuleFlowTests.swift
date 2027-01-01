@@ -487,8 +487,6 @@ final class MergeRuleFlowTests: MergeQueueBoardTestCase {
                 }
                 return (merges, nil)
             }
-            let began = Date().addingTimeInterval(-3600)
-            AgreementLog.shared.begin(spaceIDs: [trains.board.projectID], at: began.timeIntervalSince1970)
             allow(until: end, trains)
             let allowed = { shell.commandPalette?.filteredActions.first }, readMerges = shell.sideEffects.readMerges
             shell.sideEffects.readMerges = { _, _ in ([], .noAnswer("offline")) }
@@ -502,6 +500,9 @@ final class MergeRuleFlowTests: MergeQueueBoardTestCase {
             shell.showAgreements()
             waitUntil("what the right let through") { allowed()?.subtitle.contains("2 merges") == true }
             XCTAssertEqual(allowed()?.title, "Allowed now: the Lead starts the merge queue")
+            let began = try XCTUnwrap(AgreementLog.shared.lines.load(spaceID: trains.board.projectID).lazy.compactMap { line in
+                if case .began(let at) = line { Date(timeIntervalSince1970: at) } else { nil }
+            }.first)
             XCTAssertEqual(allowed()?.subtitle, "Until \(MergeRule.time(end)) · it let 2 merges through since \(MergeRule.day(began))")
             allowed()?.action()
             XCTAssertEqual(shell.spaceSettings?.selectedTab, .lead)

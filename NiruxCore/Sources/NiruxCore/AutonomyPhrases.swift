@@ -53,7 +53,10 @@ enum AutonomyPhrases {
     ].joined(separator: "|") + #")\b"#)
     private static let separator = compiled(#"\s-+\s|[,;:()–—]|\b(?:and|but|then|et|mais|puis|y|pero|und|aber|ma|mas)\b"#)
 
-    private static let giving = compiled("^(?:(?:\(openers)) )*(?:(?:\(before)) )?(?:(?:\(asides)) )*(?:\(phrases))(?: mode)?(?: (?:\(after))(?: .*)?)?$")
+    /// After a verb: "arbeite nicht in voller Autonomie", but not "avance pas à pas en autonomie totale".
+    private static let negated = "not|never|nothing|dont|cant|cannot|wont|(?<!\\ba )pas(?! a pas)|jamais|rien|aucune?|nicht|nie|niemals|nichts|kein\\w*"
+        + "|nunca|jamas|nada|niente"
+    private static let giving = compiled("^(?!.*\\b(?:\(negated))\\b.*\\b(?:\(phrases))\\b)(?:(?:\(openers)) )*(?:(?:\(before)) )?(?:(?:\(asides)) )*(?:\(phrases))(?: mode)?(?: (?:\(after))(?: .*)?)?$")
 
     private static let openers = "ok|okay|yes|yep|great|good|perfect|alright|right|so|now|please|oui|d accord|parfait|bon|bien|allez|donc|vale|perfecto|venga"
         + "|ja|gut|perfekt|also|va bene|perfetto|dai|sim|certo|perfeito"

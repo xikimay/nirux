@@ -134,7 +134,8 @@ extension NiruxShellView {
                 return answer("\(pullRequest) is already in the running merge queue. " + taskQueueEnding(ask, in: controller), false)
             }
             let isRefused = isMergeRefused(ask.number, in: controller.key)
-            let proposal = whyOnlyProposed(controller, settings: settings) ?? (isRefused ? "the user said no to an earlier version of it" : nil)
+            let proposal = whyOnlyProposed(controller, settings: settings) ?? (isRefused ? "the user said no to an earlier version of it"
+                : isKeptBack(ask.number, in: controller.key) ? "the user unticked it on their card" : nil)
             if proposal != nil, asksUser(about: ask.number, in: controller.key), let head = ask.head,
                let refusedAt = refusedAt(MergeVersion(number: ask.number, head: head), in: controller.key) {
                 return answer("The user said no to merging \(pullRequest) at \(MergeQueue.Engine.short(head)) (\(Self.day(refusedAt))): nothing was "
@@ -353,8 +354,8 @@ extension NiruxShellView {
             controller.settleTaskAsks()
         }
         dropAsksOfClosedTasks(controller)
-        let refused = controller.taskAsks.filter { $0.stage == .due && isMergeRefused($0.number, in: controller.key) }
-        if !refused.isEmpty { controller.proposeTaskAsks(Set(refused.map(\.number))) }
+        let keptBack = controller.taskAsks.filter { $0.stage == .due && isKeptBack($0.number, in: controller.key) }
+        if !keptBack.isEmpty { controller.proposeTaskAsks(Set(keptBack.map(\.number))) }
         listTaskAsks(controller)
         askAboutProposals(controller, now: now)
         let key = controller.key
@@ -426,7 +427,7 @@ extension NiruxShellView {
     private func queueTaskAsks(as given: MergeQueue.ConfirmationReading, in controller: MergeQueueController) -> String? {
         // GitHub answered nothing.
         guard !given.candidates.isEmpty else { return refusal(of: given, in: controller, byItself: true)?.reason }
-        let due = Set(controller.taskAsks.filter { $0.stage == .due && !isMergeRefused($0.number, in: controller.key) }.map(\.number))
+        let due = Set(controller.taskAsks.filter { $0.stage == .due && !isKeptBack($0.number, in: controller.key) }.map(\.number))
         var reading = given
         reading.candidates.removeAll { !due.contains($0.number) }
         var hold: String?

@@ -121,7 +121,8 @@ extension NiruxShellView {
     ) {
         guard let space = profiles.first(where: { $0.id == spaceID }) else { return }
         let card = rule.card(setupValues(ofSpace: spaceID), sparing: merges, inSpace: spaceID, named: space.name, at: sideEffects.wallNow())
-        if case .noCard(let reason) = openAsk(card, by: asker, inSpace: spaceID, again: true, following: following, alerts: false) {
+        // One Nirux replaces by itself is tried again at each heartbeat: the old one stays, and says nothing.
+        if case .noCard(let reason) = openAsk(card, by: asker, inSpace: spaceID, again: true, following: following, alerts: false), following == nil {
             showToast("Nothing to allow here now: \(reason)", tone: .error)
         }
     }

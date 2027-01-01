@@ -159,6 +159,45 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
         }
     }
 
+    /// Another Nirux's queue stopped on GitHub, before the Lead asked for #14 or since: a person looks first, or that Lead did.
+    @MainActor
+    private func withAStop(isKnown: Bool, _ body: (Trains) throws -> Void) throws {
+        try withTrains { trains in
+            let stop = {
+                var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(16, head: Self.a)], startedBy: .lead)
+                _ = engine.handle(.start, now: 0)
+                var saved = MergeQueue.SavedQueue(engine: engine, leads: [], dryRun: false, savedAt: Date())
+                (saved.status, saved.stopReason) = (.stopped, .init(kind: .github, message: "why"))
+                saved.save(to: try XCTUnwrap(trains.queue.files?.state))
+            }
+            if isKnown { try stop() }
+            _ = try ask("14", Self.train, in: trains.shell)
+            if !isKnown { try stop() }
+            trains.allow()
+            trains.shell.followAsks()
+            XCTAssertEqual(trains.queue.saved?.needsAPerson, true)
+            try body(trains)
+        }
+    }
+
+    @MainActor
+    func testAStopSinceTheCardWaitsForAPerson() throws {
+        try withAStop(isKnown: false) { trains in
+            XCTAssertTrue(trains.shell.pendingQueuePreflights.isEmpty)
+            XCTAssertEqual(waiting(in: trains.shell), ["#14"])
+        }
+    }
+
+    @MainActor
+    func testWhatTheLeadAskedForAfterAStopGoes() throws {
+        try withAStop(isKnown: true) { trains in
+            trains.go(until: "#14 merged") {
+                trains.shell.followAsks()
+                return trains.merged == [14]
+            }
+        }
+    }
+
     /// Without a Lead, the right is the tasks', and what one proposed leaves in the next train.
     @MainActor
     func testATasksProposalLeavesInTheNextTrain() throws {
@@ -174,6 +213,15 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
             shell.followAsks()
             XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
             XCTAssertEqual(waiting(in: shell), ["#12"], "its card has it until the queue does")
+
+            let line = try XCTUnwrap(shown(MergeVersion.kind, in: shell)?.card.lines.first).id
+            try click(.tick(line: line), on: MergeVersion.kind, in: shell)
+            passTaskQueues(shell, in: 10)
+            XCTAssertFalse(queue.isRunning, "unticked while it waited for its train")
+            shell.followAsks()
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.proposed])
+            try click(.tick(line: line), on: MergeVersion.kind, in: shell)
+            shell.followAsks()
             passTaskQueues(shell, in: 10)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
             shell.followAsks()
@@ -206,6 +254,27 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
             trains.allow()
             shell.followAsks()
             XCTAssertNil(shown(MergeRule.kind, in: shell))
+        }
+    }
+
+    /// What is on since leaves the open card; one that can't be saved waits, without a word at each heartbeat.
+    @MainActor
+    func testTheOpenCardFollowsWhatIsOn() throws {
+        try withTrains { trains in
+            let shell = trains.shell, space = trains.board.projectID
+            try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" }).isLead = true
+            try type(in: shell)
+            shell.changeSpaceDefaults(spaceID: space) { $0.leadStartsMergeQueueWithoutLocalReview = true }
+            let folder = try XCTUnwrap(AskStore(spaceID: space)).fileURL.deletingLastPathComponent().path
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+            shell.toast = nil
+            shell.followAsks()
+            XCTAssertNil(shell.toast)
+            XCTAssertEqual(shown(MergeRule.kind, in: shell)?.card.lines.map(\.id), [Self.start, Self.skip])
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+            shell.followAsks()
+            XCTAssertEqual(shown(MergeRule.kind, in: shell)?.card.lines.map(\.id), [Self.start])
         }
     }
 
