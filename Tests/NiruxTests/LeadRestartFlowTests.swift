@@ -250,7 +250,12 @@ final class LeadRestartFlowTests: XCTestCase {
             try result("Docs written.", at: now)
             shell.typeMissionMessages()
             XCTAssertNotNil(shell.missionWaits.resultReleaseAt, "a pass when its window ends")
-            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            let hint = "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"
+            let rule = String(repeating: "─", count: 72)
+            pty.terminalSession.receive("\u{1B}[2J\u{1B}[H\(rule)\r\n> \u{1B}[90m\(hint)\u{1B}[0m\r\n\(rule)\r\n")
+            harness.waitUntil("Antigravity's grey mode hint") {
+                TerminalScreenText.activeScreen(pty.terminalSession)?.contains(hint) == true
+            }
             XCTAssertEqual(pastes(), 0, "within its window")
 
             try result("Export finished.", at: now - MissionResultBatch.window - 1)

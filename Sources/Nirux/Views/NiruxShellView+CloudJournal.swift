@@ -250,8 +250,8 @@ extension NiruxShellView {
                 if takesSteps { line = cloudSteps(after: line, of: column, pty: pty, foreground: foreground, snapshot: snapshot, in: workspace) }
                 let turnEnd = cloudTurnEnd(of: column, pty: pty, foreground: foreground, snapshot: snapshot)
                 let stops = turnEnd.map { [NiruxCloud.Runner.Stop(name: Self.cloudTurnStop($0.at))] } ?? []
-                let heldStop = pending == nil ? nil : line.runner?.waits.first
-                let journalStops = heldStop.map { [NiruxCloud.Runner.Stop(name: $0)] } ?? stops
+                let heldStop = pending == nil ? nil : line.runner?.waits.first { !$0.hasPrefix(CloudJournal.missionAlertPrefix) }
+                let journalStops = (heldStop.map { [NiruxCloud.Runner.Stop(name: $0)] } ?? stops) + (workspace.cloudJournal?.missionAlerts ?? [])
                 for event in cloudAgentEvents(of: column, pty: pty, foreground: foreground, at: journalStops) {
                     line = line.after(.agent(event))
                 }

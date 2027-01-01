@@ -50,6 +50,19 @@ final class NiruxNotifierTests: XCTestCase {
         XCTAssertNotNil(delivered.first?.content.sound)
     }
 
+    func testAHeldMessageRingsOverNiruxAndOpensItsColumn() throws {
+        let notifier = notifier { _ in }
+        var delivered: UNNotificationRequest?
+        notifier.deliver = { delivered = $0 }
+        notifier.postMissionHold(workspaceID: "w", title: "Reader", column: 2, body: "Send or clear your draft.")
+        let request = try XCTUnwrap(delivered)
+        XCTAssertTrue(request.content.title.contains("Reader"))
+        XCTAssertEqual(request.content.body, "Send or clear your draft.")
+        XCTAssertEqual(request.content.userInfo["workspaceID"] as? String, "w")
+        XCTAssertEqual(request.content.userInfo["columnIndex"] as? Int, 2)
+        XCTAssertEqual(NiruxNotifier.presentation(overNirux: request.identifier), [.banner, .list, .sound])
+    }
+
     func testAnInstallFromBeforePostsAtOnce() {
         var delivered: [String] = []
         let notifier = notifier { delivered.append($0) }
