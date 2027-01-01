@@ -84,7 +84,8 @@ extension MergeQueue {
         var mergeCommit: String?
         /// Merged at another head than the confirmed one: by someone else.
         var isMergedElsewhere: Bool?
-        var hasLanded: Bool { mergeCommit != nil && isMergedElsewhere != true }
+        /// GitHub may not give the merge commit of one in a train.
+        var hasLanded: Bool { step == .done || mergeCommit != nil && isMergedElsewhere != true }
         /// The user took back their yes: the queue goes on without it.
         var isTakenBack: Bool { step == .stopped(.takenBack) }
 

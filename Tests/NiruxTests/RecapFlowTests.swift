@@ -219,6 +219,13 @@ final class RecapFlowTests: MergeQueueBoardTestCase {
             XCTAssertNil(shell.sidebar.catchUp?.recap)
             XCTAssertEqual(shell.sidebar.catchUp?.otherSpaces, [.init(profileID: space, name: name, count: 0, merged: 1)])
 
+            // That line doesn't name #14: × leaves it to the space's own card.
+            shell.handleCatchUpAction(.dismiss)
+            XCTAssertNil(shell.sidebar.catchUp)
+            shell.selectProfile(space)
+            XCTAssertEqual(told(shell), [14])
+            shell.selectProfile(WorkspaceProfile.defaultID)
+
             XCTAssertTrue(shell.deleteSpace(profileID: space))
             XCTAssertNil(shell.sidebar.catchUp)
             XCTAssertNil(shell.catchUpState.merged[space])

@@ -14,7 +14,7 @@ extension NiruxShellView {
     func followLog() {
         guard catchUpEnabled else { return }
         catchUpState.followsLog = true
-        catchUpState.spacesAskedAbout = []
+        (catchUpState.spacesAskedAbout, catchUpState.quietSpaces) = ([], [])
         readRecaps()
     }
 

@@ -11,6 +11,8 @@ struct CatchUpState {
     var awaySince: [String: TimeInterval] = [:]
     /// What merged without asking while the user was away, by space, as the card has it (`readRecaps`).
     var merged: [String: [Agreement.Intent]] = [:]
+    /// The spaces whose line the user put away from another one, until they are back again: each has its own card.
+    var quietSpaces: Set<String> = []
     /// The card came with the user, who is still there: it follows the log.
     var followsLog = false
     /// The user hasn't been in front since the launch: Nirux doesn't know for how long they were away.
@@ -165,13 +167,14 @@ extension NiruxShellView {
         for id in catchUpState.workspaceIDs where !shown.contains(id) {
             if let profileID = workspaces.first(where: { $0.id == id })?.profileID { elsewhere[profileID, default: 0] += 1 }
         }
+        let merges = catchUpState.merged.filter { $0.key == activeProfileID || !catchUpState.quietSpaces.contains($0.key) }
         let otherSpaces = profiles.compactMap { profile -> SidebarCatchUp.OtherSpace? in
-            let count = elsewhere[profile.id] ?? 0, merged = profile.id == activeProfileID ? 0 : catchUpState.merged[profile.id]?.count ?? 0
+            let count = elsewhere[profile.id] ?? 0, merged = profile.id == activeProfileID ? 0 : merges[profile.id]?.count ?? 0
             return count + merged == 0 ? nil : .init(profileID: profile.id, name: profile.name, count: count, merged: merged)
         }
         let recap = sidebarRecap(inSpace: activeProfileID)
         guard !rows.isEmpty || !otherSpaces.isEmpty || recap != nil else { return nil }
-        let since = catchUpState.awaySince.values + catchUpState.merged.values.joined().compactMap(\.awaySince)
+        let since = catchUpState.awaySince.values + merges.values.joined().compactMap(\.awaySince)
         return SidebarCatchUp(
             since: SidebarCatchUp.sinceText(since.min() ?? 0), rows: rows, otherSpaces: otherSpaces, isExpanded: catchUpState.isExpanded,
             recap: recap
@@ -189,7 +192,8 @@ extension NiruxShellView {
         case .dismiss:
             catchUpState.workspaceIDs = []
             catchUpState.awaySince = [:]
-            catchUpState.merged.forEach { tell($1, inSpace: $0) }
+            tell(catchUpState.merged[activeProfileID] ?? [], inSpace: activeProfileID)
+            catchUpState.quietSpaces = Set(catchUpState.merged.keys)
         case .agreements:
             showAgreements(telling: catchUpState.merged[activeProfileID] ?? [])
         case .toggle:

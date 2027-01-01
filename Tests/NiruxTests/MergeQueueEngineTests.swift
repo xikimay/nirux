@@ -53,7 +53,9 @@ final class MergeQueueEngineTests: XCTestCase {
         world.pushRuns[c] = [MQ.run(10, head: c)]
         XCTAssertEqual(queue.run(world), .merge(number: 53, head: b, method: .merge))
         XCTAssertEqual(queue.engine.entries[0].step, .done)
-        XCTAssertTrue(queue.engine.entries[0].hasLanded)
+        var entry = queue.engine.entries[0]
+        entry.mergeCommit = nil
+        XCTAssertTrue(entry.hasLanded, "GitHub may not give it")
         world.merge(53, as: d)
         world.pushRuns[d] = [MQ.run(11, head: d)]
         queue.mutated(.sent)
