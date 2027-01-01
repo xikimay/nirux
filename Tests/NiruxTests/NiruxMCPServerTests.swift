@@ -152,6 +152,29 @@ final class NiruxMCPServerTests: XCTestCase {
         }
     }
 
+    func testLongestKeptSquadRoleFitsWithSpaceTools() throws {
+        var task = context
+        task.environment["NIRUX_WORKSPACE_ID"] = "workspace"
+        task.environment["NIRUX_LAUNCH_ID"] = "launch"
+        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space", stateDirectory: task.stateDirectory))
+        try FileManager.default.createDirectory(at: store.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"team":true,"tasksManageSpaces":true}"#.utf8).write(to: store.fileURL)
+        let name = String(repeating: "A", count: SquadTools.maxNameLength)
+        let role = String(repeating: "R", count: SquadTools.maxRoleLength)
+        let shares = String(repeating: "S", count: LeadTools.maxTitleLength)
+        let state = """
+            {"workspaces":[{"id":"workspace","profileID":"space","isResident":true,"columns":[{"agentUUID":"column"}]},
+            {"id":"thread","profileID":"space","squad":{"shares":"\(shares)","members":[{"name":"\(name)","role":"\(role)",
+            "kept":{"workspaceID":"workspace","spaceID":"space"},"agentUUID":"column"}]}}]}
+            """
+        try Data(state.utf8).write(to: task.stateDirectory.appendingPathComponent("state.json"))
+        let text = NiruxMCPServer.instructions(for: task)
+        XCTAssertTrue(text.contains(NiruxMCPServer.taskSpaceInstructions))
+        XCTAssertTrue(text.contains(ResidentTools.instructions))
+        XCTAssertTrue(text.contains(SquadTools.instructions(name: name, role: role, shares: shares)))
+        XCTAssertLessThanOrEqual(text.count, 2048)
+    }
+
     /// A task the user keeps as an agent lists wake_me and learns its role,
     /// its space's team on or off; any other task doesn't. Kept or let go
     /// while its agent runs, Claude Code is told to list the tools again.

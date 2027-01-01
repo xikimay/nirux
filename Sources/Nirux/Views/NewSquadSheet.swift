@@ -23,10 +23,13 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
     let agent = NSPopUpButton()
     /// Its CLI and model as given: the model goes with that CLI alone.
     private let given: TaskAgentSelection
+    private let candidates: [SquadCandidate]?
+    var candidate: SquadCandidate? { candidates?[safe: agent.indexOfSelectedItem - 1] }
     private let faceHost = NSView()
     private lazy var remove = ColumnHeaderButton(symbol: "minus.circle", toolTip: "Remove")
 
-    init(_ seat: SquadSeat, defaultAgent: CodingAgent) {
+    init(_ seat: SquadSeat, defaultAgent: CodingAgent, existing: [SquadCandidate]? = nil) {
+        candidates = existing
         given = TaskAgentSelection(agent: seat.agent ?? defaultAgent, model: seat.model)
         super.init(frame: .zero)
         name.stringValue = seat.name
@@ -40,11 +43,19 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
         }
         name.setAccessibilityLabel("Name")
         role.setAccessibilityLabel("Role")
-        for choice in SquadTools.agents {
-            agent.addItem(withTitle: choice == given.agent ? given.label : choice.productName)
-            agent.lastItem?.representedObject = choice.rawValue
+        if let existing {
+            agent.addItem(withTitle: seat.keptID == nil ? "Select agent…" : "Unavailable")
+            for candidate in existing {
+                agent.menu?.addItem(withTitle: candidate.label, action: nil, keyEquivalent: "")
+            }
+            if let index = existing.firstIndex(where: { $0.id == seat.keptID }) { agent.selectItem(at: index + 1) }
+        } else {
+            for choice in SquadTools.agents {
+                agent.addItem(withTitle: choice == given.agent ? given.label : choice.productName)
+                agent.lastItem?.representedObject = choice.rawValue
+            }
+            agent.selectItem(at: SquadTools.agents.firstIndex(of: given.agent) ?? 0)
         }
-        agent.selectItem(at: SquadTools.agents.firstIndex(of: given.agent) ?? 0)
         agent.controlSize = .small
         agent.font = Theme.Font.caption
         agent.setAccessibilityLabel("Agent")
@@ -56,7 +67,7 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
         [faceHost, name, role, agent, remove].forEach(addArrangedSubview)
         NSLayoutConstraint.activate([
             faceHost.widthAnchor.constraint(equalToConstant: 26), faceHost.heightAnchor.constraint(equalToConstant: 26),
-            name.widthAnchor.constraint(equalToConstant: 92), agent.widthAnchor.constraint(equalToConstant: 118),
+            name.widthAnchor.constraint(equalToConstant: 92), agent.widthAnchor.constraint(equalToConstant: existing == nil ? 118 : 176),
         ])
     }
 
@@ -67,20 +78,27 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
     var seat: SquadSeat? {
         guard let name = AgentText.clean(name.stringValue, maxLength: SquadTools.maxNameLength),
               let role = AgentText.clean(role.stringValue, maxLength: SquadTools.maxRoleLength) else { return nil }
+        if candidates != nil { return candidate.map { SquadSeat(name: name, role: role, keptID: $0.id) } }
         let chosen = SquadTools.agents[safe: agent.indexOfSelectedItem]
         return SquadSeat(name: name, role: role, agent: chosen, model: chosen == given.agent ? given.model : nil)
     }
 
     /// Its face, apart from `taken`.
     func showFace(apartFrom taken: [AgentCharacter]) -> AgentCharacter {
-        let character = AgentCharacter.drawn(from: name.stringValue, apartFrom: taken)
+        let character = candidate?.character ?? AgentCharacter.drawn(from: name.stringValue, apartFrom: taken)
         faceHost.subviews.forEach { $0.removeFromSuperview() }
         faceHost.addSubview(AgentCharacterView(.agent(character), state: .idle, side: 26, moves: false))
         return character
     }
 
     func controlTextDidChange(_ notification: Notification) { onChange() }
-    @objc private func agentChosen() { onChange() }
+    @objc private func agentChosen() {
+        if let candidate {
+            name.stringValue = AgentText.clean(candidate.title, maxLength: SquadTools.maxNameLength) ?? ""
+            agent.toolTip = candidate.label
+        }
+        onChange()
+    }
     @objc private func removePressed() { onRemove?() }
 }
 
@@ -105,6 +123,13 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
     private let list = NSStackView()
     private let repositories: [NewTaskPanel.Repository]
     private let defaultAgent: CodingAgent
+    private let candidates: [SquadCandidate]
+    private var otherRows: [SquadSeatRow] = []
+    private lazy var whereLabel = heading("Where?")
+    private(set) lazy var source = NSSegmentedControl(
+        labels: ["New agents", "Existing agents"], trackingMode: .selectOne, target: self, action: #selector(changeSource)
+    )
+    private var existing: Bool { source.selectedSegment == 1 }
     private lazy var create = NSButton.sheetButton("Create Squad", target: self, action: #selector(createPressed), key: "\r")
     let problem = NSTextField.problem()
     private let note = NSTextField(
@@ -112,7 +137,8 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
     )
     private lazy var more = NiruxButton(title: "Add an Agent", kind: .secondary, target: self, action: #selector(addRow))
 
-    init(_ choice: Choice, repositories: [NewTaskPanel.Repository], defaultAgent: CodingAgent) {
+    init(_ choice: Choice, repositories: [NewTaskPanel.Repository], defaultAgent: CodingAgent, candidates: [SquadCandidate] = []) {
+        self.candidates = candidates
         (self.repositories, self.defaultAgent) = (repositories, defaultAgent)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 540, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
@@ -136,6 +162,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = Theme.Space.xs
+        source.selectedSegment = choice.seats.first?.keptID == nil ? 0 : 1
         contentView = makeContent()
         choice.seats.forEach(insert)
         check()
@@ -148,11 +175,15 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         else { return nil }
         let seats = rows.compactMap(\.seat)
         guard seats.count == rows.count, Squad.sizes.contains(seats.count), Squad.problem(withNames: seats.map(\.name)) == nil else { return nil }
-        return Choice(shares: shares, brief: brief.string, seats: seats, repository: repositories[safe: place.indexOfSelectedItem])
+        if existing {
+            guard SquadTools.problemWithKept(seats, brief: brief.string) == nil,
+                  Set(rows.compactMap { $0.candidate?.kept.workspaceID }).count == seats.count else { return nil }
+        }
+        return Choice(shares: shares, brief: brief.string, seats: seats, repository: existing ? nil : repositories[safe: place.indexOfSelectedItem])
     }
 
     private func insert(_ seat: SquadSeat) {
-        let row = SquadSeatRow(seat, defaultAgent: defaultAgent)
+        let row = SquadSeatRow(seat, defaultAgent: defaultAgent, existing: existing ? candidates : nil)
         row.onChange = { [weak self] in self?.check() }
         row.onRemove = { [weak self, weak row] in
             guard let self, let row else { return }
@@ -160,6 +191,10 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
             row.removeFromSuperview()
             self.check()
         }
+        append(row)
+    }
+
+    private func append(_ row: SquadSeatRow) {
         rows.append(row)
         list.addArrangedSubview(row)
         row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
@@ -167,16 +202,43 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
 
     private func check() {
         problem.tell(nil)
+        whereLabel.isHidden = existing
+        place.isHidden = existing
+        more.title = existing ? "Add Existing Agent" : "Add an Agent"
+        if existing {
+            note.stringValue = candidates.isEmpty ? "No kept agents available. Open their CLI or resume them in this space."
+                : "Each agent keeps its folder and conversation. Give each a distinct name and role in this thread."
+            if rows.contains(where: { $0.candidate?.agent == .agy }) { note.stringValue += SquadTools.agySetup }
+            let picked = rows.compactMap { $0.candidate?.kept.workspaceID }
+            if Set(picked).count < picked.count {
+                problem.tell("Choose each kept agent once.")
+            } else if brief.string.unicodeScalars.count > Squad.maxUserTextLength {
+                problem.tell("Shorten the shared brief to \(Squad.maxUserTextLength) characters.")
+            }
+        } else {
+            note.stringValue = "They talk to each other without asking you. Nirux tells them to ask you before they publish, pay or send."
+        }
         _ = rows.reduce(into: [AgentCharacter]()) { $0.append($1.showFace(apartFrom: $0)) }
-        more.isEnabled = rows.count < Squad.sizes.upperBound
+        more.isEnabled = rows.count < min(Squad.sizes.upperBound, existing ? candidates.count : Squad.sizes.upperBound)
         create.isEnabled = choice != nil
         create.toolTip = choice == nil ? "Say what they share and do, and give each agent a name of its own and a role." : nil
+    }
+
+    @objc private func changeSource() {
+        let saved = otherRows
+        otherRows = rows
+        rows.forEach { $0.removeFromSuperview() }
+        rows = []
+        if !saved.isEmpty { saved.forEach(append) }
+        else if existing { for _ in 0..<Squad.sizes.lowerBound { insert(SquadSeat(name: "", role: "")) } }
+        else { SquadTools.suggested.forEach(insert) }
+        check()
     }
 
     @objc func addRow() {
         insert(SquadSeat(name: "", role: ""))
         check()
-        makeFirstResponder(rows.last?.name)
+        makeFirstResponder(existing ? rows.last?.agent : rows.last?.name)
     }
 
     @objc private func placeChosen() { check() }
@@ -218,10 +280,12 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         brief.textContainer?.widthTracksTextView = true
         note.font = Theme.Font.caption
         note.textColor = Theme.Color.textSecondary
+        note.isSelectable = true
         let cancel = NSButton.sheetButton("Cancel", target: self, action: #selector(cancelPressed), key: "\u{1b}")
         let foot = NSStackView(views: [NSView(), cancel, create])
         let stack = NSStackView(views: [
-            heading("What do they share?"), shares, heading("What do they do?"), scroll, heading("Where?"), place, heading("Who is in it?"), list, more, note, problem, foot,
+            heading("What do they share?"), shares, heading("What do they do?"), scroll, source, whereLabel, place,
+            heading("Who is in it?"), list, more, note, problem, foot,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -247,9 +311,9 @@ final class SquadAgentSheet: NSPanel {
     private lazy var add = NSButton.sheetButton("Add", target: self, action: #selector(addPressed), key: "\r")
     private let problem = NSTextField.problem()
 
-    init(squad: Squad, defaultAgent: CodingAgent) {
+    init(squad: Squad, defaultAgent: CodingAgent, existing: [SquadCandidate]? = nil) {
         self.squad = squad
-        row = SquadSeatRow(SquadSeat(name: "", role: ""), defaultAgent: defaultAgent)
+        row = SquadSeatRow(SquadSeat(name: "", role: ""), defaultAgent: defaultAgent, existing: existing)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 540, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         appearance = Theme.appearance
@@ -259,23 +323,31 @@ final class SquadAgentSheet: NSPanel {
         let foot = NSStackView(views: [
             NSView(), NSButton.sheetButton("Cancel", target: self, action: #selector(cancelPressed), key: "\u{1b}"), add,
         ])
-        let stack = NSStackView(views: [title, row, problem, foot])
+        let note = NSTextField(wrappingLabelWithString: SquadTools.agySetup)
+        note.isHidden = existing?.contains(where: { $0.agent == .agy }) != true
+        note.font = Theme.Font.caption
+        note.isSelectable = true
+        let stack = NSStackView(views: [title, row, note, problem, foot])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Theme.Space.lg
         stack.edgeInsets = NSEdgeInsets(top: Theme.Space.lg, left: Theme.Space.xl, bottom: Theme.Space.lg, right: Theme.Space.xl)
         NSLayoutConstraint.activate(
             [stack.widthAnchor.constraint(equalToConstant: 540)]
-                + [row, problem, foot].map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -Theme.Space.xl * 2) }
+                + [row, note, problem, foot].map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -Theme.Space.xl * 2) }
         )
         contentView = stack
         row.onChange = { [weak self] in self?.check() }
         check()
     }
 
-    /// A name no one of its squad had: the thread keeps theirs.
+    /// Only a returning member can take its old name.
     var seat: SquadSeat? {
-        row.seat.flatMap { Squad.problem(withNames: squad.members.map(\.name) + [$0.name]) == nil ? $0 : nil }
+        guard let seat = row.seat else { return nil }
+        if let candidate = row.candidate {
+            return squad.canJoin(candidate.kept, agentUUID: candidate.agentUUID, name: seat.name) ? seat : nil
+        }
+        return Squad.problem(withNames: squad.members.map(\.name) + [seat.name]) == nil ? seat : nil
     }
 
     private func check() {

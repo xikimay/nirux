@@ -41,6 +41,7 @@ extension NiruxShellView {
     func residentOffer(_ workspace: WorkspaceState) -> ResidentOffer? {
         guard !workspace.isClosing, !workspace.isLead else { return nil }
         if workspace.isResident { return .demote }
+        if workspace.isThreadOnly { return nil }
         if let path = Self.worktreeCleanupPath(forCwd: workspace.cwd), worktreeCleanupsInFlight.contains(path.comparablePath) {
             return .refused(Self.busyResidentRefusal)
         }

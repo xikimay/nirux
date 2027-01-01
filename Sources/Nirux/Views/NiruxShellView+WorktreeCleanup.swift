@@ -76,7 +76,7 @@ extension NiruxShellView {
     /// repository: its folder is the user's, gone or not.
     func worktreePath(workspaceIndex: Int) -> String? {
         guard let workspace = workspaces[safe: workspaceIndex], !workspace.isClosing, !workspace.mustVerifyMissionFolder,
-              !workspace.isFolderTask, !workspace.isWaitingTask else { return nil }
+              !workspace.isFolderTask, !workspace.isWaitingTask, !workspace.isThreadOnly else { return nil }
         return Self.worktreeCleanupPath(forCwd: workspace.cwd)
     }
 
@@ -149,7 +149,8 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         var candidates: [WorktreeCleanupCandidate] = []
         var covered: Set<String> = []
-        for workspace in workspaces where !workspace.isClosing && !workspace.isFolderTask && !workspace.isWaitingTask && !covered.contains(workspace.id) {
+        for workspace in workspaces where !workspace.isClosing && !workspace.isFolderTask && !workspace.isWaitingTask && !workspace.isThreadOnly
+            && !covered.contains(workspace.id) {
             guard let path = Self.worktreeCleanupPath(forCwd: workspace.cwd), !keptAgentWorks(in: path) else { continue }
             let candidate = worktreeCleanupCandidate(path: path, snapshot: snapshot)
             covered.formUnion(candidate.workspaceIDs)
@@ -186,7 +187,7 @@ extension NiruxShellView {
     /// The workspaces open at `path` or below it.
     func worktreeMembers(_ path: String) -> [WorkspaceState] {
         let isInside = Self.containment(in: path)
-        return workspaces.filter { !$0.isClosing && !$0.isWaitingTask && isInside($0.cwd) }
+        return workspaces.filter { !$0.isClosing && !$0.isWaitingTask && !$0.isThreadOnly && isInside($0.cwd) }
     }
 
     // MARK: Single workspace

@@ -51,8 +51,12 @@ final class WorkspaceState {
     var squad: Squad? { didSet { if squad != oldValue { showSquad() } } }
     /// Its thread, at the left of the row, which scrolls beside it.
     private(set) var thread: SquadThreadView?
-    /// The thread has the focus, not the focused column.
-    var isThreadFocused = false
+    var isThreadOnly: Bool { squad?.sharedBrief != nil }
+    private var threadSelected = false
+    var isThreadFocused: Bool {
+        get { isThreadOnly || threadSelected }
+        set { threadSelected = newValue }
+    }
     /// The column the keyboard is in.
     var keyboardIndex: Int? { isThreadFocused ? nil : focusedIndex }
     private(set) var lastCameraX: CGFloat = 0
@@ -366,6 +370,7 @@ final class WorkspaceState {
     var waitingStart: MergeWait? { mergeWaits.first { $0.pendingStart != nil } }
     var leadTaskReference: String { LeadTools.taskIDPrefix + id }
     var isWaitingTask: Bool { waitingStart != nil }
+    var acceptsColumns: Bool { !isWaitingTask && !isThreadOnly }
     var isStarting: Bool { waitingStart?.startingBranch != nil }
 
     /// A waiting task starts: its worktree is made, and its Mission, before
@@ -1183,7 +1188,7 @@ extension WorkspaceState {
     /// is one; nil while the workspace waits to start.
     func addFrontEditorColumn(workspaceCwd: String) -> ColumnState? {
         if let front { return front }
-        guard !isWaitingTask else { return nil }
+        guard acceptsColumns else { return nil }
         let col = ColumnState(editorWorkspaceCwd: workspaceCwd)
         appendFront(col, returningTo: focusedIndex)
         makeResizeHandle()
@@ -1546,7 +1551,7 @@ extension WorkspaceState {
     }
 
     func addColumn(agentUUID: String = UUID().uuidString, cwd: String? = nil) {
-        guard !isWaitingTask else { return }
+        guard acceptsColumns else { return }
         let col = ColumnState(
             cwd: cwd ?? focusedWorkingDirectory,
             environment: terminalEnvironment(agentUUID: agentUUID)
@@ -1556,7 +1561,7 @@ extension WorkspaceState {
     }
 
     func addColumn(command: String, agentUUID: String = UUID().uuidString, cwd: String? = nil) {
-        guard !isWaitingTask else { return }
+        guard acceptsColumns else { return }
         let col = ColumnState(
             cwd: cwd ?? focusedWorkingDirectory,
             command: command,
@@ -1567,7 +1572,7 @@ extension WorkspaceState {
     }
 
     func addColumn(deferredAgent: DeferredAgentLaunch, agentUUID: String, cwd: String?) {
-        guard !isWaitingTask else { return }
+        guard acceptsColumns else { return }
         let environment = terminalEnvironment(agentUUID: agentUUID)
         let col = ColumnState(cwd: cwd ?? focusedWorkingDirectory, deferredAgent: deferredAgent, environment: environment)
         setupAllTracking(for: col)
@@ -1575,7 +1580,7 @@ extension WorkspaceState {
     }
 
     func addColumn(webViewURL: String, isIsolated: Bool = false) {
-        guard !isWaitingTask else { return }
+        guard acceptsColumns else { return }
         let store = isIsolated ? isolatedBrowserDataStore : WebViewColumn.sharedDataStore
         let browser = WebViewColumn(url: webViewURL, dataStore: store, isolatedWorkspaceID: isIsolated ? id : nil)
         if isIsolated {
@@ -1602,7 +1607,7 @@ extension WorkspaceState {
     /// open path — session restore passes false so a binary or huge file in
     /// the persisted tabs can't pop a modal alert at every launch.
     func addEditorColumn(initialFile: String? = nil, workspaceCwd: String? = nil, interactive: Bool = true) {
-        guard !isWaitingTask else { return }
+        guard acceptsColumns else { return }
         let col = ColumnState(editorWorkspaceCwd: workspaceCwd ?? cwd)
         insertColumn(col)
         if let initialFile {
@@ -1612,13 +1617,13 @@ extension WorkspaceState {
 
     /// Insert a Project Board column next to the focused one.
     func addProjectBoardColumn(_ board: ProjectBoardController) {
-        guard !isWaitingTask else { return }
+        guard acceptsColumns else { return }
         insertColumn(ColumnState(projectBoard: board))
     }
 
     /// Insert a Branch Review column next to the focused one.
     func addBranchReviewColumn(_ review: BranchReviewController) {
-        guard !isWaitingTask else { return }
+        guard acceptsColumns else { return }
         insertColumn(ColumnState(branchReview: review))
     }
 
@@ -1693,7 +1698,11 @@ extension WorkspaceState {
         }
         if let thread { return thread.squad = squad }
         let thread = SquadThreadView(squad: squad)
-        containerView.addSubview(thread)
+        if isThreadOnly {
+            insertColumn(ColumnState(thread: thread))
+        } else {
+            containerView.addSubview(thread)
+        }
         self.thread = thread
     }
 
@@ -1739,7 +1748,7 @@ extension WorkspaceState {
 
     /// How wide the row is in a viewport `viewportWidth` wide.
     func rowWidth(in viewportWidth: CGFloat) -> CGFloat {
-        thread == nil ? viewportWidth : max(0, viewportWidth - SquadThreadView.width(in: viewportWidth))
+        thread == nil || isThreadOnly ? viewportWidth : max(0, viewportWidth - SquadThreadView.width(in: viewportWidth))
     }
 
     private var rowWidth: CGFloat { rowWidth(in: containerView.bounds.width) }
@@ -1749,6 +1758,7 @@ extension WorkspaceState {
         let row = rowWidth(in: viewportWidth)
         rowView.frame = NSRect(x: viewportWidth - row, y: 0, width: row, height: height)
         rowView.clipsToBounds = thread != nil
+        guard !isThreadOnly else { return }
         thread?.frame = NSRect(
             x: Self.columnInset, y: Self.columnInset, width: max(0, viewportWidth - row - Self.columnInset), height: max(0, height - Self.columnInset * 2)
         )

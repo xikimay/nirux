@@ -115,13 +115,21 @@ enum Persistence {
                     let waitsForUser: Bool?
                 }
                 struct Squad: Decodable {
-                    struct Member: Decodable { let name, role, agentUUID: String }
+                    struct Member: Decodable {
+                        struct Kept: Decodable { let spaceID, workspaceID: String }
+                        let name, role, agentUUID: String
+                        let kept: Kept?
+                        let hasLeft: Bool?
+                    }
                     let shares: String
                     let members: [Member]
                 }
                 let id: String?
                 let profileID: String?
                 let isResident: Bool?
+                struct Column: Decodable { let agentUUID: String? }
+                let columns: [Column]?
+                let isInactive, isLead, startedOutsideNirux: Bool?
                 let asking: Asking?
                 let squad: Squad?
             }
@@ -131,14 +139,24 @@ enum Persistence {
               let saved = try? JSONDecoder().decode(Saved.self, from: data),
               let workspace = saved.workspaces.first(where: { $0.id == workspaceID })
         else { return nil }
+        let spaceID = workspace.profileID ?? WorkspaceProfile.defaultID
+        var roles: [String: String] = [:]
+        for owner in saved.workspaces where owner.isInactive != true && (owner.profileID ?? WorkspaceProfile.defaultID) == spaceID {
+            guard let squad = owner.squad else { continue }
+            for member in squad.members where member.hasLeft != true {
+                if let kept = member.kept {
+                    guard kept.workspaceID == workspaceID, kept.spaceID == spaceID, workspace.isResident == true,
+                          workspace.isLead != true, workspace.isInactive != true, workspace.startedOutsideNirux != true,
+                          workspace.squad == nil else { continue }
+                } else if owner.id != workspaceID { continue }
+                guard workspace.columns?.contains(where: { $0.agentUUID == member.agentUUID }) == true else { continue }
+                roles[member.agentUUID] = SquadTools.instructions(name: member.name, role: member.role, shares: squad.shares)
+            }
+        }
         return SavedWorkspace(
             spaceID: workspace.profileID ?? WorkspaceProfile.defaultID, isResident: workspace.isResident ?? false,
             isAsked: saved.workspaces.contains { $0.asking.map { $0.to == workspaceID && $0.waitsForUser == false } == true },
-            squadRoles: workspace.squad.map { squad in
-                Dictionary(squad.members.map {
-                    ($0.agentUUID, SquadTools.instructions(name: $0.name, role: $0.role, shares: squad.shares))
-                }, uniquingKeysWith: { $1 })
-            } ?? [:]
+            squadRoles: roles
         )
     }
 

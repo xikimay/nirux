@@ -86,7 +86,7 @@ final class SquadFlowTests: XCTestCase {
                 ).appToolDefinitions.compactMap { $0["name"] as? String }.filter(SquadTools.names.contains)
             }
             harness.waitUntil("its agents' tools") { tools(of: squad.columns.first?.agentUUID, in: squad) == [SquadTools.say] }
-            XCTAssertEqual(tools(of: lead.agentUUID, in: lead.workspace), [SquadTools.createSquad])
+            XCTAssertEqual(tools(of: lead.agentUUID, in: lead.workspace), SquadTools.creationNames)
             shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === squad }))
             shell.relayout(animated: false)
             let thread = try XCTUnwrap(squad.thread)

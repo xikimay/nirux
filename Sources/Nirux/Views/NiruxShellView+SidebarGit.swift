@@ -426,7 +426,7 @@ extension NiruxShellView {
     private func updateColumnHeaders(infos: [WorkspaceInfo], blockedWaits: [ObjectIdentifier: AgentWait], now: TimeInterval) {
         for info in infos {
             guard let workspace = workspaces[safe: info.index] else { continue }
-            showSquadAtWork(in: workspace, columns: info.columns)
+            showSquadAtWork(in: workspace)
             for column in info.columns {
                 guard let state = workspace.columns[safe: column.index], state.pty != nil else { continue }
                 state.updateHeaderAgentState(column, wait: blockedWaits[ObjectIdentifier(state)], now: now, station: info.station)
@@ -868,7 +868,7 @@ extension NiruxShellView {
 
     var gitRefreshTiers: [(workspace: WorkspaceState, tier: GitRefreshTier)] {
         let awaited = awaitedWorkspaceIDs
-        return workspaces.filter { !$0.isWaitingTask }.map { ($0, gitRefreshTier(for: $0, awaited: awaited)) }
+        return workspaces.filter { !$0.isWaitingTask && !$0.isThreadOnly }.map { ($0, gitRefreshTier(for: $0, awaited: awaited)) }
     }
 
     func refreshGitAndPullRequests() {
@@ -882,7 +882,7 @@ extension NiruxShellView {
     /// Focus, a focused-column switch or an unarchive: read now instead of
     /// waiting for the throttles.
     func refreshGitContextNow(for workspace: WorkspaceState) {
-        guard !workspace.isWaitingTask else { return }
+        guard !workspace.isWaitingTask, !workspace.isThreadOnly else { return }
         gitRefresh.refreshNow(workspace, tier: gitRefreshTier(for: workspace))
     }
 

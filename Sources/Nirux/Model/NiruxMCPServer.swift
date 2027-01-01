@@ -25,14 +25,10 @@ enum NiruxMCPServer {
     /// For the agent of a Nirux workspace that isn't a space's Lead: its
     /// tools (TaskTools).
     static let taskInstructions = """
-        You can hand part of your task to another agent: start_task starts a sub-task under your task, in its \
-        own worktree; list_tasks shows your sub-tasks; tell gives one more work; reply answers their questions, \
-        and ask_user hands one you can't settle to the user. Their questions and \
-        results arrive as [Nirux Mission] messages, typed into your prompt or brought in by Nirux's hook: after \
-        starting sub-tasks, go on with your own work or end your turn; don't poll or sleep. Report your own \
-        result only once the sub-tasks you need are done. A sub-task can't start sub-tasks of its own. When you ask the agent \
-        that started you with --mission ask, add --kind (decision, access or spec-mismatch) and --recommend: the \
-        answer you'd pick, or for access exactly what is needed and where. To merge your pull request, queue_pull_request, \
+        start_task delegates to a sub-task. Use list_tasks, tell, reply and ask_user to follow up. Sub-tasks cannot delegate. \
+        [Nirux Mission] messages bring questions and results. End your turn while waiting, report once dependencies finish. \
+        For --mission ask include --kind (decision, access or spec-mismatch) and --recommend (your choice or needed access). \
+        To merge your pull request, queue_pull_request, \
         not gh, unless there is no queue. Merge the base branch into yours only when it conflicts, the queue left it out \
         of a red train, or you build on what just landed. For CI, use ci_status, not gh. \
         Never wait awake: call it with wait and end your turn.
@@ -40,9 +36,7 @@ enum NiruxMCPServer {
 
     /// Added for a task whose space lets its tasks manage spaces.
     static let taskSpaceInstructions = """
-        This space lets its tasks manage spaces: list_spaces, create_space, edit_space, delete_space, \
-        move_task_to_space, and list_tasks with space to read a space's tasks. Use them only when the user asks. \
-        Moving yourself, or deleting your own space, moves you too.
+        Manage spaces and read other spaces' tasks only when the user asks. Deleting your space moves you too.
         """
 
     /// For an agent outside a Nirux workspace, which has no task tools.
@@ -237,7 +231,7 @@ enum NiruxMCPServer {
         /// while the space's day plan is off; this server refuses those
         /// that start new work while its space's team is off.
         var appToolNames: [String] {
-            if isLead { return sharedToolNames + LeadTools.names + PlanTools.leadNames + ProductTools.names + [SquadTools.createSquad] }
+            if isLead { return sharedToolNames + LeadTools.names + PlanTools.leadNames + ProductTools.names + SquadTools.creationNames }
             guard isWorkspaceAgent else { return [] }
             return [
                 sharedToolNames, TaskTools.callableNames, PlanTools.taskNames, ProductTools.taskNames, ResidentTools.names, SquadTools.names,
@@ -249,16 +243,17 @@ enum NiruxMCPServer {
             let listing = listing
             if isLead {
                 return sharedToolDefinitions + LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : [])
-                    + ProductTools.leadDefinitions + [SquadTools.createDefinition]
+                    + ProductTools.leadDefinitions + [SquadTools.createDefinition, SquadTools.listDefinition]
             }
             guard isWorkspaceAgent else { return [] }
             // None needs the team.
             let own = (listing.worksOnProduct ? ProductTools.taskDefinitions : [])
                 + (listing.isResident ? ResidentTools.definitions(answering: listing.isAsked) : [])
-                + (listing.squadRole == nil ? [] : [SquadTools.sayDefinition])
+                // A client may keep its initial tool list for the entire conversation.
+                + (listing.isResident || listing.squadRole != nil ? [SquadTools.sayDefinition] : [])
             guard hasTeam else { return sharedToolDefinitions + own }
             return sharedToolDefinitions + TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + own
-                + (listing.squadRole == nil ? [SquadTools.createDefinition] : [])
+                + (listing.squadRole == nil ? [SquadTools.createDefinition, SquadTools.listDefinition] : [])
         }
         /// Tests shorten the Lead's calls' wait for the app.
         var leadTimeout: TimeInterval?

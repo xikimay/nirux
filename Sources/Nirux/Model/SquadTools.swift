@@ -7,27 +7,51 @@ struct SquadSeat: Codable, Equatable, Sendable {
     /// Nil: its space's own for new tasks.
     var agent: CodingAgent?
     var model: String?
+    var keptID: String?
 }
 
-/// The tools of squads (docs/design/squads.md): create_squad opens one, for
-/// the Lead and the tasks' agents; say is how its members talk, theirs
-/// alone. The app checks each call (NiruxShellView+Squads).
+struct SquadCandidate: Equatable {
+    let kept: Squad.Kept
+    let agentUUID: String
+    let title: String
+    let character: AgentCharacter
+    let agent: CodingAgent
+
+    var id: String { "\(kept.workspaceID)/\(agentUUID)" }
+    var label: String { "\(title) · \(agent.productName) · \(agentUUID.prefix(8))" }
+}
+
+/// The app checks membership on every call, even when a client caches the tool list.
 enum SquadTools {
     static let createSquad = "create_squad"
     static let say = "say"
-    static let names = [createSquad, say]
-    /// Those Nirux gives its tools at launch, say among them: Antigravity's come from the user's own configuration.
+    static let listAgents = "list_squad_agents"
+    static let creationNames = [createSquad, listAgents]
+    static let names = creationNames + [say]
+    /// New terminals need Nirux's tools at launch.
     static let agents: [CodingAgent] = [.claude, .codex]
     static let maxNameLength = 24
-    static let maxRoleLength = 80
+    static let maxRoleLength = Squad.maxRoleLength
     /// Open at once, for one task.
     static let maxPerTask = 3
+    static let agySetup = """
+
+        Antigravity needs the nirux MCP server. If missing, run in a Nirux terminal, then reconnect before joining:
+        agy mcp add nirux -- "$NIRUX_CLI_PATH" --hook claude --mcp
+        """
 
     /// What New Squad… starts from.
     static let suggested = [
         SquadSeat(name: "Maker", role: "does the work"), SquadSeat(name: "Critic", role: "looks for what is wrong"),
         SquadSeat(name: "Scout", role: "finds what the others need"),
     ]
+
+    static func sayProblem(_ arguments: [String: Any]) -> String? {
+        guard Set(arguments.keys).isSubset(of: ["to", "text", "yes_or_no"]) else {
+            return "say accepts only to, text and yes_or_no. Nirux identifies the sender."
+        }
+        return nil
+    }
 
     static func problem(_ arguments: [String: Any]) -> String? {
         guard let shares = LeadTools.string(arguments, "shares"), shares.count <= LeadTools.maxTaskTitleLength else {
@@ -40,14 +64,35 @@ enum SquadTools {
             return "agents must hold \(Squad.sizes.lowerBound) to \(Squad.sizes.upperBound) agents, each with a name and a role, "
                 + "and an agent among \(agents.map(\.rawValue).joined(separator: ", ")) if any."
         }
+        if seats.contains(where: { $0.keptID != nil }) {
+            guard arguments["repo"] == nil else { return "Kept agents keep their folders. Omit repo." }
+            return problemWithKept(seats, brief: LeadTools.string(arguments, "brief") ?? "")
+        }
         return Squad.problem(withNames: seats.map(\.name))
     }
 
+    static func problemWithKept(_ seats: [SquadSeat], brief: String) -> String? {
+        let ids = seats.compactMap(\.keptID)
+        guard Squad.sizes.contains(seats.count), ids.count == seats.count else {
+            return "Choose 2–8 kept agents, or start new agents and add existing agents from the thread."
+        }
+        guard Set(ids).count == ids.count else { return "Choose each kept agent once." }
+        guard !brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              brief.unicodeScalars.count <= Squad.maxUserTextLength else {
+            return "The shared brief takes 1 to \(Squad.maxUserTextLength) characters."
+        }
+        return Squad.problem(withNames: seats.map(\.name))
+    }
 
     static func seats(_ arguments: [String: Any]) -> [SquadSeat] {
         (arguments["agents"] as? [[String: Any]] ?? []).compactMap { agent in
             guard let name = (agent["name"] as? String).flatMap({ AgentText.clean($0, maxLength: maxNameLength) }),
                   let role = (agent["role"] as? String).flatMap({ AgentText.clean($0, maxLength: maxRoleLength) }) else { return nil }
+            guard Set(agent.keys).isSubset(of: ["name", "role", "agent", "model", "kept_id"]) else { return nil }
+            if agent["kept_id"] != nil {
+                guard let id = LeadTools.string(agent, "kept_id"), agent["agent"] == nil, agent["model"] == nil else { return nil }
+                return SquadSeat(name: name, role: role, keptID: id)
+            }
             let cli = LeadTools.string(agent, "agent")
             let known = agents.first { $0.rawValue == cli }
             return cli == nil || known != nil ? SquadSeat(name: name, role: role, agent: known, model: LeadTools.string(agent, "model")) : nil
@@ -65,6 +110,14 @@ enum SquadTools {
             + "What they say comes into your prompt as [Nirux Squad] messages: end your turn, never wait."
     }
 
+    static var listDefinition: [String: Any] {
+        LeadTools.definition(
+            listAgents, title: "List available kept agents",
+            description: "List kept agents available for create_squad in this space. Use the full kept_id for each, never a title.",
+            properties: [:], required: [], readOnly: true
+        )
+    }
+
     static var createDefinition: [String: Any] {
         LeadTools.definition(
             createSquad, title: "Create a squad",
@@ -72,7 +125,8 @@ enum SquadTools {
                 Create a squad: a few agents with a role each, around one thing they share, who act on their own and talk to each other. \
                 Call it when the user asks for one, or for several agents that work together. Propose the roles yourself from what they \
                 share: the fewest that disagree usefully, one who does and one who checks at least; keep every agent the user names. \
-                They work in one folder, each in its own terminal, and start at once: a new worktree of the repository, or a new folder \
+                For existing kept agents, call list_squad_agents first. Give every seat a kept_id, name and role, without repo, agent or model. \
+                They keep their terminals and folders. Otherwise all agents are new. They work in one folder, each in its own terminal, and start at once: a new worktree of the repository, or a new folder \
                 without one. They speak in the squad's thread, which the user reads and writes in: they don't report to you, and you \
                 relay nothing between them. When the user turned "Starts tasks without asking" off, it opens the New Squad sheet filled \
                 in for the user to start instead.
@@ -95,6 +149,7 @@ enum SquadTools {
                         "properties": [
                             "name": ["type": "string", "description": "One word that says what it does: Critic."],
                             "role": ["type": "string", "description": "Its role, a few words after its name, in the user's language: looks for what is wrong."],
+                            "kept_id": ["type": "string", "description": "Full id from list_squad_agents. For existing agents only."],
                             "agent": [
                                 "type": "string", "enum": agents.map(\.rawValue),
                                 "description": "Left out, the space's own for tasks. Two different ones disagree more usefully."
@@ -112,7 +167,7 @@ enum SquadTools {
         LeadTools.definition(
             say, title: "Say something to your squad",
             description: """
-                Say something in your squad's thread. To one agent, by name, nearly always: it is woken and answers. To everyone: rare, \
+                Only while a squad member. Say something in your squad's thread. To one agent, by name, nearly always: it is woken and answers. To everyone: rare, \
                 a fact that changes the work of all; nobody is woken, so nobody answers. To user: only when you need the user's yes, a \
                 choice or an access, and no question to them is open; they answer in the thread. What is said to you comes into your \
                 prompt: after this call go on with your own work, or end your turn.

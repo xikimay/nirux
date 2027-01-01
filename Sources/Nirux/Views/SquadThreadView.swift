@@ -25,7 +25,8 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     var onGoOn: () -> Void = {}
     var onPause: () -> Void = {}
     var onFocus: () -> Void = {}
-    var onAddAgent: () -> Void = {}
+    var onAddAgent: (_ existing: Bool) -> Void = { _ in }
+    var onRemove: (_ agentUUID: String) -> Void = { _ in }
 
     var squad: Squad { didSet { show() } }
     /// The columns whose agent works.
@@ -101,7 +102,14 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         header.title = squad.shares
         header.menuProvider = { [weak self] in
             let menu = NSMenu()
-            menu.addClosureItem(title: "Add an Agent…") { self?.onAddAgent() }
+            guard let squad = self?.squad else { return menu }
+            if squad.sharedBrief == nil { menu.addClosureItem(title: "Add an Agent…") { self?.onAddAgent(false) } }
+            menu.addClosureItem(title: "Add Existing Agent…") { self?.onAddAgent(true) }
+            let kept = squad.present.filter { $0.kept != nil }
+            if !kept.isEmpty { menu.addItem(.separator()) }
+            for member in kept {
+                menu.addClosureItem(title: "Remove \(member.name) from Squad") { self?.onRemove(member.agentUUID) }
+            }
             return menu
         }
         pause.target = self

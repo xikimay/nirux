@@ -38,10 +38,16 @@ extension NiruxShellView {
                 return answerAgent(arguments, from: caller, agentUUID: request.agentUUID, cli: cli, thread: thread, answer: answer)
             }
         }
-        if request.tool == SquadTools.say { return say(arguments, from: request.agentUUID, in: caller, answer: answer) }
+        if request.tool == SquadTools.say {
+            if let problem = SquadTools.sayProblem(arguments) { return answer(problem, true) }
+            guard let owner = squadOwner(of: caller, agentUUID: request.agentUUID) else {
+                return answer("You are in no squad. Nothing was said.", true)
+            }
+            return say(arguments, from: request.agentUUID, in: owner, answer: answer)
+        }
         let managesSpaces = LeadTools.isSpaceCall(request.tool, arguments)
         let notesProduct = ProductTools.taskNames.contains(request.tool)
-        let opensSquad = request.tool == SquadTools.createSquad
+        let opensSquad = SquadTools.creationNames.contains(request.tool)
         guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || notesProduct || managesSpaces || opensSquad else {
             return answer("Only a space's Lead can use \(request.tool).", true)
         }
@@ -64,13 +70,14 @@ extension NiruxShellView {
             return taskQueuePullRequest(from: caller, agentUUID: request.agentUUID, answer: answer)
         }
         if opensSquad {
-            guard caller.squad == nil else { return answer("You are in a squad already: tell the user which agent it misses, they add it.", true) }
+            guard caller.squad == nil, squadOwner(of: caller, agentUUID: request.agentUUID) == nil else { return answer("You are in a squad already: tell the user which agent it misses, they add it.", true) }
             guard let space = profiles.first(where: { $0.id == caller.profileID }), hasTeam(inSpace: space.id) else {
                 return answer("This space has its team off: the user starts a squad with New Squad….", true)
             }
             guard !isSubtask(caller) else {
                 return answer("This is a sub-task: it can't open a squad. Tell the agent that started it what else is needed.", true)
             }
+            if request.tool == SquadTools.listAgents { return answer(squadAgentList(inSpace: space.id), false) }
             guard openSquads(askedBy: caller) + pendingSquadStarts[caller.id, default: 0] < SquadTools.maxPerTask else {
                 return answer("This task already opened \(SquadTools.maxPerTask) squads, the most it may: ask the user to close one.", true)
             }

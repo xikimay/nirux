@@ -6,10 +6,28 @@ A squad is a few agents around one thing they share: an online shop, a trip, a r
 
 ## Start one
 
+In **New Squad…** choose **Existing agents** to bring together two to eight [kept agents](kept-agents.md) in this space. Pick their terminals and give each a name and a role for this thread. The short ID beside each CLI distinguishes terminals with the same title. If one is missing, check that its CLI is running or resumable, that it’s here on this Mac, and that it hasn’t joined another squad.
+
+Write a brief that all of them may read. Each gets the brief and the other members’ names and roles in its own prompt. This can start a paid turn. Their folders, branches, conversations, permissions and personal wakes stay separate. Nirux puts only squad messages in the thread.
+
+To start from scratch, choose **New agents**.
+
 - **New Squad…**, in the Workspaces menu or ⌘P. Say what they share and what they do, choose where they work, then who is in it. Nirux suggests three roles; change them, remove them, or add your own, from two to eight agents, each Claude Code or Codex. Two different ones disagree more usefully.
 - Or ask an agent: “open a squad on the cart page, one who builds and one who checks”. The space's Lead and any task's agent have a `create_squad` tool. When a space has **Starts tasks without asking** off, it fills in the New Squad sheet and you start it.
 
-A squad is one task: a row in the sidebar, and one worktree of the repository, or one new folder, that its agents share.
+Each squad has its own row in the sidebar. New agents share one worktree or new folder. A squad of existing agents has only a thread. It creates no folder and runs no setup script.
+
+You can also ask the Lead to bring your kept agents together. It gets their full IDs from `list_squad_agents`, then calls `create_squad` with `shares`, `brief` and an `agents` list. Give every entry a `kept_id`, `name` and `role`. Leave out `repo`, `agent` and `model`. To combine new and existing agents, start the new ones first and add the others from the thread.
+
+### Antigravity
+
+An existing Antigravity agent needs the **nirux** MCP server. Run `agy mcp list` in a Nirux terminal. If nirux is missing and you want to add it to your Antigravity configuration, run this there.
+
+```sh
+agy mcp add nirux -- "$NIRUX_CLI_PATH" --hook claude --mcp
+```
+
+Reconnect the server in the agent’s session before joining. If a shared Antigravity server lacks the terminal’s Nirux identity, use `agy --no-server` in that terminal when resuming the conversation. Nirux never edits this configuration for you. On any CLI that cached an older tool list, reconnect nirux if `say` is missing after an upgrade.
 
 ## The thread
 
@@ -23,7 +41,9 @@ The squad's row in the sidebar tells the last thing said, unless its pull reques
 
 ## Their terminals
 
-Each agent is a column at the right, all on one row: scroll it with two fingers, or go along it with ⌘← and ⌘→. From the first terminal, ⌘← goes to the thread. A click on a face, in the thread, brings up that agent's terminal, where you can type to it as to any other.
+Click a face in the thread to go straight to that agent’s terminal. Use **⋯ → Add Existing Agent…** in either kind of squad. **Remove … from Squad** ends that agent’s access and cancels pending mail. Its earlier messages keep their name. Closing the squad leaves the kept agents and their conversations open.
+
+For agents started together, each has a column at the right, all on one row: scroll it with two fingers, or go along it with ⌘← and ⌘→. From the first terminal, ⌘← goes to the thread.
 
 **Add an Agent…**, in the thread's ⋯ menu, puts one more at the end of the row. Closing an agent's column takes it out of the squad; the thread keeps what it said.
 
@@ -31,9 +51,9 @@ Each agent is a column at the right, all on one row: scroll it with two fingers,
 
 - They cost what their turns cost. An agent takes a turn when something is said to it by name, and when you write to everyone; what they say to everyone wakes nobody.
 - Nirux tells them to ask you before they publish, pay, send or push. What each may run without asking is still its CLI's settings.
-- Their pull request is one, like their branch: one of them can [queue it](spaces-and-tasks.md#a-task-queues-its-own-pull-request) for all, once you said yes. It merges only while none of them is working.
+- Agents started together share a branch and pull request. For that branch, one of them can [queue it](spaces-and-tasks.md#a-task-queues-its-own-pull-request) for all, once you said yes. It merges only while none of them is working.
 - They come back after a relaunch, with their thread and what they hadn't received. One that rests until you open it wakes when another talks to it.
 - A task can have three squads it opened. A sub-task can't open one.
-- An agent is in one squad. Antigravity can't be in one yet: Nirux doesn't give it its tools.
+- An agent can belong to one squad at a time. Moving a kept agent to another space or demoting it removes it from the squad.
 
 How it works inside: [Squads](design/squads.md).

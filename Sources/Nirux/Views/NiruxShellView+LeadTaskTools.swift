@@ -50,7 +50,7 @@ extension NiruxShellView {
         if let refusal = Self.taskTypeCloseRefusal(task) { return answer(refusal, true) }
         let snapshot = ProcessSnapshot()
         // Nirux didn't make an imported task's checkout: it only closes.
-        let path = task.mustVerifyMissionFolder || task.isWaitingTask || task.taskFolder != nil || task.isImported ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
+        let path = task.mustVerifyMissionFolder || task.isWaitingTask || task.isThreadOnly || task.taskFolder != nil || task.isImported ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
         // An open Mission its parent follows lets it close once merged: GitHub says.
         let awaitsMerge = path != nil && followWait(of: task)?.wait.endsWithMerge == true
         // Merged as far as this first look goes: GitHub's answer decides (finishLeadClose).

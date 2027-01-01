@@ -755,6 +755,7 @@ enum LeadTools {
             return "repo must name a repository in this space."
         }
         switch tool {
+        case SquadTools.listAgents: return arguments.isEmpty ? nil : "list_squad_agents takes no arguments."
         case SquadTools.createSquad: return SquadTools.problem(arguments)
         case startTask:
             if let product = arguments["product"] {
@@ -870,7 +871,8 @@ enum LeadTools {
             return problem.message
         case _ where ResidentTools.names.contains(tool):
             return ResidentTools.argumentProblem(tool, arguments)
-        case _ where PlanTools.names.contains(tool) || ProductTools.names.contains(tool) || tool == SquadTools.say:
+        case SquadTools.say: return SquadTools.sayProblem(arguments)
+        case _ where PlanTools.names.contains(tool) || ProductTools.names.contains(tool):
             return nil
         default:
             return "Unknown tool: \(tool)"

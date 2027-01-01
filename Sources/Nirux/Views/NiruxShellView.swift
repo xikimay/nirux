@@ -871,10 +871,10 @@ final class NiruxShellView: NSView {
         workspace.onUserPrompt = { [weak self, weak workspace] column, typedAt in
             guard let self, let workspace else { return }
             self.retireMissionQuestions(of: column, in: workspace, promptedAt: typedAt)
-            guard let agentUUID = column.agentUUID, workspace.squad != nil else { return }
-            workspace.squad?.noteUserPrompt(to: agentUUID, at: typedAt)
-            DispatchQueue.main.async { [weak self, weak workspace] in
-                if let workspace { self?.carrySquadMail(in: workspace) }
+            guard let agentUUID = column.agentUUID, let owner = self.squadOwner(of: workspace, agentUUID: agentUUID) else { return }
+            owner.squad?.noteUserPrompt(to: agentUUID, at: typedAt)
+            DispatchQueue.main.async { [weak self, weak owner] in
+                if let owner { self?.carrySquadMail(in: owner) }
             }
         }
         workspace.onUserMessage = { [weak self, weak workspace] column, message in
@@ -1189,7 +1189,7 @@ extension NiruxShellView {
     // MARK: - Columns
 
     func addColumn() {
-        guard let ws = activeWorkspace, !ws.isWaitingTask else { return }
+        guard let ws = activeWorkspace, ws.acceptsColumns else { return }
         ws.addColumn()
         // The strip glides to its new place, a centred one aside; the new
         // column comes in at its own.

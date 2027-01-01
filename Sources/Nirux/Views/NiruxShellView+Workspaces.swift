@@ -39,6 +39,7 @@ extension NiruxShellView {
         isLead: Bool = false,
         taskFolder: String? = nil,
         waitingStart: MergeWait? = nil,
+        threadOnly: Squad? = nil,
         activate: Bool = true,
         fadesBackdrop: Bool = false
     ) {
@@ -74,8 +75,10 @@ extension NiruxShellView {
             reportsToTask: reportsToTask,
             taskFolder: taskFolder,
             initialAgentUUID: initialAgentUUID,
-            firstColumn: waitingStart.map { _ in ColumnState(waitingTask: WaitingTaskView()) }
+            firstColumn: waitingStart.map { _ in ColumnState(waitingTask: WaitingTaskView()) },
+            createDefaultColumn: threadOnly == nil
         )
+        workspace.squad = threadOnly
         workspace.purpose = purpose
         workspace.usesChrome = usesChrome
         workspace.readOnly = readOnly
@@ -142,7 +145,7 @@ extension NiruxShellView {
     /// worktree removed is no task, one re-added or repaired may be another
     /// repository's.
     static func taskLocation(of workspace: WorkspaceState) -> FolderIdentity? {
-        guard !workspace.isWaitingTask else { return nil }
+        guard !workspace.isWaitingTask, !workspace.isThreadOnly else { return nil }
         if let cached = workspace.taskLocationCache, FileManager.default.fileExists(atPath: workspace.cwd),
            modificationDate(of: cached.gitFile) == cached.gitFileDate {
             return cached.location

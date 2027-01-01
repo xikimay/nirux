@@ -86,6 +86,7 @@ extension NiruxShellView {
             verticalStrip.addSubview(workspace.containerView)
         }
         workspaceStore.replaceWorkspaces(restored)
+        reconcileSquads()
         workspaceStore.drawMissingCharacters()
         if let activeWorkspaceID = state.activeWorkspaceID,
            workspaceStore.selectWorkspace(id: activeWorkspaceID) {
@@ -189,7 +190,7 @@ extension NiruxShellView {
         workspace.cloudAside = persistedWS.cloudAside ?? CloudAside()
         // Its keys drawn as it is read back, before anything it keeps.
         workspace.cloudJournal = isLead || persistedWS.cloudJournal?.leadGeneration != nil ? nil : persistedWS.cloudJournal?.relaunched
-        for persistedColumn in persistedWS.columns where !waiting {
+        for persistedColumn in persistedWS.columns where !waiting && persistedWS.squad?.sharedBrief == nil {
             restoreColumn(
                 persistedColumn,
                 in: workspace,
@@ -427,6 +428,7 @@ extension NiruxShellView {
     func saveState(snapshot: ProcessSnapshot? = nil) -> Bool {
         // projects.json first: a crash in between leaves new spaces with an
         // old mirror, which the marker rule handles (see ProjectStore).
+        reconcileSquads()
         projectStore.save(workspaceStore.profiles)
         var state = persistedState(snapshot: snapshot)
         if quitsByUser { state.quitByUser = true }
@@ -566,7 +568,7 @@ extension NiruxShellView {
 
     private func persistedColumns(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> [PersistedColumn] {
         // The front editor column isn't restored: what it showed was a look.
-        workspace.columns.filter { $0.waitingTask == nil && !$0.isFront }.map { column in
+        workspace.columns.filter { $0.waitingTask == nil && !$0.isFront && $0.view !== workspace.thread }.map { column in
             var persisted = persistedColumn(column, in: workspace, snapshot: snapshot)
             persisted.unfitPreset = column.unfitFraction.map(Double.init)
             return persisted

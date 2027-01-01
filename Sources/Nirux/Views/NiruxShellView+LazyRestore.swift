@@ -174,11 +174,17 @@ extension NiruxShellView {
         let pending = (afterUncleanExit || workspaces.contains(where: \.isResident)) && store.ensureLoaded()
             ? deliveriesWaitingAfterRelaunch(store: store, liveSessions: liveSessions, now: now) : []
         let waiting = RelaunchResume.waitingAgents(pending).union(prFollowUpCenter.asks.map(\.agentUUID))
-            .union(workspaces.flatMap { $0.isInactive ? [] : $0.squad?.expecting ?? [] })
+        let squadRecipients = Set(workspaces.flatMap { owner in
+            (owner.squad?.expecting ?? []).compactMap { uuid in
+                owner.squad?.member(uuid).flatMap { squadRecipient($0, in: owner)?.column.id }
+            }
+        })
         let answered = RelaunchResume.waitingAgents(pending.filter { $0.event.kind == .response })
         var spaceResumes: [String: Bool] = [:]
         var continuing: [(column: ColumnState, notice: LeadNotice)] = []
         let resumed = resumeDeferredAgents(liveSessions: liveSessions, store: store) { column, workspace in
+            var recipients = waiting
+            if squadRecipients.contains(column.id), let uuid = column.agentUUID { recipients.insert(uuid) }
             if workspace.isResident {
                 let deferred = column.deferredAgent
                 // One archived or on Nirux Cloud rests, and so does one whose conversation Nirux can't name or
@@ -188,7 +194,7 @@ extension NiruxShellView {
                 let resumable = ownsConversation && !workspace.isInactive && !cloudHolds(workspace)
                 // An answer to its own Mission question resumes one that asked the user too.
                 let messageWaits = (deferred?.asked == nil || column.agentUUID.map(answered.contains) == true)
-                    && resumable && column.agentUUID.map(waiting.contains) == true
+                    && resumable && column.agentUUID.map(recipients.contains) == true
                 // Its cut turn goes on with the message that resumes it.
                 if messageWaits, deferred?.goesOn == true, let notice = Self.continueNotice(for: column, in: workspace, now: now) {
                     continuing.append((column, notice))
@@ -207,7 +213,7 @@ extension NiruxShellView {
                 agentUUID: column.agentUUID, lastStatus: isBetweenTurns ? .idle : column.deferredAgent?.lastStatus,
                 isLead: workspace.isLead && column.agentUUID != nil && column.agentUUID == workspace.leadAgentUUID
             )
-            let resumes = all || (resumesWork && RelaunchResume.resumes(candidate, messageWaitsFor: waiting))
+            let resumes = all || (resumesWork && RelaunchResume.resumes(candidate, messageWaitsFor: recipients))
             if resumes, resumesWork, RelaunchResume.continues(candidate), let notice = Self.continueNotice(for: column, in: workspace, now: now) {
                 continuing.append((column, notice))
             }
