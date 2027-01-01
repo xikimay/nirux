@@ -389,6 +389,28 @@ final class ProductEvidenceTests: XCTestCase {
         }
     }
 
+    func testClosedTasksFromOlderJournalsKeepTheNoCILabel() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            let id = try checked(store, at: Date())
+            let head = String(repeating: "a", count: 40)
+            try store.update {
+                try $0.settle(id, [.init(number: 7, url: Self.url(7), state: .merged, head: head, tests: [])], at: Date())
+                try $0.record(.dropped(why: "Superseded"), on: id, at: Date())
+            }
+            shell.productCheck = { _, _ in
+                XCTFail("Closed tasks are not polled")
+                return nil
+            }
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            harness.waitUntil("closed task shown") {
+                view.lookUps.next < .distantFuture && UIFlowHarness.button(titled: "aaaaaaaa  ·  No CI reported", in: view.inspector) != nil
+            }
+        }
+    }
+
     func testAnHourInFrontWithNoCI() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

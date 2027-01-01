@@ -68,7 +68,8 @@ extension ProductRegisterView {
         guard let shell, date >= lookUps.next, lookUps.next == .distantPast || shell.sideEffects.appIsActive() else { return }
         lookUps.past = shell.productHistory(in: space.id)
         let tasks = register.items.filter { !$0.isClosed }
-        let snapshot = observations
+        var snapshot = observations
+        snapshot.revisitBlocked = lookUps.next == .distantPast
         lookUps.next = .distantFuture
         shell.readProductEvidence(tasks, snapshot: snapshot, at: date) { [weak self] news in
             guard let self, self.shell?.productRegister === self else { return }
@@ -146,7 +147,7 @@ extension ProductRegisterView {
             if let sha = GitHub.objectID(noted.head) {
                 let commit = repository.appendingPathComponent("commit/\(sha)")
                 let short = String(sha.prefix(8))
-                let empty = item.checkDates[pull.url] == nil ? "CI not read yet" : "No CI reported"
+                let empty = item.isClosed || item.checkDates[pull.url] != nil ? "No CI reported" : "CI not read yet"
                 link(noted.tests.isEmpty ? "\(short)  ·  \(empty)" : short, commit)
                 for test in noted.tests {
                     let target = test.run.map { repository.appendingPathComponent("actions/runs/\($0)") } ?? commit

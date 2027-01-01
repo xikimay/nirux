@@ -26,6 +26,10 @@ extension ProductEvidence {
                 }
                 guard starts.count < Self.hourlyLimit else { return false }
                 starts.append(date)
+                // Slow repeated requests first, leaving room for new heads.
+                if starts.count >= Self.hourlyLimit / 2 {
+                    retry[request] = date.addingTimeInterval(MergeWait.lookUpInterval)
+                }
                 return true
             }
         }
@@ -47,25 +51,35 @@ extension ProductEvidence {
             func pause(until end: Date) {
                 budget.withLock { $0.resume = max($0.resume, end) }
             }
-            func unavailable() -> Value? {
-                budget.withLock { $0.retry[request] = date.addingTimeInterval(15 * 60) }
-                return nil
+            func pauseForQuota(_ reset: Date?) {
+                pause(until: max(reset ?? date.addingTimeInterval(300), date.addingTimeInterval(60)))
             }
-            guard case .success(let output) = result else { return unavailable() }
-            let json = try? JSONSerialization.jsonObject(with: output.standardOutput) as? [String: Any]
-            let limit = GitHub.dig(json, "data", "rateLimit") as? [String: Any]
-            let reset = (limit?["resetAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
-            let retry = reset.map { max($0, date.addingTimeInterval(60)) } ?? date.addingTimeInterval(3600)
-            if let remaining = limit?["remaining"] as? Int, remaining <= Budget.reserve { pause(until: retry) }
-            if output.status != 0 || (json?["errors"] as? [Any])?.isEmpty == false {
-                switch GitHub.CLI.classify(output) {
-                case .rateLimited: pause(until: retry)
-                case .secondaryRateLimit: pause(until: date.addingTimeInterval(15 * 60))
-                default: return unavailable()
+            func unavailable(_ failure: GitHub.CLI.Failure, reset: Date? = nil) -> Value? {
+                switch failure {
+                case .rateLimited(let known):
+                    pauseForQuota(reset ?? known)
+                case .secondaryRateLimit:
+                    pause(until: date.addingTimeInterval(15 * 60))
+                case .ghMissing, .notSignedIn, .noAnswer:
+                    pause(until: date.addingTimeInterval(30))
+                case .refused, .unreadable:
+                    budget.withLock { $0.retry[request] = date.addingTimeInterval(15 * 60) }
                 }
                 return nil
             }
-            guard let value = parse(output.standardOutput, json) else { return unavailable() }
+            let output: GitHub.CLI.Output
+            switch result {
+            case .success(let answer): output = answer
+            case .failure(let failure): return unavailable(failure)
+            }
+            let json = try? JSONSerialization.jsonObject(with: output.standardOutput) as? [String: Any]
+            let limit = GitHub.dig(json, "data", "rateLimit") as? [String: Any]
+            let reset = (limit?["resetAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
+            if let remaining = limit?["remaining"] as? Int, remaining <= Budget.reserve { pauseForQuota(reset) }
+            if output.status != 0 || (json?["errors"] as? [Any])?.isEmpty == false {
+                return unavailable(GitHub.CLI.classify(output), reset: reset)
+            }
+            guard let value = parse(output.standardOutput, json) else { return unavailable(.unreadable(output: output.standardOutput)) }
             return value
         }
 
@@ -91,11 +105,6 @@ extension ProductEvidence {
             """, strings: GitHub.CLI.repositoryVariables(key.repository.ownerAndName), integers: [("number", key.number)])
             let pull: MergeWait.LookedUp? = query(.pull(url), arguments) { _, json in
                 try? MergeWait.parseLookUp(GitHub.dig(json, "data", "repository", "pullRequest")).get()
-            }
-            // Closed PRs can reopen. Give active PRs the faster cadence.
-            if pull?.state == .closed {
-                let next = now().addingTimeInterval(MergeWait.lookUpInterval)
-                budget.withLock { $0.retry[.pull(url)] = next }
             }
             return .success(pull)
         }

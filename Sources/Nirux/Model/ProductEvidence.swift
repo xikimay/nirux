@@ -9,6 +9,7 @@ struct ProductEvidence: Sendable {
 
     var live: [String: PRInfo]
     var past: [String: [AgentSessionRecord.PullRequest]]
+    var revisitBlocked = false
 
     struct News: Sendable {
         var readAt: Date?
@@ -77,6 +78,8 @@ struct ProductEvidence: Sendable {
         guard pull.tests.isEmpty || pull.tests.contains(where: \.result.blocksAfterMerge) else { return false }
         guard let last else { return true }
         let merged = pull.mergedAt ?? pull.firstSeen
+        if revisitBlocked, !pull.tests.isEmpty, date.timeIntervalSince(merged) >= 8 * 3600,
+           date.timeIntervalSince(last) >= MergeWait.lookUpInterval { return true }
         let minutes = pull.tests.isEmpty ? [5, 30] : [5, 15, 30, 60, 120, 240, 480]
         return minutes.contains { minute in
             let due = merged.addingTimeInterval(TimeInterval(minute * 60))
@@ -87,18 +90,25 @@ struct ProductEvidence: Sendable {
     func read(_ tasks: [ProductTask], at date: Date, lookup: Lookup, check: Check) -> News {
         var news = News(readAt: date)
         var heads: [String: String] = [:]
+        var urls = Set<String>()
         for task in tasks {
+            let closed = task.pullRequests.filter { pull in
+                guard pull.standing == .closed, let last = task.checkDates[pull.url] else { return false }
+                return date.timeIntervalSince(last) < MergeWait.lookUpInterval
+            }
+            urls.formUnion(archived(task).subtracting(closed.map(\.url)))
             let merged = task.pullRequests.filter(\.isMerged)
             for pull in merged where due(pull, last: task.checkDates[pull.url], at: date) {
                 heads[pull.url] = pull.head
             }
             for info in current(task) {
                 guard let head = GitHub.objectID(info.headRefOid) else { continue }
+                if info.state == .closed, closed.contains(where: { $0.url == info.url && $0.head == head }) { continue }
                 if merged.contains(where: { $0.url == info.url && $0.head == head }) { continue }
                 heads[info.url] = head
             }
         }
-        for url in Set(tasks.flatMap(archived)).sorted() {
+        for url in urls.sorted() {
             if case .success(let found?) = lookup(url) {
                 news.found[url] = found
                 heads[url] = found.head

@@ -79,7 +79,7 @@ extension ProductTask {
                 add(.revision(url: read.url, sha: sha, checks: read.tests ?? []), by: .nirux, at: date)
             }
             if read.head != nil, read.tests != nil, let checked = read.checkedAt,
-               read.state.isMerged || checkDates[read.url] == nil {
+               read.state.isMerged || read.state == .closed || checkDates[read.url] == nil {
                 checkDates[read.url] = checked
             }
             if let build = read.build, read.state == .carried, prior?.build != build {
