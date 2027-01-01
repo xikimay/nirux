@@ -25,14 +25,10 @@ enum NiruxMCPServer {
     /// For the agent of a Nirux workspace that isn't a space's Lead: its
     /// tools (TaskTools).
     static let taskInstructions = """
-        You can hand part of your task to another agent: start_task starts a sub-task under your task, in its \
-        own worktree; list_tasks shows your sub-tasks; tell gives one more work; reply answers their questions, \
-        and ask_user hands one you can't settle to the user. Their questions and \
-        results arrive as [Nirux Mission] messages, typed into your prompt or brought in by Nirux's hook: after \
-        starting sub-tasks, go on with your own work or end your turn; don't poll or sleep. Report your own \
-        result only once the sub-tasks you need are done. A sub-task can't start sub-tasks of its own. When you ask the agent \
-        that started you with --mission ask, add --kind (decision, access or spec-mismatch) and --recommend: the \
-        answer you'd pick, or for access exactly what is needed and where. To merge your pull request, queue_pull_request, \
+        start_task delegates to a sub-task. Use list_tasks, tell, reply and ask_user to follow up. Sub-tasks cannot delegate. \
+        [Nirux Mission] messages bring questions and results. End your turn while waiting, report once dependencies finish. \
+        For --mission ask include --kind (decision, access or spec-mismatch) and --recommend (your choice or needed access). \
+        To merge your pull request, queue_pull_request, \
         not gh, unless there is no queue. Merge the base branch into yours only when it conflicts, the queue left it out \
         of a red train, or you build on what just landed. For CI, use ci_status, not gh. \
         Never wait awake: call it with wait and end your turn.
@@ -40,9 +36,7 @@ enum NiruxMCPServer {
 
     /// Added for a task whose space lets its tasks manage spaces.
     static let taskSpaceInstructions = """
-        This space lets its tasks manage spaces: list_spaces, create_space, edit_space, delete_space, \
-        move_task_to_space, and list_tasks with space to read a space's tasks. Use them only when the user asks. \
-        Moving yourself, or deleting your own space, moves you too.
+        Manage spaces and read other spaces' tasks only when the user asks. Deleting your space moves you too.
         """
 
     /// For an agent outside a Nirux workspace, which has no task tools.
@@ -88,6 +82,15 @@ enum NiruxMCPServer {
         return instructions + "\n\n" + taskInstructions + (context.tasksManageSpaces ? "\n\n" + taskSpaceInstructions : "") + role
     }
 
+    static let serverArguments = ["--hook", "claude", "--mcp"]
+
+    static func localServer(in config: [String: Any]) -> [String: Any]? {
+        guard let servers = config["mcpServers"] as? [String: Any], let server = servers[serverName] as? [String: Any],
+              let command = server["command"] as? String, (command as NSString).lastPathComponent == "Nirux",
+              server["args"] as? [String] == serverArguments else { return nil }
+        return server
+    }
+
     /// `--mcp-config=<this server>` and `--allowedTools=<its tools>` for
     /// `claude`, unquoted. The config goes inline, not in a file: Claude
     /// refuses to start when a config file is missing, and a column
@@ -97,7 +100,7 @@ enum NiruxMCPServer {
     /// Lead's act through the app, which refuses what it may not do and asks
     /// the user before deleting a space.
     static func claudeArguments(executable: String) -> [String] {
-        let server: [String: Any] = ["type": "stdio", "command": executable, "args": ["--hook", "claude", "--mcp"]]
+        let server: [String: Any] = ["type": "stdio", "command": executable, "args": serverArguments]
         let config = json(["mcpServers": [serverName: server]]).flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
         let allowed = toolNames.map { "mcp__\(serverName)__\($0)" }.joined(separator: ",")
         return ["--mcp-config=" + config, "--allowedTools=" + allowed]
@@ -117,10 +120,14 @@ enum NiruxMCPServer {
     /// (`CIStatusTool.callTime`).
     static let codexToolTimeout = 900
 
+    static let terminalIdentity = [
+        "NIRUX_WORKSPACE_ID", "NIRUX_AGENT_UUID", "NIRUX_PROFILE_ID", "NIRUX_STATE_DIR",
+        LeadChannel.environmentKey, NiruxLaunchAuthorization.environmentKey
+    ]
+
     /// Codex forwards only named environment variables to stdio servers.
     static func codexArguments(executable: String) -> [String] {
-        let context = ["NIRUX_WORKSPACE_ID", "NIRUX_AGENT_UUID", "NIRUX_PROFILE_ID", "NIRUX_STATE_DIR",
-                       LeadChannel.environmentKey, NiruxLaunchAuthorization.environmentKey, "CLAUDE_CONFIG_DIR"]
+        let context = terminalIdentity + ["CLAUDE_CONFIG_DIR"]
         let variables = context.map(SpaceBrief.tomlBasicString).joined(separator: ",")
         let config = "\(codexServerKey)={command=\(SpaceBrief.tomlBasicString(executable)),"
             + #"args=["--hook","claude","--mcp"],env_vars=["# + variables + "],tool_timeout_sec=\(codexToolTimeout)}"
@@ -237,7 +244,7 @@ enum NiruxMCPServer {
         /// while the space's day plan is off; this server refuses those
         /// that start new work while its space's team is off.
         var appToolNames: [String] {
-            if isLead { return sharedToolNames + LeadTools.names + PlanTools.leadNames + ProductTools.names + [SquadTools.createSquad] }
+            if isLead { return sharedToolNames + LeadTools.names + PlanTools.leadNames + ProductTools.names + SquadTools.creationNames }
             guard isWorkspaceAgent else { return [] }
             return [
                 sharedToolNames, TaskTools.callableNames, PlanTools.taskNames, ProductTools.taskNames, ResidentTools.names, SquadTools.names,
@@ -249,16 +256,17 @@ enum NiruxMCPServer {
             let listing = listing
             if isLead {
                 return sharedToolDefinitions + LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : [])
-                    + ProductTools.leadDefinitions + [SquadTools.createDefinition]
+                    + ProductTools.leadDefinitions + [SquadTools.createDefinition, SquadTools.listDefinition]
             }
             guard isWorkspaceAgent else { return [] }
             // None needs the team.
             let own = (listing.worksOnProduct ? ProductTools.taskDefinitions : [])
                 + (listing.isResident ? ResidentTools.definitions(answering: listing.isAsked) : [])
-                + (listing.squadRole == nil ? [] : [SquadTools.sayDefinition])
+                // A client may keep its initial tool list for the entire conversation.
+                + (listing.isResident || listing.squadRole != nil ? [SquadTools.sayDefinition] : [])
             guard hasTeam else { return sharedToolDefinitions + own }
             return sharedToolDefinitions + TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + own
-                + (listing.squadRole == nil ? [SquadTools.createDefinition] : [])
+                + (listing.squadRole == nil ? [SquadTools.createDefinition, SquadTools.listDefinition] : [])
         }
         /// Tests shorten the Lead's calls' wait for the app.
         var leadTimeout: TimeInterval?
@@ -378,6 +386,10 @@ enum NiruxMCPServer {
     /// subagent's call (its own `conversation_id`) belongs to that one.
     private static func callerThread(of tool: String, in meta: Any?) -> String? {
         let meta = meta as? [String: Any]
+        if tool == SquadTools.say {
+            let id = meta?["antigravity.google/root_conversation_id"] ?? meta?["antigravity.google/conversation_id"] ?? meta?["threadId"]
+            return id.map { $0 as? String ?? "" }
+        }
         return (meta?["threadId"] ?? (ResidentTools.names.contains(tool) ? meta?["antigravity.google/root_conversation_id"] : nil)) as? String
     }
 
@@ -393,7 +405,7 @@ enum NiruxMCPServer {
         if let problem = LeadTools.problem(tool: name, arguments: arguments, subtask: !context.isLead) {
             return ToolResult(text: problem, isError: true)
         }
-        switch send(name, arguments, context: context, callerThreadID: ([KeepFactTool.name] + ResidentTools.names).contains(name) ? callerThreadID : nil) {
+        switch send(name, arguments, context: context, callerThreadID: ([KeepFactTool.name, SquadTools.say] + ResidentTools.names).contains(name) ? callerThreadID : nil) {
         case nil:
             return ToolResult(text: "This terminal isn't one of Nirux's.", isError: true)
         case .answered(let response):
@@ -429,7 +441,9 @@ enum NiruxMCPServer {
         let request = LeadChannel.Request(
             id: UUID().uuidString, tool: tool, arguments: json,
             workspaceID: workspaceID, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970,
-            callerThreadID: callerThreadID, spaceID: context.workspaceSpaceID
+            callerThreadID: callerThreadID,
+            callerProcess: tool == SquadTools.say && callerThreadID == nil ? ProcessInstance.firstNonShellAncestor(from: getppid()) : nil,
+            spaceID: context.workspaceSpaceID
         )
         return LeadChannel.send(
             request, stateDirectory: context.stateDirectory, takeTimeout: context.leadTimeout ?? LeadTools.takeTimeout,

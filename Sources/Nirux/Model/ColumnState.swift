@@ -741,6 +741,12 @@ final class ColumnState {
         self.waitingTask = waitingTask
     }
 
+    init(thread: SquadThreadView) {
+        agentUUID = nil
+        view = thread
+        widthFraction = ColumnWidth.full.fraction
+    }
+
     /// Branch Review column: one branch, read-only.
     init(branchReview: BranchReviewController) {
         agentUUID = nil

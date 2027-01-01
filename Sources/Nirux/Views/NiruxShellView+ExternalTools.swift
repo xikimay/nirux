@@ -142,9 +142,11 @@ extension NiruxShellView {
     static func agyCommand(
         executablePath: String? = nil,
         resume: AgentResumeTarget? = nil, mode: AgyLaunchMode = .auto, model: String? = nil, effort: AgentEffort? = nil,
-        settings: String? = nil, handoverPrompt: String? = nil
+        settings: String? = nil, handoverPrompt: String? = nil, squadMember: Bool = false
     ) -> String {
         var parts = ["command", executablePath.map(\.shellQuoted) ?? "agy"]
+        // A shared server would run every seat's MCP tools with the first terminal's identity.
+        if squadMember { parts.append("--no-server") }
         switch resume {
         case .session(let sessionID)?:
             parts.append(contentsOf: ["--conversation", sessionID.shellQuoted])
@@ -289,16 +291,22 @@ extension NiruxShellView {
         case .agy(let resume, let mode, let model):
             let settings = workspace.startedOutsideNirux || workspace.isFolderTask ? nil
                 : AgyWorktreeTrust.settings(for: launchDirectory, home: sideEffects.homeDirectory())
+            let member = column?.agentUUID.flatMap { workspace.squad?.member($0) }
+            let path = executablePath ?? (member == nil ? nil : sideEffects.taskExecutable(.agy, column?.launchEnvironment ?? [:]))
+            var prompt = handoverPrompt
+            if prompt == nil, resume == nil, let member {
+                prompt = workspace.squad?.brief(for: member, handover: squadHandover(in: workspace))
+            }
             return Self.agyCommand(
-                executablePath: executablePath, resume: resume, mode: mode, model: model, effort: workspace.effort, settings: settings,
-                handoverPrompt: handoverPrompt
+                executablePath: path, resume: resume, mode: mode, model: model, effort: workspace.effort, settings: settings,
+                handoverPrompt: prompt, squadMember: member != nil
             )
         }
     }
 
     /// Starts `agent` in a new terminal column of the active workspace, focused.
     func openAgent(_ agent: CodingAgent) {
-        guard let workspace = activeWorkspace, !workspace.isWaitingTask,
+        guard let workspace = activeWorkspace, workspace.acceptsColumns,
               let launch = Self.launch(of: agent, resume: nil, in: workspace) else { return }
         // A new agy says which conversation it runs through Nirux's hook.
         if agent == .agy { AgentHookInstaller.installAgyHooksIfInstalling() }

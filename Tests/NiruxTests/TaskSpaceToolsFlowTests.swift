@@ -95,7 +95,7 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
             try lookAtGeneral(shell)
             let server = try agentServer(of: task, launchedIn: WorkspaceProfile.defaultID)
 
-            XCTAssertEqual(try toolNames(server, in: harness), searchTools + TaskTools.names + LeadTools.spaceNames + [SquadTools.createSquad])
+            XCTAssertEqual(try toolNames(server, in: harness), searchTools + TaskTools.names + LeadTools.spaceNames + SquadTools.creationNames)
             let text = try instructions(server, in: harness)
             XCTAssertTrue(text.contains(NiruxMCPServer.taskSpaceInstructions), text)
             XCTAssertLessThanOrEqual(text.count, 2048, "Claude Code cuts server instructions at 2,048 characters")
@@ -132,7 +132,7 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
             XCTAssertTrue(refused.text.contains("“Ops” doesn't let its tasks manage spaces"), refused.text)
             // Restarted in the same shell, which still says General, it lists Ops' tools.
             let restarted = try agentServer(of: task, launchedIn: WorkspaceProfile.defaultID)
-            XCTAssertEqual(try toolNames(restarted, in: harness), searchTools + TaskTools.names + [SquadTools.createSquad])
+            XCTAssertEqual(try toolNames(restarted, in: harness), searchTools + TaskTools.names + SquadTools.creationNames)
             XCTAssertFalse(try instructions(restarted, in: harness).contains(NiruxMCPServer.taskSpaceInstructions))
         }
     }
@@ -148,7 +148,7 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
             try lookAtGeneral(shell)
             let server = try agentServer(of: task, launchedIn: WorkspaceProfile.defaultID)
 
-            XCTAssertEqual(try toolNames(server, in: harness), searchTools + TaskTools.names + [SquadTools.createSquad])
+            XCTAssertEqual(try toolNames(server, in: harness), searchTools + TaskTools.names + SquadTools.creationNames)
             XCTAssertFalse(try instructions(server, in: harness).contains(NiruxMCPServer.taskSpaceInstructions))
             for (tool, arguments) in [(LeadTools.createSpace, ["name": "Ops"]), (LeadTools.listTasks, ["space": "General"])] {
                 let refused = try XCTUnwrap(try call(tool, arguments, on: server, in: harness))
@@ -177,13 +177,13 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
             try lookAtGeneral(shell)
             let server = try agentServer(of: task, launchedIn: ops.id)
 
-            XCTAssertEqual(try toolNames(server, in: harness), searchTools + TaskTools.names + [SquadTools.createSquad], "off outside General")
+            XCTAssertEqual(try toolNames(server, in: harness), searchTools + TaskTools.names + SquadTools.creationNames, "off outside General")
             let off = try XCTUnwrap(try call(LeadTools.listSpaces, on: server, in: harness))
             XCTAssertTrue(off.isError, off.text)
             XCTAssertTrue(off.text.contains("“Ops” doesn't let its tasks manage spaces"), off.text)
 
             shell.changeSpaceDefaults(spaceID: ops.id) { $0.setTasksManageSpaces(true, inSpace: ops.id) }
-            XCTAssertEqual(try toolNames(server, in: harness), searchTools + TaskTools.names + LeadTools.spaceNames + [SquadTools.createSquad])
+            XCTAssertEqual(try toolNames(server, in: harness), searchTools + TaskTools.names + LeadTools.spaceNames + SquadTools.creationNames)
 
             let alone = try XCTUnwrap(try call(
                 LeadTools.moveTaskToSpace, ["task": child.leadTaskReference, "to_space": "General"],
@@ -261,7 +261,7 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
             let spaces = try XCTUnwrap(try call(LeadTools.listSpaces, on: server, in: harness))
             XCTAssertFalse(spaces.isError, spaces.text)
             let restarted = try agentServer(of: task, launchedIn: scratch.id)
-            XCTAssertEqual(try toolNames(restarted, in: harness), searchTools + TaskTools.names + LeadTools.spaceNames + [SquadTools.createSquad])
+            XCTAssertEqual(try toolNames(restarted, in: harness), searchTools + TaskTools.names + LeadTools.spaceNames + SquadTools.creationNames)
         }
     }
 }
