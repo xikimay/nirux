@@ -61,7 +61,13 @@ extension NiruxShellView {
 
     /// A squad that waits for the user holds its mail; a question to the user, the words that would seem to answer it.
     func holds(_ notice: LeadNotice, in workspace: WorkspaceState, _ column: ColumnState, foreground: ForegroundProcess?) -> Bool {
-        workspace.squad?.holds(notice.id) == true || (notice.isFromUser && column.pty?.agentQuestion(foreground: foreground) != nil)
+        if let id = notice.squadID {
+            guard let owner = workspaces.first(where: { $0.id == id }), isCurrentSquadMail(notice) else { return true }
+            guard !owner.isInactive, let squad = owner.squad, !squad.isHeld, let member = squad.member(notice.agentUUID),
+                  matchesSquadConversation(member, column: column, foreground: foreground) else { return true }
+            if workspace.isResident && (cloudHolds(workspace) || column.pty?.agentQuestion(foreground: foreground) != nil) { return true }
+        }
+        return notice.isFromUser && column.pty?.agentQuestion(foreground: foreground) != nil
     }
 
     /// What its agent didn't read goes back to the space's next ⌘N sheet.

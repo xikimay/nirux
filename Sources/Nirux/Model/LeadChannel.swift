@@ -30,6 +30,7 @@ enum LeadChannel {
         /// Epoch seconds.
         let createdAt: TimeInterval
         var callerThreadID: String?
+        var callerProcess: ProcessInstance?
         /// The space its workspace was in as it asked.
         var spaceID: String?
 

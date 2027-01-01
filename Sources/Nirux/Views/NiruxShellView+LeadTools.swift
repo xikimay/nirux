@@ -15,6 +15,13 @@ extension NiruxShellView {
         if request.tool == KeepFactTool.name { return keepFact(request, answer: answer) }
         if request.tool == SetupTool.name { return readSetup(request, answer: answer) }
         if request.tool == ChangeSetupTool.name { return changeSetup(request, answer: answer) }
+        if SquadTools.names.contains(request.tool) {
+            guard let task = workspaces.first(where: { $0.id == request.workspaceID }), !task.isInactive, !task.isClosing,
+                  task.columns.contains(where: { $0.agentUUID == request.agentUUID && !$0.isClosing }),
+                  request.spaceID == nil || request.spaceID == task.profileID else {
+                return answer("The calling terminal is no longer active in this space.", true)
+            }
+        }
         if let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isLead && !$0.isClosing }),
            caller.columns.contains(where: { $0.agentUUID == request.agentUUID }) {
             return handleTaskRequest(request, from: caller, answer: answer)
@@ -45,6 +52,7 @@ extension NiruxShellView {
                     self.leadStartTask(arguments, selection: selection, in: space, parent: parent, call: start, product: product, answer: reply)
                 }
             }
+        case SquadTools.listAgents: answer(squadAgentList(inSpace: space.id), false)
         case SquadTools.createSquad: createSquad(arguments, in: space, parent: parent, call: start, answer: answer)
         case LeadTools.setTaskAfter: changeWaitingTask(arguments, in: space, call: start, answer: answer)
         case LeadTools.listTasks: answer(leadTaskList(in: space, lead: lead.id), false)
@@ -352,7 +360,7 @@ extension NiruxShellView {
     /// One sheet at a time: the others wait their turn.
     // The proposal's fields, as start_task gathered them.
     // swiftlint:disable:next function_parameter_count
-    private func leadProposeTask(
+    func leadProposeTask(
         _ description: String, options: NewTask.StartOptions, selection: TaskAgentSelection?, repository: NewTaskPanel.Repository?,
         withoutRepository: Bool, templateName: String?, planLine: String?,
         in space: WorkspaceProfile, parent: NewTask.MissionParent, answer: @escaping LeadAnswer
@@ -366,7 +374,9 @@ extension NiruxShellView {
         let (sheet, followUp) = options.squad == nil
             ? ("New sheet", "If they start it, it reports to you.") : ("New Squad sheet", "End your turn: the user starts it, or not.")
         if pendingLeadProposals.isEmpty, showLeadProposal(proposal) {
-            return answer("Proposed to the user in the \(sheet) (the space’s setting “Starts tasks without asking” is off). \(followUp)", false)
+            let why = options.squad?.first?.keptID == nil ? "the space’s setting “Starts tasks without asking” is off"
+                : "the user must approve these kept agents"
+            return answer("Proposed to the user in the \(sheet) (\(why)). \(followUp)", false)
         }
         pendingLeadProposals.append(proposal)
         scheduleLeadProposals()

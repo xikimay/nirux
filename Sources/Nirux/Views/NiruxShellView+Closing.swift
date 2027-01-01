@@ -234,6 +234,7 @@ extension NiruxShellView {
         // The store keeps it until the exit animation ends — flag it so a
         // quick second ⌘W neither counts nor selects it meanwhile.
         wsToRemove.isClosing = true
+        reconcileSquads()
         // Its terminals' scheduled starts would outlive a hang-up.
         wsToRemove.columns.forEach { $0.pty?.markClosed() }
         freezeThread(of: wsToRemove)
