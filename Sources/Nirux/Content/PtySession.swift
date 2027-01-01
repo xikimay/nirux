@@ -1003,7 +1003,7 @@ final class PtySession: @unchecked Sendable {
             if held != nil { return refusal(emptyBox: true) }
         }
         // A control key can recall text before the box redraws.
-        if held == nil, !quiet, state.machine.hasDraft { return .verdict }
+        if held == nil, !quiet, let front, state.machine.missionInputAt(in: front, includingControls: true) != nil { return .verdict }
         return held
     }
 

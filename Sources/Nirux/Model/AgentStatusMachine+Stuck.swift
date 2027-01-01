@@ -136,7 +136,7 @@ extension AgentStatusMachine {
         if hookWorking || turnStartedAt != nil { return .working }
         if !pendingDialogs.isEmpty { return .dialog }
         if turnFailure != nil { return .failedTurn }
-        if !emptyBox && lastNonControlDraftAt > (boxEmptiedAt ?? 0) { return .draft }
+        if !emptyBox && missionInputAt(in: foreground) != nil { return .draft }
         if awaitsAnyVerdict { return .verdict }
         return nil
     }
@@ -161,12 +161,12 @@ extension AgentStatusMachine {
         case .error?: return .failedTurn
         case .idle? where turn.ended == .error: return .failedTurn
         case .idle? where turn.ended != .done: return .draft
-        case .idle?, .done?: return agyDraft(agy) == nil ? nil : .draft
+        case .idle?, .done?: return missionInputAt(in: agy) == nil ? nil : .draft
         }
     }
 
     /// `agyPromptRefusal` for an `agy` that ran no turn since it started, as
-    /// one Nirux resumed: free once it says `idle` with no draft (`agyDraft`),
+    /// one Nirux resumed: free once it says `idle` with no draft,
     /// its dialogs' answers aside. Its sign-in and
     /// folder trust screens say `blocked` (agy 1.5.15). Launched with a
     /// prompt (`-i`), it says `idle` a moment before that prompt's turn.
@@ -178,15 +178,21 @@ extension AgentStatusMachine {
         case .error?: return .failedTurn
         case .idle?, .done?:
             if AgyLaunch.hasLaunchPrompt(agy.arguments) { return .noPromptYet }
-            return agyDraft(agy) == nil ? nil : .draft
+            return missionInputAt(in: agy) == nil ? nil : .draft
         }
     }
 
-    /// The key that may have left a draft in `agy`'s prompt: one since its
-    /// turn began, or, before its first, any since its terminal started.
-    func agyDraft(_ agy: ForegroundProcess) -> TimeInterval? {
-        if let turn = agyTurn, turn.process == agy.instance { return lastNonControlDraftAt > turn.startedAt ? lastNonControlDraftAt : nil }
-        return lastNonControlDraftAt > 0 ? lastNonControlDraftAt : nil
+    /// Antigravity consumes the previous prompt when its turn starts.
+    /// Claude Code's box can empty independently of the turn.
+    func missionInputAt(in foreground: ForegroundProcess, includingControls: Bool = false) -> TimeInterval? {
+        let key = includingControls ? lastDraftInputAt : lastNonControlDraftAt
+        let since: TimeInterval
+        if foreground.interactiveAgent == .agy {
+            since = agyTurn.flatMap { $0.process == foreground.instance ? $0.startedAt : nil } ?? 0
+        } else {
+            since = boxEmptiedAt ?? 0
+        }
+        return key > since ? key : nil
     }
 
     /// Whether `process`, a `claude` that took no prompt since it started,
@@ -253,7 +259,7 @@ extension AgentStatusMachine {
     /// What `promptRefusal` reads for an `agy`, for the log.
     func agyFacts(_ agy: ForegroundProcess?, now: TimeInterval) -> String {
         func age(_ time: TimeInterval?) -> String { time.map { String(Int(min(max(now - $0, 0), 1e7))) + "s" } ?? "-" }
-        let draft = age(agy.flatMap(agyDraft))
+        let draft = age(agy.flatMap { missionInputAt(in: $0) })
         return "agy=\(programStatus?.status.state.rawValue ?? "-")/\(age(programStatus?.at)) "
             + "turn=\(age(agyTurn?.startedAt))/\(agyTurn?.ended?.rawValue ?? "open") draft=\(draft)"
     }
