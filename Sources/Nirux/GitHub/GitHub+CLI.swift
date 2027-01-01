@@ -149,7 +149,8 @@ extension GitHub {
             if lowered.contains("secondary rate limit") || lowered.contains("abuse detection") {
                 return .secondaryRateLimit(message)
             }
-            if lowered.contains("api rate limit exceeded") || graphQLErrors.contains(where: { $0["type"] as? String == "RATE_LIMITED" })
+            if lowered.contains("api rate limit exceeded") || lowered.contains("api rate limit already exceeded")
+                || graphQLErrors.contains(where: { $0["type"] as? String == "RATE_LIMITED" })
                 || status == 429 {
                 return .rateLimited(resetAt: nil)
             }

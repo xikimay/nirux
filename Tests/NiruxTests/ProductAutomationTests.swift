@@ -36,7 +36,7 @@ final class ProductAutomationTests: XCTestCase {
                 try current.settle(register.items[8].id, [.init(number: 9, url: "https://github.com/example/mac/pull/9", state: .open,
                                                                head: b, tests: [.init("Mac tests", .pending)])], at: now)
             }
-            shell.mergeWaitLookUp = { _ in .success(nil) }
+            shell.productLookup = { _ in .success(nil) }
             shell.productCheck = { _, _ in nil }
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
@@ -201,7 +201,7 @@ final class ProductAutomationTests: XCTestCase {
             XCTAssertEqual(try elsewhere.load().items.last?.sessions, [])
             XCTAssertNil(shell.productRegister)
             shell.sideEffects.appIsActive = { true }
-            shell.mergeWaitLookUp = { url in .success(.init(number: 42, state: .open, url: url, head: sha)) }
+            shell.productLookup = { url in .success(.init(number: 42, state: .open, url: url, head: sha)) }
             shell.productCheck = { url, head in head == sha ? [.init("Tests", url == mac ? .failed : .skipped)] : nil }
             @MainActor func refresh() throws -> ProductTask {
                 shell.refreshProductEvidence(at: max(Date(), shell.nextProductRead))
@@ -211,7 +211,7 @@ final class ProductAutomationTests: XCTestCase {
             let failed = try refresh()
             XCTAssertEqual(failed.sessions.count, 2)
             XCTAssertEqual(failed.pullRequests.flatMap(\.tests).map(\.result), [.failed, .skipped])
-            shell.mergeWaitLookUp = { url in .success(.init(number: 42, state: .merged, url: url, head: url == mac ? next : sha)) }
+            shell.productLookup = { url in .success(.init(number: 42, state: .merged, url: url, head: url == mac ? next : sha)) }
             shell.productCheck = { url, head in head == (url == mac ? next : sha) ? [.init("Tests", .passed)] : nil }
             let cache = URL(fileURLWithPath: harness.root).appendingPathComponent("changelog.json")
             let data = try JSONEncoder().encode(Changelog(entries: [

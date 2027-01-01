@@ -153,7 +153,11 @@ struct MergeWait: Codable, Equatable, Sendable {
             if failure.message.lowercased().contains("could not resolve to a pullrequest") { return .success(nil) }
             return .failure(LookUpFailure(reason: failure.message))
         }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        return parseLookUp(try? JSONSerialization.jsonObject(with: data))
+    }
+
+    static func parseLookUp(_ object: Any?) -> Result<LookedUp?, LookUpFailure> {
+        guard let json = object as? [String: Any],
               let number = json["number"] as? Int, let state = json["state"] as? String, let url = json["url"] as? String
         else { return .failure(LookUpFailure(reason: "gh gave an answer Nirux couldn't read")) }
         let mergedAt = (json["mergedAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) }

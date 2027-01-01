@@ -31,6 +31,8 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
     public private(set) var suggestions: [ProductRegister.Session] = []
     public private(set) var sessions: [ProductRegister.Session] = []
     public private(set) var pullRequests: [PullRequest] = []
+    /// Polling progress is saved alongside the journal. An unchanged answer adds no event.
+    public internal(set) var mergedCheckDates: [String: Date] = [:]
     public private(set) var delivery: ProductRegister.Delivery?
     public private(set) var isDropped = false
     /// The Linear issue its link names, once Nirux read it there.
@@ -232,10 +234,13 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
                     guard !original.contains(pull.url) else { return false }
                     return pull.sources.isEmpty ? kept.isEmpty : pull.sources.isDisjoint(with: kept)
                 }
+                let retained = Set(pullRequests.map(\.url))
+                mergedCheckDates = mergedCheckDates.filter { retained.contains($0.key) }
                 verdicts = pullRequests == previous.pulls ? previous.verdicts : [:]
             }
         case .revision(let url, let sha, let checks):
             if let index = pullRequests.firstIndex(where: { $0.url == url }) {
+                if pullRequests[index].head != sha { mergedCheckDates[url] = nil }
                 pullRequests[index].head = sha
                 pullRequests[index].tests = checks
             }
@@ -296,7 +301,7 @@ extension ProductTask.Change {
 
 extension ProductTask: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, number, events
+        case id, number, events, mergedCheckDates
     }
 
     public init(from decoder: Decoder) throws {
@@ -306,6 +311,7 @@ extension ProductTask: Codable {
             throw DecodingError.dataCorruptedError(forKey: .events, in: container, debugDescription: "A journal starts with its creation.")
         }
         self.init(id: try container.decode(UUID.self, forKey: .id), number: try container.decode(Int.self, forKey: .number), events: events)
+        mergedCheckDates = try container.decodeIfPresent([String: Date].self, forKey: .mergedCheckDates) ?? [:]
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -313,6 +319,7 @@ extension ProductTask: Codable {
         try container.encode(id, forKey: .id)
         try container.encode(number, forKey: .number)
         try container.encode(events, forKey: .events)
+        if !mergedCheckDates.isEmpty { try container.encode(mergedCheckDates, forKey: .mergedCheckDates) }
     }
 }
 

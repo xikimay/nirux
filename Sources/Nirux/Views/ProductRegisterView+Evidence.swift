@@ -70,7 +70,7 @@ extension ProductRegisterView {
         let tasks = register.items.filter { !$0.isClosed }
         let snapshot = observations
         lookUps.next = .distantFuture
-        shell.readProductEvidence(tasks, snapshot: snapshot) { [weak self] news in
+        shell.readProductEvidence(tasks, snapshot: snapshot, at: date) { [weak self] news in
             guard let self, self.shell?.productRegister === self else { return }
             lookUps.next = Date().addingTimeInterval(LookUps.interval)
             notePullRequests(news: news)
