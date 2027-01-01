@@ -752,10 +752,12 @@ final class SidebarTaskRowTests: XCTestCase {
 
     /// Put aside, a question leaves the row, its menu and its count; the open row keeps a grey line to answer it from.
     func testADismissedQuestionStaysOnTheOpenRowAlone() {
-        func row(isActive: Bool, reason: AgentAttentionReason? = .turnFinished, handOff: SidebarMissionQuestion.HandOff? = nil) -> WorkspaceInfo {
+        func row(
+            isActive: Bool, reason: AgentAttentionReason? = .turnFinished, handOff: SidebarMissionQuestion.HandOff? = nil, hasMovedOn: Bool = false
+        ) -> WorkspaceInfo {
             var child = column(1, .needsAttention, reason: reason)
             child.missionQuestion = SidebarMissionQuestion(
-                questionID: "q", parentTitle: "Lead", text: "Which format?", handOff: handOff, isDismissed: handOff == nil
+                questionID: "q", parentTitle: "Lead", text: "Which format?", handOff: handOff, isDismissed: handOff == nil, hasMovedOn: hasMovedOn
             )
             return workspace([child], isActive: isActive)
         }
@@ -766,6 +768,8 @@ final class SidebarTaskRowTests: XCTestCase {
             XCTAssertEqual(row(isActive: isActive).rowSummary.mark, .idle)
             XCTAssertEqual(lines(row(isActive: isActive)).contains("Dismissed · Which format?"), isActive)
         }
+        XCTAssertNil(row(isActive: false).columns[0].attention)
+        XCTAssertEqual(row(isActive: false, hasMovedOn: true).columns[0].attention, .finished, "a turn ended since")
         XCTAssertEqual(row(isActive: false, reason: .askedInReply("Merge it?")).rowSummary.mark, .needsYou, "another question")
     }
 

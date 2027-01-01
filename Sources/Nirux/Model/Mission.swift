@@ -93,10 +93,9 @@ struct Mission: Codable, Equatable {
     }
 
     var waitingQuestion: MissionEvent? {
-        waitingQuestions.min { $0.isAsked(before: $1) }
+        guard status == .active else { return nil }
+        return events.lazy.filter(isWaiting).min { $0.isAsked(before: $1) }
     }
-
-    var waitingQuestions: [MissionEvent] { status == .active ? events.filter(isWaiting) : [] }
 
     func isWaiting(_ question: MissionEvent) -> Bool {
         question.kind == .question && question.parentConsumedAt == nil

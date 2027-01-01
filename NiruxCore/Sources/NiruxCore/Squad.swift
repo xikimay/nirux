@@ -119,11 +119,11 @@ public struct Squad: Codable, Equatable, Sendable {
     /// Nothing goes until the user says something, or Go On.
     public var isHeld: Bool { isPaused || hasTalkedLong }
 
-    /// The question to the user that waits for its answer: one at a time.
+    /// The question to the user that waits for its answer: one at a time. Put aside, only words to its asker answer it.
     public var openQuestion: Message? {
         guard let asked = messages.last(where: { $0.to == .user }), asked.number > answeredElsewhere,
               case .member(let name) = asked.from, member(named: name)?.hasLeft == false,
-              !messages.contains(where: { $0.number > asked.number && $0.from == .user && ($0.to == asked.from || $0.to == .everyone) })
+              !messages.contains(where: { $0.number > asked.number && $0.from == .user && ($0.to == asked.from || ($0.to == .everyone && asked.number != dismissedQuestion)) })
         else { return nil }
         return asked
     }
@@ -137,11 +137,8 @@ public struct Squad: Codable, Equatable, Sendable {
         return isQuestionDismissed ? goOn ?? question : question ?? goOn
     }
 
-    /// Who the user's words go to when they name nobody: the one whose question waits for them, else everyone.
-    public var listener: Party {
-        guard let wait = waitForUser, wait.isQuestion else { return .everyone }
-        return wait.message.from
-    }
+    /// Who the user's words go to when they name nobody: the one who asks them something, else everyone.
+    public var listener: Party { isQuestionDismissed ? .everyone : openQuestion?.from ?? .everyone }
 
     /// The user puts `waitForUser` aside, unanswered: after a long talk, the squad stays on pause.
     public mutating func dismissWait() {
@@ -262,8 +259,11 @@ public struct Squad: Codable, Equatable, Sendable {
             return room >= 0
         }.map(\.number))
         let left = unread.count - kept.count
+        // "Yes" to everyone could read as the yes it asked for.
+        let isUnanswered = isQuestionDismissed && openQuestion?.from == .member(member.name) && unread.contains { $0.from == .user }
         return (["[Nirux Squad] “\(shares)”"] + (left > 0 ? ["(\(left) earlier messages left out)"] : [])
-            + unread.filter { kept.contains($0.number) }.map { line($0, for: member) }).joined(separator: "\n")
+            + unread.filter { kept.contains($0.number) }.map { line($0, for: member) }
+            + (isUnanswered ? ["(Your question to the user still waits: none of this answers it.)"] : [])).joined(separator: "\n")
     }
 
     /// An agent's words are quoted, on one line, and can't close their quotes: they never read as the user's or as Nirux's.

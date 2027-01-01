@@ -164,9 +164,11 @@ final class SquadFlowTests: XCTestCase {
 
             XCTAssertFalse(try say("Which currency?", to: "user", from: "Critic", in: squad, harness).isError)
             XCTAssertTrue(try asks(), "a new question asks")
+            let currency = try XCTUnwrap(shell.squadQuestion(in: squad)?.question.questionID)
             try dismiss()
             for _ in 0..<Squad.longestTalk { XCTAssertFalse(try say("Look.", to: "Critic", from: "Maker", in: squad, harness).isError) }
             XCTAssertTrue(try asks(), "may they go on?")
+            XCTAssertNotNil(shell.squadWait(currency), "a reply to it still goes")
             try dismiss()
             XCTAssertFalse(try asks())
             XCTAssertEqual(squad.squad?.isPaused, true)
@@ -179,6 +181,11 @@ final class SquadFlowTests: XCTestCase {
             }
             try XCTUnwrap(UIFlowHarness.button(titled: "Go On", in: thread)).performClick(nil)
             XCTAssertEqual(squad.squad?.isHeld, false)
+            try XCTUnwrap(UIFlowHarness.button(titled: "Reply", in: thread)).performClick(nil)
+            XCTAssertEqual(thread.field.stringValue, "@Critic ")
+            XCTAssertEqual(shell.answerSquad(currency, reply: "Euros."), true)
+            XCTAssertEqual(squad.squad?.messages.last?.to, .member("Critic"))
+            XCTAssertNil(squad.squad?.openQuestion)
 
             shell.focusWorkspace(id: lead.workspace.id)
             XCTAssertFalse(try say("Ship it?", to: "user", from: "Maker", in: squad, harness).isError)

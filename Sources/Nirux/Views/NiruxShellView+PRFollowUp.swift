@@ -303,7 +303,7 @@ extension NiruxShellView {
         if case .waitsOnUser? = pty?.agentHold { waitsOnUser = true }
         let missions = MissionStore.shared
         let missionWaits = column.agentUUID.map {
-            missions.waitingQuestion(childWorkspaceID: workspace.id, childAgentUUID: $0) != nil
+            missions.isAsking(childWorkspaceID: workspace.id, childAgentUUID: $0)
         } == true || missions.pendingPromptDeliveries(now: now).contains { missionRecipient(of: $0) === column }
         return PRFollowUp.AgentState(
             refusal: pty.map { $0.missionPromptRefusal(runningSince: now, snapshot: snapshot) } ?? .noClaude,

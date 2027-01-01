@@ -13,6 +13,13 @@ enum SidebarDismissal: Hashable {
     case followUpStop(workspaceID: String, words: String)
     /// The Lead runs with older options.
     case leadOptions(workspaceID: String)
+
+    var isQuestion: Bool {
+        switch self {
+        case .turnQuestion, .missionQuestion, .restingQuestion: true
+        case .followUpStop, .leadOptions: false
+        }
+    }
 }
 
 @MainActor

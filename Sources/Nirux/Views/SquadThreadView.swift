@@ -189,9 +189,17 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
 
     @objc private func pauseOrGoOn() { squad.isHeld ? onGoOn() : onPause() }
     @objc private func goOn() { onGoOn() }
-    @objc private func sayYes() { _ = onSay("Yes.") }
-    @objc private func sayNo() { _ = onSay("Not yet.") }
-    @objc private func reply() { window?.makeFirstResponder(field) }
+    @objc private func sayYes() { _ = onSay(toAsker("Yes.")) }
+    @objc private func sayNo() { _ = onSay(toAsker("Not yet.")) }
+    @objc private func reply() {
+        if squad.isQuestionDismissed, field.stringValue.isEmpty { field.stringValue = toAsker("") }
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.moveToEndOfDocument(nil)
+    }
+
+    /// A question put aside takes only words to its asker as its answer.
+    private func toAsker(_ text: String) -> String { squad.openQuestion.map { "@\(squad.name($0.from)) \(text)" } ?? text }
+
     @objc private func showEarlier() {
         listed = .max
         show()

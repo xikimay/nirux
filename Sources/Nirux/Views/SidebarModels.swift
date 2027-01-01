@@ -257,6 +257,8 @@ struct SidebarMissionQuestion: Hashable {
     var isAnswered = false
     /// The user put it aside unanswered: it waits on nobody in particular (`handOff` is nil), and they can still answer it.
     var isDismissed = false
+    /// Its child ended a turn since the user put it aside.
+    var hasMovedOn = false
     /// When the child asked (epoch seconds): its place in ⌘J's queue and
     /// the inbox once handed to the user.
     var askedAt: TimeInterval = 0
@@ -267,7 +269,7 @@ struct SidebarMissionQuestion: Hashable {
 
     /// Its child ended its turn to wait for this one's answer, which is no news of its own. Once put aside, a question the turn ends on is another.
     func silences(_ reason: AgentAttentionReason) -> Bool {
-        guard handOff == nil, reason.isTurnEnd else { return false }
+        guard handOff == nil, reason.isTurnEnd, !hasMovedOn else { return false }
         return !isDismissed || reason == .turnFinished
     }
 

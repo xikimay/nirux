@@ -67,6 +67,10 @@ final class DismissFlowTests: XCTestCase {
             XCTAssertTrue(again.isError)
             XCTAssertTrue(again.text.contains("already put “Export CSV”’s question aside"), again.text)
 
+            XCTAssertEqual(try info(of: task, in: harness).columns.first?.missionQuestion?.hasMovedOn, false)
+            try column.takeTurn([.stop])
+            XCTAssertEqual(try info(of: task, in: harness).columns.first?.missionQuestion?.hasMovedOn, true)
+
             XCTAssertTrue(store.load(), "a relaunch reads the ledger again")
             XCTAssertNil(try waitingQuestion())
 

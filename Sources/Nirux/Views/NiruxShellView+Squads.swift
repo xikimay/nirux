@@ -292,7 +292,7 @@ extension NiruxShellView {
         else { return nil }
         let isDismissed = asks && squad.isQuestionDismissed
         return (column, SidebarMissionQuestion(
-            questionID: "squad \(workspace.id) \(asks ? "asks" : "waits") \(last.number)", parentTitle: squad.shares,
+            questionID: Self.squadQuestionID(last, asks: asks, in: workspace), parentTitle: squad.shares,
             text: asks ? last.text : "\(Squad.longestTalk) messages without you: may they go on?",
             handOff: isDismissed ? nil : .squad(asks ? "\(name) asks for the squad." : "Your squad waits for you."),
             isDismissed: isDismissed, askedAt: last.at,
@@ -300,18 +300,33 @@ extension NiruxShellView {
         ))
     }
 
+    private static func squadQuestionID(_ message: Squad.Message, asks: Bool, in workspace: WorkspaceState) -> String {
+        "squad \(workspace.id) \(asks ? "asks" : "waits") \(message.number)"
+    }
+
+    /// The squad that waits on the user for `questionID`, shown or put aside, and who asks it; no asker for their word to go on.
+    func squadWait(_ questionID: String) -> (workspace: WorkspaceState, asker: String?)? {
+        for workspace in workspaces where !workspace.isClosing {
+            if let squad = workspace.squad, let asked = squad.openQuestion, Self.squadQuestionID(asked, asks: true, in: workspace) == questionID {
+                return (workspace, squad.name(asked.from))
+            }
+            if squadQuestion(in: workspace)?.question.questionID == questionID { return (workspace, nil) }
+        }
+        return nil
+    }
+
     /// The user's `reply` to a squad's question, nil for its recommendation; nil when `questionID` is no squad's.
     func answerSquad(_ questionID: String, reply: String?) -> Bool? {
         guard questionID.hasPrefix("squad ") else { return nil }
-        guard let workspace = workspaces.first(where: { squadQuestion(in: $0)?.question.questionID == questionID }) else {
+        guard let (workspace, asker) = squadWait(questionID) else {
             showToast("That question was already answered")
             return false
         }
-        if let reply = reply ?? (workspace.squad?.waitForUser?.isQuestion == true ? "Yes." : nil) {
-            return sayToSquad(reply, in: workspace)
+        guard let words = reply ?? asker.map({ _ in "Yes." }) else {
+            letSquadGoOn(workspace)
+            return true
         }
-        letSquadGoOn(workspace)
-        return true
+        return sayToSquad(asker.flatMap { words.hasPrefix("@") ? nil : "@\($0) \(words)" } ?? words, in: workspace)
     }
 
     func letSquadGoOn(_ workspace: WorkspaceState) {

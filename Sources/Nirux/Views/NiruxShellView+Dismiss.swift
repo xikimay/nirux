@@ -3,12 +3,12 @@ import Foundation
 // MARK: - Dismiss: what a row says needs the user, put aside unanswered
 
 extension NiruxShellView {
-    /// Dismiss on a card or in a row's menu. The user dealt with the row:
-    /// it leaves the catch-up card, and the turn end its workspace kept for
+    /// Dismiss on a card or in a row's menu. With its question put aside, the
+    /// row leaves the catch-up card, and the turn end its workspace kept for
     /// a user away is seen.
     func dismiss(_ dismissal: SidebarDismissal) {
         defer { updateSidebar() }
-        guard let workspace = putAside(dismissal), let index = workspaces.firstIndex(where: { $0 === workspace }) else { return }
+        guard let workspace = putAside(dismissal), dismissal.isQuestion, let index = workspaces.firstIndex(where: { $0 === workspace }) else { return }
         noteCatchUpTaskAnswered(workspaceIndex: index)
         if workspace.notification == .finished { workspace.notification = nil }
     }
@@ -62,16 +62,14 @@ extension NiruxShellView {
     /// the turn end kept for a user away is seen, as when one is dismissed
     /// from its row.
     func dismissQuestions(in workspace: WorkspaceState) {
+        let snapshot = ProcessSnapshot(), now = Date().timeIntervalSince1970
+        /// One put aside may uncover the next.
+        func nextMissionQuestion() -> String? {
+            let questions = missionQuestions(foreground: { $0.pty?.foregroundProcess(snapshot: snapshot) }, now: now)
+            return workspace.columns.lazy.compactMap { questions[ObjectIdentifier($0)] }.first { $0.handOff != nil }?.questionID
+        }
         var asked = workspace.columns.filter { $0.pty?.dismissAgentQuestion() == true }.count
-        // One put aside may uncover the next.
-        while let question = questionHandedToUser(in: workspace), putAsideMissionQuestion(question) != nil { asked += 1 }
+        while let question = nextMissionQuestion(), putAsideMissionQuestion(question) != nil { asked += 1 }
         if asked > 0, workspace.notification == .finished { workspace.notification = nil }
-    }
-
-    private func questionHandedToUser(in workspace: WorkspaceState) -> String? {
-        if let question = squadQuestion(in: workspace)?.question, question.handOff != nil { return question.questionID }
-        return MissionStore.shared.missions.lazy.filter { $0.childWorkspaceID == workspace.id }.flatMap(\.waitingQuestions).first {
-            $0.dismissedAt == nil && ($0.handedToUserBecause != nil || self.missionQuestionsHandedToUser[$0.id] != nil)
-        }?.id
     }
 }

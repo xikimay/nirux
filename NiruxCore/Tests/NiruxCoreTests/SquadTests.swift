@@ -172,11 +172,16 @@ struct SquadTests {
         var squad = shop()
         try squad.say("Put it online?", from: "m", to: "user", isYesNo: true, at: 1)
         squad.dismissWait()
-        #expect(squad.listener == .member("Maker"))
-        for _ in 0..<Squad.longestTalk { try squad.say("Look.", from: "c", to: "Maker", at: 2) }
+        for _ in 0..<Squad.longestTalk { try squad.say("Look.", from: "c", to: "Scout", at: 2) }
         #expect(squad.waitForUser?.isQuestion == false)
         squad.sayAsUser("Yes.", at: 3)
         #expect(squad.messages.last?.to == .everyone)
+        #expect(squad.openQuestion?.text == "Put it online?")
+        let told = mails(&squad)
+        #expect(told["m"]?.hasSuffix("the user → everyone: Yes.\n(Your question to the user still waits: none of this answers it.)") == true)
+        #expect(told["s"]?.hasSuffix("the user → everyone: Yes.") == true)
+        squad.sayAsUser("@Maker Yes.", at: 4)
+        #expect(squad.openQuestion == nil)
     }
 
     @Test func aLongTalkPutAsideStaysOnPause() throws {

@@ -406,8 +406,10 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertFalse(offersRelaunch())
             shell.setClaudeSafety(.sandbox, on: true, spaceID: lead.space)
             XCTAssertTrue(offersRelaunch())
+            lead.workspace.notification = .finished
             harness.perform([SidebarView.dismissRelaunchTitle], in: try menu())
             XCTAssertFalse(offersRelaunch())
+            XCTAssertEqual(lead.workspace.notification, .finished, "its result is still unread")
             XCTAssertNil(try menu().item(withTitle: SidebarView.dismissRelaunchTitle))
             XCTAssertNotNil(try menu().item(withTitle: "Relaunch with New Options…"))
             shell.changeSpaceDefaults(spaceID: lead.space) { $0.claudeLaunchMode = .manual }

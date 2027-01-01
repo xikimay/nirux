@@ -159,6 +159,7 @@ extension NiruxShellView {
             result[ObjectIdentifier(column)] = SidebarMissionQuestion(
                 questionID: question.id, parentTitle: parentTitle, text: question.message,
                 handOff: question.dismissedAt == nil ? handOff : nil, isDismissed: question.dismissedAt != nil,
+                hasMovedOn: question.dismissedAt.map { column.pty?.agentLastTurnEndedAt ?? 0 > $0 } ?? false,
                 askedAt: question.timestamp, kind: question.questionKind, recommendation: question.recommendation
             )
         }
@@ -270,7 +271,8 @@ extension NiruxShellView {
             return
         }
         // A newer question may have taken the row of one the user put aside.
-        guard !questions.values.contains(where: { $0.questionID == shown && !$0.isAnswered }), !MissionStore.shared.isWaiting(onQuestion: shown)
+        guard !questions.values.contains(where: { $0.questionID == shown && !$0.isAnswered }),
+              !MissionStore.shared.isWaiting(onQuestion: shown), squadWait(shown) == nil
         else { return }
         popover.close()
         missionReplyPopover = nil
@@ -341,7 +343,7 @@ extension NiruxShellView {
 
     func replyToThreadQuestion(_ id: String, in workspaceID: String, text: String) -> TaskThreadContentView.ReplyResult {
         if let isAnswered = answerSquad(id, reply: text) {
-            let isOpen = workspaces.contains { squadQuestion(in: $0)?.question.questionID == id }
+            let isOpen = squadWait(id) != nil
             return isAnswered ? .sent : isOpen ? .retry : .noLongerOpen
         }
         let store = MissionStore.shared
