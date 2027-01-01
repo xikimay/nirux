@@ -637,7 +637,10 @@ extension NiruxShellView {
         // What the card's reading refused may be ready since.
         let wanted = leadsToGo(shown, in: controller).union(tasksToGo(shown, in: controller)), asked = Self.versions(ask.lines).map(\.number)
         if let last = mergeAsks.triedByRights[ask.id], last.numbers == wanted, last.rights == rights, now - last.at < TaskQueueHold.retry { return false }
-        let mayStart = { [self] in startsByItself(controller, by: sparingRight(inSpace: key.projectID)) }
+        // A list the user made waits for their own click.
+        let mayStart = { [self] in
+            (controller.takesAdditions || controller.nextList.isLeads) && startsByItself(controller, by: sparingRight(inSpace: key.projectID))
+        }
         guard !wanted.isEmpty, mayStart() else { return false }
         // Another Nirux may have run this queue since.
         controller.refreshSavedForLead()

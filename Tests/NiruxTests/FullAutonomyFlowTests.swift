@@ -145,6 +145,21 @@ final class FullAutonomyFlowTests: MergeQueueBoardTestCase {
         }
     }
 
+    /// It holds the card's very pull requests, of which #14 alone may go.
+    @MainActor
+    func testTheUsersOwnListStays() throws {
+        try withTwoWaiting { trains, _ in
+            for number in [12, 14] { trains.queue.addToSelection(number, repository: MQ.widgets) }
+            XCTAssertFalse(trains.queue.nextList.isLeads)
+            trains.allow()
+            trains.shell.followAsks()
+            waitUntil("nothing is read") { trains.shell.pendingQueuePreflights.isEmpty }
+            XCTAssertFalse(trains.queue.isRunning)
+            XCTAssertEqual(trains.queue.selection, [12, 14])
+            XCTAssertEqual(waiting(in: trains.shell), ["#12", "#14"])
+        }
+    }
+
     /// GitHub still worked out whether #14 merges when its card opened.
     @MainActor
     func testWhatIsReadySinceGoes() throws {
