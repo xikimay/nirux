@@ -32,6 +32,12 @@ struct AutonomyPhrasesTests {
         "full autonomy to merge", "full autonomie pour fusionner", "full autonomy to merge what is ready", "full autonomy to merge what waits", "finish it, then you do it all in full autonomy",
         "once the lamp page is done you may carry on in full autonomy with the rest of the list", "how about full autonomy tonight",
         "full autonomy, merge it all but keep me posted", "full autonomy to merge I'll be back at nine", "t'as qu'à finir la lampe en full autonomie et merger",
+        "work non-stop in full autonomy", "continue sans pause en autonomie complète", "arbeite ohne Pause in voller Autonomie",
+        "trabaja sin parar en autonomía total", "lavora senza sosta in piena autonomia", "no problem full autonomy",
+        "I'm not here tonight so you have full autonomy", "I'm not here tonight full autonomy", "I won't be around, full autonomy",
+        "je suis pas là ce soir donc full autonomie", "pas de souci full autonomie", "finish what is not done in full autonomy",
+        "full autonomy to merge while I'm not here", "full autonomy to merge if nothing is red", "full autonomy to merge I'll go to bed now",
+        "full autonomie pour merger je suis pas là ce soir", "full autonomy to merge everything that waits",
         // One too many costs a click.
         "add a full autonomy card", "the full autonomy card is broken", "full autonomy isn't on", "the battery has full autonomy of 9 hours",
     ])
@@ -46,7 +52,11 @@ struct AutonomyPhrasesTests {
         "keep going, not in full autonomy", "do nothing in full autonomy", "trabaja nunca con total autonomía",
         "no tienes autonomía total", "no trabajes en autonomía total", "keine volle Autonomie",
         "du hast nicht volle Autonomie", "non hai piena autonomia", "não tem autonomia total",
+        "no te doy autonomía total", "non ti do piena autonomia", "non voglio che lavori in piena autonomia", "there is no need for full autonomy",
+        "I haven't given you full autonomy", "I didn't say full autonomy", "I don't want you in full autonomy", "you mustn't go full autonomy",
         // It keeps a merge.
+        "full autonomy, I'll be merging the PRs", "full autonomy, I'll be the one to merge #12", "full autonomy, #12 is the one that waits",
+        "full autonomy to merge except #12", "full autonomy, #12 isn't ready so leave it", "full autonomy if you don't merge",
         "full autonomy, but #12 waits", "full autonomy, I'll merge #12", "full autonomy, but don't merge",
         "full autonomy and don't merge anything", "full autonomy except merges", "full autonomy, leave #12 alone",
         "full autonomy to merge everything but #12", "full autonomy, merge all but the lamp page", "full autonomie pour merger sauf la #12",

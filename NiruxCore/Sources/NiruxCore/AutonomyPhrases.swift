@@ -8,14 +8,17 @@ enum AutonomyPhrases {
         guard let first = message.first, !notWords.contains(first) else { return false }
         let clauses = sentences(of: message).filter { $0.last != "?" }.flatMap(clauses)
         guard let given = clauses.firstIndex(where: gives) else { return false }
-        return !clauses.contains { matches(aboutMerges, $0) && matches(keeping, $0) } && !clauses[given...].contains { matches(takenBack, $0) }
+        let parts = clauses.enumerated().flatMap { $0.offset == given ? pieces(of: $0.element, at: links) : [$0.element] }
+        return !parts.contains { matches(aboutMerges, $0) && matches(keeping, $0) } && !clauses[given...].contains { matches(takenBack, $0) }
     }
 
     private static func gives(_ clause: String) -> Bool {
-        let words = clause.split(separator: " ")
-        return !matches(asking, clause) && zip(words, words.dropFirst()).enumerated().contains { index, pair in
-            (isFull(pair.0) && isAutonomy(pair.1) || isAutonomy(pair.0) && isFull(pair.1))
-                && !matches(negated, words[..<index].joined(separator: " "))
+        !matches(asking, clause) && pieces(of: clause, at: links).contains { piece in
+            let words = piece.split(separator: " ")
+            return zip(words, words.dropFirst()).enumerated().contains { index, pair in
+                (isFull(pair.0) && isAutonomy(pair.1) || isAutonomy(pair.0) && isFull(pair.1))
+                    && !matches(negated, words[..<index].joined(separator: " "))
+            }
         }
     }
 
@@ -39,7 +42,9 @@ enum AutonomyPhrases {
 
     private static func sentences(of message: String) -> [String] {
         let folded = message.replacingOccurrences(of: "’", with: "'").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .replacingOccurrences(of: #"\b(all|everything|anything) but (?=for |#|th(?:e|at|is|ose)\b)"#, with: "$1 except ", options: .regularExpression)
+            .replacingOccurrences(
+                of: #"\b(all|everything|anything) but (?=for |#|th(?:e|at|is|ose)\b)"#, with: "$1 except ", options: .regularExpression
+            )
         let text = [quotes, unasked].reduce(folded) {
             $1.stringByReplacingMatches(in: $0, range: NSRange($0.startIndex..., in: $0), withTemplate: " ")
         }
@@ -53,11 +58,15 @@ enum AutonomyPhrases {
     }
 
     private static func clauses(of sentence: String) -> [String] {
-        separator.stringByReplacingMatches(in: sentence, range: NSRange(sentence.startIndex..., in: sentence), withTemplate: "\n")
-            .split(separator: "\n").map { clause in
-                clause.replacingOccurrences(of: #"\b([djlmn])'"#, with: "$1 ", options: .regularExpression).replacingOccurrences(of: "'", with: "")
-                    .split { !$0.isLetter && !$0.isNumber && $0 != "#" }.joined(separator: " ")
-            }
+        pieces(of: sentence, at: separator).map { clause in
+            clause.replacingOccurrences(of: #"\b([djlmn])'"#, with: "$1 ", options: .regularExpression).replacingOccurrences(of: "'", with: "")
+                .split { !$0.isLetter && !$0.isNumber && $0 != "#" }.joined(separator: " ")
+        }
+    }
+
+    private static func pieces(of text: String, at pattern: NSRegularExpression) -> [String] {
+        pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
+            .split(separator: "\n").map(String.init)
     }
 
     private static func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool {
@@ -90,11 +99,17 @@ enum AutonomyPhrases {
     /// "autonome", "autonomo" and "autonom" are near enough.
     private static let autonomy = ["autonomy", "autonomie", "autonomia", "autonomous", "autonomously"]
 
-    /// What stands before: a verb's negation anywhere ("arbeite nicht in voller Autonomie", but not "avance pas à pas en
-    /// autonomie totale"), or a "no" or a "without" of its own.
-    private static let negated = compiled(#"\b(?:not|never|nothing|(?:do|does|is|are|ca|wo|should|would|could)nt|cannot|nunca|jamas|nada|niente|nao"#
-        + #"|(?<!\ba )pas(?! a pas)|jamais|rien|aucune?|nicht|nie|niemals|nichts|kein\w*)\b"#
-        + #"|\b(?:no|non|without|sans|sin|ohne|senza|sem)(?: \w+)?(?: (?:the|in|en|em|con|com|l|la))?$"#)
+    /// Where the words' own part of a sentence ends: "I'm not here tonight so you have full autonomy" refuses nothing, nor
+    /// does "full autonomy to merge while I'm not here".
+    private static let links = compiled(#"\b(?:so|because|since|while|if|when|donc|alors|car|parce que|si|quand|tant que|pendant que"#
+        + #"|asi que|entonces|porque|mientras|cuando|also|weil|wenn|solange|wahrend|denn|quindi|perche|se|mentre|quando|entao|enquanto)\b"#
+        + #"|\b(?=(?:i|im|ill|ive|je|jsuis|ich|yo|io|eu)\b)"#)
+    /// Before the words, a negation of theirs: not that of "not here", "non-stop" or "pas à pas".
+    private static let negated = compiled(#"\b(?:(?:not|nicht|cannot|(?:do|does|is|are|ca|wo|should|would|could|must|need|ai)nt)"#
+        + #"(?! (?:be )?(?:here|around|home|done|finished|ready|da|fertig)\b)|(?:have|did)nt (?:giv\w+|got|get|sa(?:y|id))|never|nothing"#
+        + #"|(?<!\ba )pas(?! (?:a pas|la|dispo|fini\w*|fait\w*|prete?s?|de (?:soucis?|problemes?))\b)|jamais|rien|aucune?|nie|niemals|nichts|kein\w*"#
+        + #"|nunca|jamas|nada|niente|nao|no (?:te|tienes|estas|quiero|trabaj\w*|hay|puedes)|non (?:ti|hai|sei|voglio|lavor\w*|puoi))\b"#
+        + #"|\b(?:no|non|without|sans|sin|ohne|senza|sem)(?: (?:any|the|need for|giving you|l|la|in|en|con))?$"#)
     /// A question typed without its mark.
     private static let asking = compiled("^(?:what (?:is|does)|whats|why|how (?:is|do|does)|is|does|are (?:you|we)|do (?:you|we)|should (?:i|we)"
         + "|pourquoi|quest ce|cest quoi|est ce|es tu|as tu)\\b")
@@ -103,8 +118,8 @@ enum AutonomyPhrases {
         + "|todavia no|aun no|nein(?: danke)?|noch nicht|nicht jetzt|non ancora|nao|ainda nao)$")
     private static let aboutMerges = compiled(#"#\d|\b(?:merg\w*|land(?:ing)?|queue|ship|prs?|pull requests?|fus[io]\w*|mergen|gemergt|mescl\w*)\b"#)
     private static let keeping = compiled(#"\b(?:"# + [
-        "not|dont|never|no|nothing|none|without|cant|cannot|wont|shouldnt|stop|(?<!\\b(?:what|that|which|everything|all) )waits?|hold|leave|ask me|myself"
-            + "|ill(?! be\\b)|except|unless|apart from",
+        "not|dont|never|no|nothing|none|without|cant|cannot|wont|shouldnt|stop|(?<!\\b(?:what|(?:everything|all) that) )waits?|hold|leave|ask me|myself|ill"
+            + "|except|unless|apart from",
         "pas|jamais|rien|aucune?|sans|arrete|attends|laisse|demande|moi meme|sauf|hormis|excepte",
         "nada|ningun[ao]?|nunca|jamas|sin|espera|deja|preguntame|salvo|excepto|menos",
         "nicht|nie|nichts|keine?n?|ohne|warte|lass|frag|ausser",
