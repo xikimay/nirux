@@ -97,8 +97,8 @@ extension AgentStatusMachine {
     /// `foreground`: the column's interactive `claude`, already running at
     /// `time`, whose turn is over and didn't fail (a usage limit would fail
     /// every message typed, one after the other), with no dialog listed and
-    /// no draft (`hasDraft`: text typed by Nirux that Claude has not
-    /// submitted yet too), and no turn end waiting for its verdict
+    /// no draft (including text typed by Nirux that Claude has not
+    /// submitted yet), and no turn end waiting for its verdict
     /// (`awaitsAnyVerdict`). One that took no prompt since it started also
     /// needs its REPL to say it sits idle at its prompt (`showsIdlePrompt`,
     /// see `sitsAtFirstPrompt`), or the user who saw it to say so
@@ -115,25 +115,28 @@ extension AgentStatusMachine {
     /// child's (`agyPromptRefusal`).
     func promptRefusal(
         foreground: ForegroundProcess?, runningSince time: TimeInterval, seenByUser: Bool = false,
-        agent: CodingAgent = .claude, showsIdlePrompt: (ProcessInstance) -> Bool = { _ in false }
+        agent: CodingAgent = .claude, emptyBox: Bool = false, showsIdlePrompt: (ProcessInstance) -> Bool = { _ in false }
     ) -> AgentPromptRefusal? {
-        if agent == .agy { return agyPromptRefusal(foreground, runningSince: time) }
+        if agent == .agy {
+            let refusal = agyPromptRefusal(foreground, runningSince: time)
+            return emptyBox && refusal == .draft ? nil : refusal
+        }
         guard agent == .claude, let foreground, foreground.interactiveAgent == .claude else { return .noClaude }
         guard foreground.instance.startedAt <= time else { return .restarted }
         let startedAt = foreground.instance.startedAt
         guard prompt(since: startedAt) != nil else {
-            if sitsAtFirstPrompt(foreground.instance, seenByUser: seenByUser, showsIdlePrompt: showsIdlePrompt) { return nil }
+            if sitsAtFirstPrompt(foreground.instance, seenByUser: seenByUser, emptyBox: emptyBox, showsIdlePrompt: showsIdlePrompt) { return nil }
             // Typed since it started, when its hooks would have said a prompt
             // went in: not a screen of its own, unless the user's word passed
             // those keys.
-            let typed = reportsHooks(since: startedAt) && lastDraftInputAt >= startedAt + 1
+            let typed = !emptyBox && reportsHooks(since: startedAt) && lastNonControlDraftAt >= startedAt + 1
                 && !keysLeftNoText(since: foreground.instance, seenByUser: seenByUser)
             return typed ? .draft : .noPromptYet
         }
         if hookWorking || turnStartedAt != nil { return .working }
         if !pendingDialogs.isEmpty { return .dialog }
         if turnFailure != nil { return .failedTurn }
-        if hasDraft { return .draft }
+        if !emptyBox && lastNonControlDraftAt > (boxEmptiedAt ?? 0) { return .draft }
         if awaitsAnyVerdict { return .verdict }
         return nil
     }
@@ -182,8 +185,8 @@ extension AgentStatusMachine {
     /// The key that may have left a draft in `agy`'s prompt: one since its
     /// turn began, or, before its first, any since its terminal started.
     func agyDraft(_ agy: ForegroundProcess) -> TimeInterval? {
-        if let turn = agyTurn, turn.process == agy.instance { return lastDraftInputAt > turn.startedAt ? lastDraftInputAt : nil }
-        return lastDraftInputAt > 0 ? lastDraftInputAt : nil
+        if let turn = agyTurn, turn.process == agy.instance { return lastNonControlDraftAt > turn.startedAt ? lastNonControlDraftAt : nil }
+        return lastNonControlDraftAt > 0 ? lastNonControlDraftAt : nil
     }
 
     /// Whether `process`, a `claude` that took no prompt since it started,
@@ -192,8 +195,8 @@ extension AgentStatusMachine {
     /// (a resume's offer to resume from a summary, a quota warning, a newer
     /// model, a startup offer), where typed text and Enter would pick an
     /// option. So: its hooks report (without them, no prompt would ever say
-    /// that a message typed went in), nothing at work or listed, no key or
-    /// recalled prompt since the terminal started (keys typed before a REPL
+    /// that a message typed went in), nothing at work or listed, a visibly
+    /// empty box or no possible draft since startup (keys typed before a REPL
     /// mounts are seeded into its prompt, those typed while its shell still
     /// loads too;
     /// others open its agents or transcript views; one started by hand
@@ -202,11 +205,11 @@ extension AgentStatusMachine {
     /// user, who saw its screen, says it sits at its prompt (see
     /// `keysLeftNoText`).
     func sitsAtFirstPrompt(
-        _ process: ProcessInstance, seenByUser: Bool = false, showsIdlePrompt: (ProcessInstance) -> Bool
+        _ process: ProcessInstance, seenByUser: Bool = false, emptyBox: Bool = false, showsIdlePrompt: (ProcessInstance) -> Bool
     ) -> Bool {
         reportsHooks(since: process.startedAt)
             && !hookWorking && turnStartedAt == nil && pendingDialogs.isEmpty && turnFailure == nil && !awaitsAnyVerdict
-            && keysLeftNoText(since: process, seenByUser: seenByUser) && showsIdlePrompt(process)
+            && (emptyBox || keysLeftNoText(since: process, seenByUser: seenByUser)) && showsIdlePrompt(process)
     }
 
     /// Whether no key may have left text in the prompt of `process`: none

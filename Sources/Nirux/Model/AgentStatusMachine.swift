@@ -281,6 +281,9 @@ struct AgentStatusMachine {
     /// The same, typed while no dialog was believed open: text that may sit
     /// in the agent's prompt as a draft.
     private(set) var lastDraftInputAt: TimeInterval = 0
+    /// A control byte alone can open a view (so quick answers still wait),
+    /// but isn't evidence of a Mission draft. It can't erase earlier text.
+    private(set) var lastNonControlDraftAt: TimeInterval = 0
     private(set) var usedCloudShortcutThisTurn = false
     /// The last of those that may have left text (`mayLeaveText`): an Enter
     /// or a move after it takes nothing away (one may accept an `@file`
@@ -1368,9 +1371,7 @@ struct AgentStatusMachine {
     /// Nirux's Esc gave a prompt Claude hadn't answered back to its box: a
     /// draft until the next prompt goes in, which no message joins.
     mutating func notePromptGivenBack(now: TimeInterval) {
-        lastDraftInputAt = now
-        lastTextInputAt = now
-        lastDraftKind = "given back"
+        noteDraft(at: now, kind: "given back", mayLeaveText: true)
     }
 
     /// Claude showed no interrupt for Nirux's Esc in the turn of `promptAt`:
@@ -1495,9 +1496,7 @@ struct AgentStatusMachine {
     mutating func notePromptRecall(now: Date) {
         // Over a dialog that waits for keys, they move among its options.
         guard !openDialogs.contains(where: waitsForKeys) else { return }
-        lastDraftInputAt = now.timeIntervalSince1970
-        lastTextInputAt = now.timeIntervalSince1970
-        lastDraftKind = "wheel"
+        noteDraft(at: now.timeIntervalSince1970, kind: "wheel", mayLeaveText: true)
     }
 
     /// Up or Down arrows only: what ghostty turns a wheel scroll into on the
@@ -1603,11 +1602,19 @@ struct AgentStatusMachine {
         return !(keys.count == 3 && (last == 0x42 || last == 0x44))
     }
 
+    private static func isControlKey(_ keys: Data) -> Bool {
+        if keys.count == 1, let byte = keys.first {
+            return (byte < 0x20 && byte != 0x1B && byte != 0x0D) || byte == 0x7F
+        }
+        return extendedKey(keys)?.modifiers == 4
+    }
+
     /// What kind of key a write was, for the log: never its characters.
     static func keyKind(_ keys: Data?) -> String {
         guard let keys else { return "key" }
         if keys == enterKey { return "enter" }
         if isCancelKey(keys) { return "cancel" }
+        if isControlKey(keys) { return "control" }
         if keys.first == 0x1B {
             guard isOneKey(keys) else { return "paste" }
             switch keys.count == 2 ? nil : keys.last {
@@ -1618,7 +1625,6 @@ struct AgentStatusMachine {
             default: return "sequence"
             }
         }
-        if let byte = keys.first, keys.count == 1, byte < 0x20 || byte == 0x7F { return "control" }
         return isOneKey(keys) ? "text" : "paste"
     }
 
@@ -1667,12 +1673,17 @@ struct AgentStatusMachine {
             usedCloudShortcutThisTurn = true
         }
         if inFront == nil, !answersAgy, !sendsPaste, Self.mayLeaveDraft(keys, turnInFlight: promptTurnInFlight) {
-            lastDraftInputAt = time
-            lastDraftKind = Self.keyKind(keys)
-            if Self.mayLeaveText(keys) { lastTextInputAt = time }
+            noteDraft(at: time, kind: Self.keyKind(keys), mayLeaveText: Self.mayLeaveText(keys), control: keys.map(Self.isControlKey) ?? false)
         }
         // Typing at the shell an agent left: the user took over.
         midTurnExit = nil
+    }
+
+    private mutating func noteDraft(at time: TimeInterval, kind: String, mayLeaveText: Bool, control: Bool = false) {
+        lastDraftInputAt = time
+        lastDraftKind = kind
+        if !control { lastNonControlDraftAt = time }
+        if mayLeaveText { lastTextInputAt = time }
     }
 
     /// The terminal resized/redrew — following output is echo, not work.
@@ -2176,6 +2187,7 @@ struct AgentStatusMachine {
         lastUserInputAt = 0
         usedCloudShortcutThisTurn = false
         lastDraftInputAt = 0
+        lastNonControlDraftAt = 0
         lastTextInputAt = 0
         lastDraftKind = nil
         lastEventName = nil

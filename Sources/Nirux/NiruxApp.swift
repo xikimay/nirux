@@ -241,6 +241,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         MissionStore.shared.load()
         // Restore previous session if available
         shellView.restoreState()
+        MissionHold.history.trimInBackground(spaceIDs: shellView.profiles.map(\.id))
         window.alphaValue = 1
         if !drivenByCanary { shellView.showFirstRunHelloIfDue() }
         // After the restore: its first read, seconds long, credits the
@@ -265,6 +266,8 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         shellView.startKnowledgeWatch()
         shellView.startConversationArchive()
         shellView.followSystemForSidebarStaleLog()
+        shellView.sideEffects.recordMissionHold = { MissionHold.history.appendInBackground($1, spaceID: $0) }
+        shellView.sideEffects.notifyMissionHold = { NiruxNotifier.shared.postMissionHold(workspaceID: $0, title: $1, column: $2, body: $3) }
         // Message ids, kinds, reasons and counts: public.
         shellView.sideEffects.logMissionWait = { MissionWaitLog.logger.notice("\($0, privacy: .public)") }
         let hooks = AgentHookCenter.shared
@@ -398,6 +401,10 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // Apply hooks still inside the drain debounce (a first prompt just
         // sent) so the saved Claude restore targets are current.
         AgentHookCenter.shared.drain()
+        if let shell {
+            let now = Date().timeIntervalSince1970
+            for id in shell.missionWaits.holds.keys { shell.endMissionHold(id, at: now, by: "quit") }
+        }
         shell?.pauseLeadShares()
         shell?.quitsByUser = quitIsUsers
         shell?.saveState(snapshot: ProcessSnapshot())
@@ -406,6 +413,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // So are the threads' last lines (local appends, quick).
         TaskThread.Store.queue.sync {}
         AgreementLog.shared.flush()
+        MissionHold.history.queue.sync {}
         keepAwakeController?.shutdown()
         // A claude left running would go on reading, on the user's plan.
         ExplainQueue.shared.cancelAll(waitingUpTo: 2)

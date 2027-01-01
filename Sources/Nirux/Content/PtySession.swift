@@ -963,23 +963,48 @@ final class PtySession: @unchecked Sendable {
     /// its prompt (see `ClaudeSessionRecord.Reading.allowsTypingOnSight`).
     /// `record`: how to read the session record of a `claude` with no
     /// prompt yet (a check's own reading, between checks).
-    /// The prompt its hooks call free is then looked at on its screen
-    /// (`ClaudePromptScreen`), unless the user did (`seenByUser`).
+    /// A box that is visibly empty can clear a key-based hold. It can't
+    /// replace the hook or the session record.
     func missionPromptRefusal(
         runningSince: TimeInterval, snapshot: ProcessSnapshot, seenByUser: Bool = false,
         agent: CodingAgent = .claude, now: TimeInterval = Date().timeIntervalSince1970,
         record: (ProcessInstance) -> ClaudeSessionRecord.Reading = { sessionRecord(of: $0) }
     ) -> AgentPromptRefusal? {
         guard !hasExited else { return .noClaude }
+        state.recordPendingTerminalInput()
         readTranscriptPrompts()
-        let refusal = state.machine.promptRefusal(
-            foreground: foregroundProcess(snapshot: snapshot), runningSince: runningSince, seenByUser: seenByUser, agent: agent
-        ) {
-            seenByUser ? record($0).allowsTypingOnSight(of: $0, now: now) : record($0).showsIdlePrompt(of: $0, now: now)
+        let front = foregroundProcess(snapshot: snapshot)
+        func refusal(emptyBox: Bool) -> AgentPromptRefusal? {
+            state.machine.promptRefusal(
+                foreground: front, runningSince: runningSince, seenByUser: seenByUser, agent: agent, emptyBox: emptyBox
+            ) {
+                seenByUser ? record($0).allowsTypingOnSight(of: $0, now: now) : record($0).showsIdlePrompt(of: $0, now: now)
+            }
         }
-        guard refusal == nil, agent == .claude, !seenByUser, let screen = claudePromptScreen else { return refusal }
-        if screen.showsOffer { return .offer }
-        return offerMayDraw(for: now) > 0 ? .verdict : nil
+        let held = refusal(emptyBox: false)
+        guard held == nil || held == .draft || held == .noPromptYet else { return held }
+        // The last key (including our own paste) can still be on its way
+        // to the screen. Never clear a draft on the strength of an old frame.
+        let quiet = now - max(lastInputAt, lastDraftInputAt) >= AgentStatusMachine.quietBeforeQuickAnswer
+        let screen: String?
+        if held != nil {
+            guard quiet, !isPasting, readWritten() == true, terminalSession.pendingOutputByteCount == 0,
+                  let surface = TerminalScreenText.activeSurface(terminalSession) else { return held }
+            screen = TerminalScreenText.strictActiveScreen(terminalSession, on: surface)
+        } else {
+            screen = TerminalScreenText.activeScreen(terminalSession)
+        }
+        if agent == .claude, !seenByUser, let prompt = screen.flatMap(ClaudePromptScreen.init) {
+            if prompt.showsOffer { return .offer }
+            if offerMayDraw(for: now) > 0 { return .verdict }
+        }
+        if let screen, let empty = MissionPromptBox.isEmpty(screen, agent: agent) {
+            guard empty else { return .draft }
+            if held != nil { return refusal(emptyBox: true) }
+        }
+        // A control key can recall text before the box redraws.
+        if held == nil, !quiet, state.machine.hasDraft { return .verdict }
+        return held
     }
 
     /// How much longer at `now` Claude Code may still draw the offer it

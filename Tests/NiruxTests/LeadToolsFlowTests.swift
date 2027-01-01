@@ -1,4 +1,5 @@
 import AppKit
+import NiruxCore
 import XCTest
 @testable import Nirux
 
@@ -795,6 +796,128 @@ final class LeadToolsFlowTests: XCTestCase {
         return resumed
     }
 
+    func testARealDraftHoldsTwoQuestionsWithOneAlertUntilTheBoxEmpties() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let lead = try resumedLead(harness, standIn: standIn)
+            let shell = lead.shell, pty = lead.pty
+            shell.switchToWorkspace(lead.workspaceIndex, column: lead.columnIndex)
+            shell.relayout(animated: false)
+            harness.waitUntil("the Lead's surface") { TerminalScreenText.activeSurface(pty.terminalSession) != nil }
+            lead.turn()
+            pty.sendRaw("half a thought")
+            harness.waitUntil("the user's keys") { standIn.typed.contains("half a thought") }
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            pty.terminalSession.receive(WorkingClaude.screen("half a thought"))
+            harness.waitUntil("the draft in the terminal") { pty.promptShows("half a thought", of: front) }
+            let first = try ask("Keep the old date?", from: lead.mission)
+            _ = try ask("Export as CSV?", from: lead.mission)
+            let directory = URL(fileURLWithPath: harness.root)
+            let space = shell.workspaces[lead.workspaceIndex].profileID
+            var banners: [String] = []
+            shell.sideEffects.notifyMissionHold = { [leadID = lead.leadID, index = lead.columnIndex] id, _, column, body in
+                XCTAssertEqual(id, leadID)
+                XCTAssertEqual(column, index)
+                banners.append(body)
+            }
+            shell.sideEffects.recordMissionHold = { spaceID, entry in
+                XCTAssertEqual(spaceID, space)
+                XCTAssertTrue(MissionHold.history.append(entry, spaceID: spaceID, stateDirectory: directory))
+            }
+            @MainActor func check(_ age: TimeInterval) {
+                shell.missionWaits.checkedAt = nil
+                shell.checkMissionWaits(snapshot: harness.shownReading(), now: first.timestamp + age)
+            }
+            shell.missionWaits.tries[first.id] = NiruxShellView.missionTypingTries
+            check(599)
+            XCTAssertEqual(banners, [])
+            check(600)
+            _ = try ask("One more?", from: lead.mission)
+            check(900)
+            XCTAssertEqual(banners.count, 1)
+            XCTAssertTrue(banners.first?.contains("draft") == true)
+            XCTAssertTrue(banners.first?.contains("send or clear") == true)
+            shell.typeMissionMessages()
+            XCTAssertNil(lead.typedAt(first))
+            XCTAssertFalse(standIn.typed.contains("Keep the old date?"))
+            XCTAssertEqual(shell.missionWaits.shown[lead.column.id]?.count, 3)
+
+            pty.terminalSession.receive(WorkingClaude.screen())
+            harness.waitUntil("the empty prompt is free") {
+                pty.promptShows(nil, of: front) && pty.acceptsMissionMessage(runningSince: first.timestamp, snapshot: harness.shownReading())
+            }
+            check(910)
+            harness.waitUntil("the first question typed without a new prompt") { standIn.input.contains("Keep the old date?") }
+            XCTAssertFalse(standIn.typed.contains("Export as CSV?"))
+            let entries = MissionHold.history.load(spaceID: space, stateDirectory: directory)
+            XCTAssertEqual(entries.map(\.event), [.began, .alerted, .ended])
+            XCTAssertEqual(entries.last?.endedBy, "promptFree")
+            XCTAssertEqual(entries.first?.since, first.timestamp)
+            let file = try XCTUnwrap(MissionHold.history.fileURL(spaceID: space, stateDirectory: directory))
+            let log = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertFalse(log.contains("old date") || log.contains("half a thought"))
+        }
+    }
+
+    func testALeadRingsOnceThroughTheOldestSharedSenderUnlessItWorks() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let column = try XCTUnwrap(lead.workspace.leadTerminal)
+            let older = try harness.addTask("Older", of: lead)
+            let newer = try harness.addTask("Newer", of: lead)
+            let agent = AgentStandIn()
+            defer { agent.remove() }
+            let worker = try XCTUnwrap(older.workspace.columns.first)
+            let pty = try XCTUnwrap(worker.pty)
+            agent.launch(in: worker)
+            harness.waitUntil("the sender's terminal") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            shell.cloudJournalCenter.showsAllSpaces = true
+            for task in [older.workspace, newer.workspace] {
+                let line = NiruxCloud.Line(key: UUID()).after(.launched(keys: UUID())).after(.started(taskID: "task_synthetic1"))
+                task.cloudJournal = CloudJournal(server: try XCTUnwrap(URL(string: "https://example.invalid")), title: task.title, agent: .claude, line: line)
+            }
+            var alerts = 0
+            shell.sideEffects.notifyMissionHold = { _, _, _, _ in alerts += 1 }
+            let now = Date().timeIntervalSince1970
+            let messages: [NiruxShellView.WaitingMessage] = [
+                .init(id: "first", kind: "notice", sentAt: now - 700, runningSince: now),
+                .init(id: "newer", kind: "question", sentAt: now - 601, runningSince: now, sender: newer.workspace.id),
+                .init(id: "older", kind: "question", sentAt: now - 650, runningSince: now, sender: older.workspace.id)
+            ]
+            @MainActor func check(_ held: [NiruxShellView.WaitingMessage]) {
+                shell.checkMissionHold(column: column, messages: held, refusal: .draft, now: now, snapshot: harness.shownReading())
+            }
+            check(messages)
+            check(Array(messages.dropFirst()))
+            XCTAssertEqual(alerts, 1)
+            let line = try XCTUnwrap(older.workspace.cloudJournal?.line)
+            let wait = try XCTUnwrap(line.runner?.waits.first)
+            XCTAssertTrue(wait.hasPrefix(CloudJournal.missionAlertPrefix))
+            XCTAssertEqual(line.runner?.waits.count, 1)
+            let entries = line.kept.enumerated().map { NiruxCloud.Entry(seq: $0.offset + 1, data: $0.element.data) }
+            let ring = try XCTUnwrap(NiruxCloud.ringing(of: wait, in: nil, journal: entries))
+            XCTAssertTrue(ring.body.hasPrefix("Nirux has held a message for the Lead"))
+            XCTAssertTrue(ring.body.contains("Replies here are discarded"))
+            XCTAssertTrue(ring.body.contains("draft"))
+            XCTAssertEqual(newer.workspace.cloudJournal?.missionAlerts, [])
+            shell.endMissionHold(column.id, at: now, by: "turnStarted")
+            XCTAssertEqual(older.workspace.cloudJournal?.missionAlerts, [])
+
+            _ = pty.applyAgentHook(AgentHookEvent(
+                kind: .claude, name: .userPromptSubmit, sessionID: "sender", emitterProcess: front.instance, timestamp: now
+            ), isUserFocused: false)
+            XCTAssertEqual(pty.cachedAgentState, .working)
+            check(messages)
+            XCTAssertEqual(alerts, 2, "a new hold rings again on the Mac")
+            XCTAssertEqual(older.workspace.cloudJournal?.missionAlerts, [], "the sender is busy")
+            XCTAssertEqual(newer.workspace.cloudJournal?.missionAlerts, [])
+            XCTAssertTrue(agent.typed.isEmpty)
+        }
+    }
+
     /// The resumed Lead holds two questions: its row offers Type it now
     /// while one would go in on the user's word. A click from another
     /// workspace shows its terminal first; the next types one, for the
@@ -864,7 +987,7 @@ final class LeadToolsFlowTests: XCTestCase {
             lead.shell.missionWaits.shown[lead.column.id] = again
             lead.typeItNow(again.since)
             XCTAssertNil(lead.typedAt(second))
-            XCTAssertEqual(lead.shell.toast?.message, "Nothing typed: held by a draft until its next prompt")
+            XCTAssertEqual(lead.shell.toast?.message, "Nothing typed: held by a possible draft")
             lead.queueNotice("[Nirux] A notice.")
 
             // Its turns: the notice, then the last question.
