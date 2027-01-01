@@ -1713,6 +1713,8 @@ final class PtySession: @unchecked Sendable {
             state.onProcessExit?()
             return
         }
+        // Else every later shell holds this terminal too, and closing it hangs nothing up.
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         state.ptyFd = fd
         state.childPid = pid
         state.hasExited = false
