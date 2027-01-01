@@ -190,19 +190,6 @@ final class SquadNavigationTests: XCTestCase {
         }
     }
 
-    private func deferred(_ name: String, space: String, harness: UIFlowHarness, exact: Bool = true) throws -> WorkspaceState {
-        let shell = harness.shell, id = UUID().uuidString
-        shell.addWorkspace(title: name, cwd: harness.repo, profileID: space, workspaceID: id, taskFolder: harness.repo, activate: false)
-        let task = try XCTUnwrap(shell.workspaces.first { $0.id == id })
-        let launch = DeferredAgentLaunch(launch: .agy(resume: exact ? .session(UUID().uuidString) : .picker),
-                                         title: nil, lastStatus: .idle, asked: nil, goesOn: false)
-        let first = try XCTUnwrap(task.columns.first)
-        task.addColumn(deferredAgent: launch, agentUUID: UUID().uuidString, cwd: harness.repo)
-        task.closeColumn(at: try XCTUnwrap(task.columns.firstIndex { $0 === first }))
-        shell.setResident(task, true)
-        return task
-    }
-
     private func mouse(
         _ type: NSEvent.EventType, in row: NSRect, _ sidebar: SidebarView, modifiers: NSEvent.ModifierFlags = []
     ) throws -> NSEvent {
@@ -217,10 +204,10 @@ final class SquadNavigationTests: XCTestCase {
     func testVerifiedDeferredPickerSelectionDropAndRevocation() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell, sidebar = shell.sidebar, lead = try harness.makeLead()
-            let a = try deferred("Reed", space: lead.space, harness: harness)
-            let b = try deferred("Frost", space: lead.space, harness: harness)
-            let blocked = try deferred("Clouds", space: lead.space, harness: harness, exact: false)
-            _ = try deferred("Elsewhere", space: WorkspaceProfile.defaultID, harness: harness)
+            let a = try harness.deferredSquadAgent("Reed", space: lead.space)
+            let b = try harness.deferredSquadAgent("Frost", space: lead.space)
+            let blocked = try harness.deferredSquadAgent("Clouds", space: lead.space, exact: false)
+            _ = try harness.deferredSquadAgent("Elsewhere", space: WorkspaceProfile.defaultID)
             let list = try harness.callLeadTool(SquadTools.listAgents, lead: lead)
             XCTAssertFalse(list.isError)
             XCTAssertTrue(list.text.contains("Clouds") && list.text.contains("Reconnect nirux"), list.text)
@@ -308,22 +295,10 @@ final class SquadNavigationTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell, sidebar = shell.sidebar, space = WorkspaceProfile.defaultID
             shell.stopHeartbeat()
-            let agents = try ["River", "Pine", "Sage", "Reef", "Brook"].map { try deferred($0, space: space, harness: harness) }
+            let agents = try ["River", "Pine", "Sage", "Reef", "Brook"].map { try harness.deferredSquadAgent($0, space: space) }
             let original = sidebar.residentInfos.map(\.id)
-            let choices = shell.squadChoices(inSpace: space)
-            @MainActor func start(_ name: String, _ pair: [WorkspaceState]) throws -> WorkspaceState {
-                let seats = pair.map { task in
-                    var seat = choices.seat(for: task)
-                    seat.role = "Review"
-                    return seat
-                }
-                var squad = try XCTUnwrap(shell.keptSquad(seats, shares: name, brief: "Draft.", inSpace: space))
-                squad.pause()
-                shell.openKeptSquad(squad, inSpace: space, askedBy: nil, activate: false)
-                return try XCTUnwrap(shell.workspaces.first { $0.squad?.shares == name })
-            }
-            let north = try start("North", [agents[0], agents[3]])
-            let south = try start("South", [agents[1], agents[4]])
+            let north = try harness.pausedSquad("North", members: [agents[0], agents[3]])
+            let south = try harness.pausedSquad("South", members: [agents[1], agents[4]])
             XCTAssertEqual(shell.banner?.buttons.first?.title, "Open North")
             shell.dismissBanner()
             XCTAssertEqual(shell.banner?.buttons.first?.title, "Open South")
@@ -389,5 +364,34 @@ final class SquadNavigationTests: XCTestCase {
             XCTAssertEqual(harness.agentLaunches, launches)
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
         }
+    }
+}
+
+extension UIFlowHarness {
+    func pausedSquad(_ name: String, members: [WorkspaceState]) throws -> WorkspaceState {
+        let space = shell.activeProfileID
+        let choices = shell.squadChoices(inSpace: space)
+        let seats = members.map { task in
+            var seat = choices.seat(for: task)
+            seat.role = "Review"
+            return seat
+        }
+        var squad = try XCTUnwrap(shell.keptSquad(seats, shares: name, brief: "Draft.", inSpace: space))
+        squad.pause()
+        shell.openKeptSquad(squad, inSpace: space, askedBy: nil, activate: false)
+        return try XCTUnwrap(shell.workspaces.first { $0.squad?.shares == name })
+    }
+
+    func deferredSquadAgent(_ name: String, space: String, exact: Bool = true) throws -> WorkspaceState {
+        let id = UUID().uuidString
+        shell.addWorkspace(title: name, cwd: repo, profileID: space, workspaceID: id, taskFolder: repo, activate: false)
+        let task = try XCTUnwrap(shell.workspaces.first { $0.id == id })
+        let launch = DeferredAgentLaunch(launch: .agy(resume: exact ? .session(UUID().uuidString) : .picker),
+                                         title: nil, lastStatus: .idle, asked: nil, goesOn: false)
+        let first = try XCTUnwrap(task.columns.first)
+        task.addColumn(deferredAgent: launch, agentUUID: UUID().uuidString, cwd: repo)
+        task.closeColumn(at: try XCTUnwrap(task.columns.firstIndex { $0 === first }))
+        shell.setResident(task, true)
+        return task
     }
 }
