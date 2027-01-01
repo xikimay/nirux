@@ -1215,7 +1215,7 @@ final class MissionDeliveryTests: XCTestCase {
         _ = NSApplication.shared
         let since = try XCTUnwrap(Calendar.current.date(bySettingHour: 22, minute: 21, second: 0, of: Date()))
         let waiting = SidebarWaitingMessages(count: 2, since: since.timeIntervalSince1970, refusal: .draft, now: since.timeIntervalSince1970 + 600)
-        XCTAssertEqual(waiting.line, "2 messages waiting since 22:21 · held by a draft until its next prompt")
+        XCTAssertEqual(waiting.line, "2 messages waiting since 22:21 · held by a possible draft")
         let nextDay = SidebarWaitingMessages(count: 2, since: since.timeIntervalSince1970, refusal: .draft, now: since.timeIntervalSince1970 + 86_400)
         XCTAssertTrue(nextDay.line.contains(" 22:21 · ") && nextDay.line != waiting.line, "the day, once it is another: \(nextDay.line)")
         var info = column(nil)

@@ -264,6 +264,9 @@ struct ShellSideEffects {
     /// log, a test's shell writes none.
     var logMissionWait: @MainActor (String) -> Void = { _ in }
 
+    var recordMissionHold: @MainActor (String, MissionHold.Record) -> Void = { _, _ in }
+    var notifyMissionHold: @MainActor (String, String, Int, String) -> Void = { _, _, _, _ in }
+
     /// Hands a Mission message to a running Codex's own queue
     /// (`CodexQueue`); `done` comes on the main queue.
     var queueCodexMessage: @MainActor (

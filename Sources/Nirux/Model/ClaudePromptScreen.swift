@@ -119,3 +119,20 @@ struct ClaudePromptBox {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint }))
     }
 }
+
+enum MissionPromptBox {
+    /// Only the box between two rules, never a line in the conversation.
+    static func isEmpty(_ screen: String, agent: CodingAgent) -> Bool? {
+        switch agent {
+        case .claude: return ClaudePromptBox(screen)?.isEmpty
+        case .agy:
+            let (rows, rules) = ClaudePromptScreen.rows(of: screen)
+            guard rules.count == 2, rules[1] > rules[0] + 1,
+                  rows[rules[0]] == rows[rules[1]] else { return nil }
+            let prompt = rows[rules[0] + 1].trimmingCharacters(in: .whitespaces)
+            guard prompt.hasPrefix(">") else { return nil }
+            return rules[1] == rules[0] + 2 && prompt == ">"
+        default: return nil
+        }
+    }
+}

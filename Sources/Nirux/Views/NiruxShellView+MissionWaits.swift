@@ -81,8 +81,8 @@ struct SidebarWaitingMessages: Hashable {
         case .dialog?: ("a dialog may be open", "a dialog may be open there; they go in once it closes and the turn ends")
         case .failedTurn?: ("its last turn failed", "its last turn failed; they go in after its next turn")
         case .draft?: (
-            "held by a draft until its next prompt",
-            "keys reached its prompt since its last prompt, so it may hold a draft; they go in after its next prompt"
+            "held by a possible draft",
+            "its prompt may hold a draft. Send or clear it in the terminal"
         )
         case .offer?: (
             "held by an offer of Claude Code's",
@@ -108,6 +108,8 @@ struct MissionWaitState {
     /// times a second, and the setting it reads is on disk.
     var shown: [UUID: SidebarWaitingMessages] = [:]
     var checkedAt: TimeInterval?
+    var holds: [UUID: MissionHold] = [:]
+    var lastUnblockedAt: [UUID: TimeInterval] = [:]
     /// When the pass that types a Lead's grouped results is due.
     var resultReleaseAt: TimeInterval?
     /// "<message id> <reason>" of each line written to the log, while the
@@ -190,12 +192,13 @@ extension NiruxShellView {
     /// says typing failed.
     nonisolated static let missionTypingTries = 3
 
-    private struct WaitingMessage {
+    struct WaitingMessage {
         let id: String
         let kind: String
         let sentAt: TimeInterval
         let runningSince: TimeInterval
         var agent: CodingAgent = .claude
+        var sender: String?
 
         var toCodex: Bool { agent == .codex }
     }
@@ -205,7 +208,9 @@ extension NiruxShellView {
     /// gives it up, telling the sender, once its task closed, its Claude Code
     /// restarted on another conversation, or its day ran out. One whose day ran out long ago (an
     /// older build's, kept an hour) is given up silently.
-    func sweepWaitingInstructions(now: TimeInterval, snapshot: ProcessSnapshot, store: MissionStore = .shared) {
+    func sweepWaitingInstructions(
+        now: TimeInterval, snapshot: ProcessSnapshot, store: MissionStore = .shared, screens: PtySession.MissionScreens = .init()
+    ) {
         var held: [(delivery: MissionStore.AcceptedEvent, text: String)] = []
         var givenUp: [(delivery: MissionStore.AcceptedEvent, text: String)] = []
         // Read once, and only for a notice that names what holds a message.
@@ -230,7 +235,7 @@ extension NiruxShellView {
             let agent = mission.deliveryAgent
             let refusal = agent == .codex ? column.codexMissionRefusal(runningSince: since, snapshot: snapshot)
                 : column.pty?.missionPromptRefusal(
-                    runningSince: since, snapshot: snapshot, agent: agent ?? .claude, now: now, record: sessionRecord(of:)
+                    runningSince: since, snapshot: snapshot, agent: agent ?? .claude, now: now, screens: screens, record: sessionRecord(of:)
                 ) ?? .noClaude
             let holder = {
                 agent == nil ? "its agent hasn't collected it"
@@ -284,7 +289,8 @@ extension NiruxShellView {
         if let checkedAt = missionWaits.checkedAt, (0..<Self.missionWaitCheckInterval).contains(now - checkedAt) { return }
         missionWaits.checkedAt = now
         missionWaits.recordReadings = [:]
-        sweepWaitingInstructions(now: now, snapshot: snapshot, store: store)
+        let screens = PtySession.MissionScreens()
+        sweepWaitingInstructions(now: now, snapshot: snapshot, store: store, screens: screens)
         missionWaits.typedAt = missionWaits.typedAt.filter { now - $0.value < Self.typedTextGrace }
         var waiting: [UUID: (column: ColumnState, messages: [WaitingMessage])] = [:]
         func add(_ column: ColumnState?, _ message: WaitingMessage) {
@@ -307,7 +313,7 @@ extension NiruxShellView {
                 add(recipient, WaitingMessage(
                     id: delivery.event.id, kind: delivery.event.kind.rawValue, sentAt: delivery.event.timestamp,
                     runningSince: runningSince(of: delivery.event, in: recipient, snapshot: snapshot, now: now),
-                    agent: agent
+                    agent: agent, sender: Self.goesToParent(delivery.event) ? delivery.mission.childWorkspaceID : nil
                 ))
             }
         }
@@ -321,9 +327,10 @@ extension NiruxShellView {
         }
         var shown: [UUID: SidebarWaitingMessages] = [:]
         var retries: [String] = []
+        var released: [UUID: String] = [:]
         var asksCodex = false
-        // Freed by its REPL's word, with no turn end to type them at: at once.
-        var firstPrompts: [String] = []
+        // A first prompt or a cleared draft has no turn end to type at.
+        var newlyFree = false
         for (id, entry) in waiting {
             let pty = entry.column.pty
             let foreground = pty?.foregroundProcess(snapshot: snapshot)
@@ -336,7 +343,7 @@ extension NiruxShellView {
                 if let agent = foreground?.agent, agent != message.agent { return nil }
                 let refusal = pty.map {
                     $0.missionPromptRefusal(
-                        runningSince: message.runningSince, snapshot: snapshot, agent: message.agent, now: now, record: sessionRecord(of:)
+                        runningSince: message.runningSince, snapshot: snapshot, agent: message.agent, now: now, screens: screens, record: sessionRecord(of:)
                     )
                 } ?? .noClaude
                 guard refusal != .draft || missionWaits.typedAt[id] == nil else { return nil }
@@ -354,11 +361,16 @@ extension NiruxShellView {
                         && missionWaits.tries[$0.message.id, default: 0] < Self.missionTypingTries
                 }.map(\.message.id)
             }
+            for (message, refusal) in refused where refusal == .draft {
+                missionWaits.tries[message.id] = nil
+            }
+            if atFirstPrompt || missionWaits.holds[id]?.refusal == .draft {
+                newlyFree = newlyFree || !free(refused).isEmpty
+            }
             // Tries are counted at the overdue ones' pace; a Codex message's
             // only when Codex refuses it (`queueForCodex`): a retry just asks.
             retries += free(overdue.filter { !$0.message.toCodex })
             asksCodex = asksCodex || !free(overdue.filter(\.message.toCodex)).isEmpty
-            if atFirstPrompt { firstPrompts += free(refused) }
             if let foreground, refused.contains(where: { $0.refusal == .noPromptYet && $0.message.agent == .claude }) {
                 logSessionRecordIssue(of: foreground.instance, agentUUID: entry.column.agentUUID, now: now)
             }
@@ -379,12 +391,25 @@ extension NiruxShellView {
                 $0.refusal != .working && $0.refusal != .restarted
                     && ($0.refusal != .noPromptYet || pty?.hookAgent == .claude || $0.message.agent != .claude)
             }
+            let blocked = typable.filter {
+                !missionWaits.typing.contains($0.message.id)
+                    && ($0.refusal != nil || missionWaits.tries[$0.message.id, default: 0] >= Self.missionTypingTries)
+            }
+            if let first = blocked.min(by: { $0.message.sentAt < $1.message.sentAt }) {
+                checkMissionHold(column: entry.column, messages: blocked.map(\.message), refusal: first.refusal, now: now, snapshot: snapshot)
+            } else {
+                missionWaits.lastUnblockedAt[id] = now
+                if refused.contains(where: { $0.refusal == .working }) { released[id] = "turnStarted" }
+                else if refused.contains(where: { $0.refusal == .restarted }) { released[id] = "restarted" }
+                else if refused.contains(where: { $0.refusal == nil }) { released[id] = "promptFree" }
+                else { released[id] = "noLongerEligible" }
+            }
             guard typable.contains(where: { now - $0.message.sentAt >= Self.missionMessageStallAge }),
                   let oldest = typable.min(by: { $0.message.sentAt < $1.message.sentAt })
             else { continue }
             let offersTypeNow = atFirstPrompt && oldest.refusal != nil
                 && pty?.missionPromptRefusal(
-                    runningSince: oldest.message.runningSince, snapshot: snapshot, seenByUser: true, now: now, record: sessionRecord(of:)
+                    runningSince: oldest.message.runningSince, snapshot: snapshot, seenByUser: true, now: now, screens: screens, record: sessionRecord(of:)
                 ) == nil
             shown[id] = SidebarWaitingMessages(
                 count: typable.count, since: oldest.message.sentAt, refusal: oldest.refusal,
@@ -394,6 +419,15 @@ extension NiruxShellView {
             )
         }
         let pending = Set(waiting.values.flatMap { $0.messages.map(\.id) })
+        for (id, hold) in missionWaits.holds where waiting[id] == nil || released[id] != nil {
+            let cause: String
+            if missionWaits.typedAt[id] != nil { cause = "typed" }
+            else if hold.messages.contains(where: { missionWaits.handedToHooks[$0] != nil }) { cause = "handedToHook" }
+            else if let why = released[id], !hold.messages.isDisjoint(with: pending) { cause = why }
+            else { cause = hold.endReason(in: store, now: now) }
+            endMissionHold(id, at: now, by: cause)
+        }
+        missionWaits.lastUnblockedAt = missionWaits.lastUnblockedAt.filter { waiting[$0.key] != nil }
         missionWaits.logged = missionWaits.logged.filter { pending.contains(String($0.prefix { $0 != " " })) }
         missionWaits.tries = missionWaits.tries.filter { pending.contains($0.key) }
         missionWaits.shown = shown
@@ -404,7 +438,7 @@ extension NiruxShellView {
             missionWaits.lastRetryAt = now
             for retry in retries { missionWaits.tries[retry, default: 0] += 1 }
         }
-        if retryDue || !firstPrompts.isEmpty { DispatchQueue.main.async { [weak self] in self?.typeMissionMessages() } }
+        if retryDue || newlyFree { DispatchQueue.main.async { [weak self] in self?.typeMissionMessages() } }
     }
 
     /// The session record of `process` as the last check read it, read now

@@ -468,10 +468,13 @@ final class MissionTellTests: XCTestCase {
         XCTAssertEqual(refusal(), .working)
         report(.blocked, kind: "permission", at: 3)
         XCTAssertEqual(refusal(), .dialog)
+        XCTAssertEqual(machine.promptRefusal(foreground: agy, runningSince: t0 + 100, agent: .agy, emptyBox: true), .dialog)
         machine.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 3.5), keys: Data("1".utf8))
         report(.working, at: 4)
         report(.done, at: 5)
         XCTAssertNil(refusal(), "the key that answered its dialog is no draft")
+        machine.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 5.2), keys: Data([0x15]))
+        XCTAssertNil(refusal())
         XCTAssertEqual(refusal(since: claudeProcess.startedAt - 1), .restarted)
         XCTAssertEqual(machine.promptRefusal(foreground: agy, runningSince: t0 + 100), .noClaude, "text for Claude Code never goes into agy")
         machine.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 5.5), keys: Data("\u{1B}[5~".utf8))
@@ -480,6 +483,7 @@ final class MissionTellTests: XCTestCase {
         machine.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 6))
         report(.idle, at: 6)
         XCTAssertEqual(refusal(), .draft, "a key after its turn")
+        XCTAssertNil(machine.promptRefusal(foreground: agy, runningSince: t0 + 100, agent: .agy, emptyBox: true))
         report(.working, at: 7)
         machine.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 8))
         report(.done, at: 9)
@@ -1070,6 +1074,8 @@ final class MissionTellTests: XCTestCase {
         var typed = machine
         typed.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 8), keys: Data("x".utf8))
         XCTAssertEqual(refusal(typed), .draft, "typed since it started")
+        XCTAssertEqual(typed.promptRefusal(foreground: claude(resumed), runningSince: t0 + 100, emptyBox: true), .noPromptYet)
+        XCTAssertNil(typed.promptRefusal(foreground: claude(resumed), runningSince: t0 + 100, emptyBox: true) { $0 == resumed })
         var early = machine
         early.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 5), keys: Data("x".utf8))
         XCTAssertEqual(refusal(early), .noPromptYet, "typed while its shell loaded: seeded into its prompt")
@@ -1115,6 +1121,11 @@ final class MissionTellTests: XCTestCase {
         var suggested = machine
         suggested.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 8), keys: Data("\u{1B}[C".utf8))
         XCTAssertEqual(seen(suggested), .draft, "Right takes in a suggested prompt")
+        for key in ["\u{1B}[45;6u", "\u{1B}[27;6;45~"] {
+            var undone = machine
+            press(key, at: 8, into: &undone)
+            XCTAssertEqual(seen(undone), .draft, "Ctrl-Shift-minus may restore an edit")
+        }
         var givenBack = machine
         givenBack.notePromptGivenBack(now: t0 + 8)
         XCTAssertEqual(seen(givenBack), .draft, "a prompt Esc gave back to its box")
@@ -1210,10 +1221,51 @@ final class MissionTellTests: XCTestCase {
         XCTAssertTrue(isFree(machine))
     }
 
+    func testControlsThatCanRestoreOrInsertTextHoldUntilTheBoxIsKnownEmpty() {
+        let agy = ForegroundProcess(instance: claudeProcess, name: "agy", arguments: ["agy"])
+        var idle = AgentStatusMachine()
+        _ = idle.tick(fgName: "agy", isUserFocused: true, now: Date(timeIntervalSince1970: t0))
+        for (offset, state) in [AgentProgramStatus.State.working, .done].enumerated() {
+            _ = idle.noteProgramStatus(
+                AgentProgramStatus(state: state, kind: nil, message: nil, agent: .agy), from: claudeProcess,
+                isUserFocused: true, now: Date(timeIntervalSince1970: t0 + Double(offset))
+            )
+        }
+        XCTAssertNil(idle.promptRefusal(foreground: agy, runningSince: t0 + 100, agent: .agy))
+        // History, restore, yank, image paste, undo, search, editor and newline.
+        for letter in "pnsyv_rgxj".utf8 {
+            let raw = String(UnicodeScalar(letter & 0x1F))
+            for key in [raw, "\u{1B}[\(letter);5u", "\u{1B}[27;5;\(letter)~"] {
+                var machine = idleMachine(), other = idle
+                press(key, at: 10, into: &machine)
+                press(key, at: 10, into: &other)
+                XCTAssertEqual(machine.lastDraftKind, "control", key.debugDescription)
+                XCTAssertEqual(refusal(machine), .draft, key.debugDescription)
+                XCTAssertEqual(other.promptRefusal(foreground: agy, runningSince: t0 + 100, agent: .agy), .draft, key.debugDescription)
+                XCTAssertNil(machine.promptRefusal(foreground: claude(), runningSince: t0 + 100, emptyBox: true))
+                XCTAssertNil(other.promptRefusal(foreground: agy, runningSince: t0 + 100, agent: .agy, emptyBox: true))
+            }
+        }
+    }
+
+    func testHarmlessControlsNeitherStartAMissionDraftNorEraseEarlierText() {
+        for key in ["\u{0C}", "\u{0F}", "\u{15}", "\u{7F}", "\u{03}", "\u{1B}[117;5u", "\u{1B}[27;5;117~"] {
+            var machine = idleMachine()
+            press(key, at: 10, into: &machine)
+            XCTAssertNil(refusal(machine))
+            press("my draft", at: 11, into: &machine)
+            press(key, at: 12, into: &machine)
+            XCTAssertEqual(refusal(machine), .draft)
+            XCTAssertNil(machine.promptRefusal(foreground: claude(), runningSince: t0 + 100, emptyBox: true))
+            _ = machine.apply(hook(.userPromptSubmit, at: 13), isUserFocused: false)
+            XCTAssertEqual(machine.promptRefusal(foreground: claude(), runningSince: t0 + 100, emptyBox: true), .working)
+        }
+    }
+
     /// Enter adds no draft while a turn is in flight and no dialog waits: an
     /// empty prompt queues nothing then (a second Return a second after the
     /// Lead's prompt once kept a question out for hours). At an idle prompt
-    /// it may run text Nirux never saw: a draft, as Backspace is.
+    /// it may run text Nirux never saw.
     func testEnterAloneMidTurnIsNoDraft() {
         let enter = Data([0x0D])
         func at(_ offset: TimeInterval) -> Date { Date(timeIntervalSince1970: t0 + offset) }
@@ -1224,11 +1276,9 @@ final class MissionTellTests: XCTestCase {
         XCTAssertTrue(isFree(machine), machine.promptFacts(now: t0 + 100))
         XCTAssertTrue(machine.promptFacts(now: t0 + 100).contains(" draft=- input=89s "), machine.promptFacts(now: t0 + 100))
 
-        for (key, name) in [(enter, "Enter"), (Data([0x7F]), "Backspace")] {
-            var idle = idleMachine()
-            idle.noteKeystroke(now: at(30), keys: key)
-            XCTAssertEqual(refusal(idle), .draft, "\(name) at an idle prompt")
-        }
+        var idle = idleMachine()
+        idle.noteKeystroke(now: at(30), keys: enter)
+        XCTAssertEqual(refusal(idle), .draft, "Enter at an idle prompt")
         var background = idleMachine()
         _ = background.apply(AgentHookEvent(
             kind: .claude, name: .preToolUse, sessionID: "lead", toolName: "Bash", agentID: "sub", timestamp: t0 + 25

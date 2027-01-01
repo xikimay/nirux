@@ -958,28 +958,76 @@ final class PtySession: @unchecked Sendable {
         return state.machine.promptFacts(now: now) + (facts ?? "")
     }
 
+    /// One wait check can examine the same terminal for several messages,
+    /// including a tell's notice and the row's Type it now offer.
+    final class MissionScreens {
+        struct Reading {
+            let prompt: ClaudePromptScreen?
+            let emptyBox: Bool
+        }
+        private var bySession: [ObjectIdentifier: Reading] = [:]
+
+        func read(_ pty: PtySession, agent: CodingAgent, checkingDraft: Bool) -> Reading {
+            let key = ObjectIdentifier(pty)
+            if let reading = bySession[key] { return reading }
+            let reading = pty.readMissionScreen(agent: agent, checkingDraft: checkingDraft)
+            bySession[key] = reading
+            return reading
+        }
+    }
+
+    private func readMissionScreen(agent: CodingAgent, checkingDraft: Bool) -> MissionScreens.Reading {
+        guard checkingDraft else { return .init(prompt: claudePromptScreen, emptyBox: false) }
+        guard !isPasting, readWritten() == true, terminalSession.pendingOutputByteCount == 0,
+              let surface = TerminalScreenText.activeSurface(terminalSession),
+              let screen = TerminalScreenText.strictActiveScreen(terminalSession, on: surface)
+        else { return .init(prompt: nil, emptyBox: false) }
+        return .init(prompt: agent == .claude ? ClaudePromptScreen(screen) : nil,
+                     emptyBox: MissionPromptBox.isEmpty(screen, agent: agent) == true)
+    }
+
     /// Why `acceptsMissionMessage` says no, nil when it says yes, at `now`.
     /// `seenByUser`: the user says its `claude` with no prompt yet sits at
     /// its prompt (see `ClaudeSessionRecord.Reading.allowsTypingOnSight`).
     /// `record`: how to read the session record of a `claude` with no
     /// prompt yet (a check's own reading, between checks).
-    /// The prompt its hooks call free is then looked at on its screen
-    /// (`ClaudePromptScreen`), unless the user did (`seenByUser`).
+    /// A box that is visibly empty can clear a key-based hold. It can't
+    /// replace the hook or the session record.
     func missionPromptRefusal(
         runningSince: TimeInterval, snapshot: ProcessSnapshot, seenByUser: Bool = false,
         agent: CodingAgent = .claude, now: TimeInterval = Date().timeIntervalSince1970,
-        record: (ProcessInstance) -> ClaudeSessionRecord.Reading = { sessionRecord(of: $0) }
+        screens: MissionScreens? = nil, record: (ProcessInstance) -> ClaudeSessionRecord.Reading = { sessionRecord(of: $0) }
     ) -> AgentPromptRefusal? {
         guard !hasExited else { return .noClaude }
+        state.recordPendingTerminalInput()
         readTranscriptPrompts()
-        let refusal = state.machine.promptRefusal(
-            foreground: foregroundProcess(snapshot: snapshot), runningSince: runningSince, seenByUser: seenByUser, agent: agent
-        ) {
-            seenByUser ? record($0).allowsTypingOnSight(of: $0, now: now) : record($0).showsIdlePrompt(of: $0, now: now)
+        let front = foregroundProcess(snapshot: snapshot)
+        func refusal(emptyBox: Bool) -> AgentPromptRefusal? {
+            state.machine.promptRefusal(
+                foreground: front, runningSince: runningSince, seenByUser: seenByUser, agent: agent, emptyBox: emptyBox
+            ) {
+                seenByUser ? record($0).allowsTypingOnSight(of: $0, now: now) : record($0).showsIdlePrompt(of: $0, now: now)
+            }
         }
-        guard refusal == nil, agent == .claude, !seenByUser, let screen = claudePromptScreen else { return refusal }
-        if screen.showsOffer { return .offer }
-        return offerMayDraw(for: now) > 0 ? .verdict : nil
+        let held = refusal(emptyBox: false)
+        guard held == nil || held == .draft || held == .noPromptYet else { return held }
+        // The last key (including our own paste) can still be on its way
+        // to the screen. Never clear a draft on the strength of an old frame.
+        let quiet = now - max(lastInputAt, lastDraftInputAt) >= AgentStatusMachine.quietBeforeQuickAnswer
+        if held != nil && !quiet { return held }
+        // Even a shortcut that leaves no draft can trigger a redraw.
+        if held == nil, !quiet, let front, state.machine.missionInputAt(in: front, includingControls: true) != nil { return .verdict }
+        guard held != nil || (agent == .claude && !seenByUser) else { return nil }
+        let reading = screens?.read(self, agent: agent, checkingDraft: held != nil)
+            ?? readMissionScreen(agent: agent, checkingDraft: held != nil)
+        if agent == .claude, !seenByUser, let prompt = reading.prompt {
+            if prompt.showsOffer { return .offer }
+            if offerMayDraw(for: now) > 0 { return .verdict }
+        }
+        // Suggestions and accepted drafts have identical plain text. A
+        // screen can clear a key-based hold, never establish one.
+        if held != nil, reading.emptyBox { return refusal(emptyBox: true) }
+        return held
     }
 
     /// How much longer at `now` Claude Code may still draw the offer it
@@ -1610,12 +1658,11 @@ final class PtySession: @unchecked Sendable {
         state.writeToPty(data)
     }
 
-    /// Whether ghostty writes the user's text (see `PtyState.noteTerminalWrite`):
-    /// terminal replies (device attributes, focus and mouse reports…) all
-    /// start with ESC; a bracketed paste does too, with its own marker.
+    /// Terminal replies start with ESC. So do bracketed pastes and
+    /// extended control keys, which can put text in the prompt.
     static func isUserText(_ data: Data) -> Bool {
         guard let first = data.first else { return false }
-        return first != 0x1B || data.starts(with: [0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E]) // ESC[200~
+        return first != 0x1B || data.starts(with: "\u{1B}[200~".utf8) || AgentStatusMachine.isControlKey(data)
     }
 
     func sendRaw(_ string: String, typedByNirux: Bool = false) {
@@ -1956,8 +2003,7 @@ private final class PtyState: @unchecked Sendable {
     /// noted on the main queue like every other, at the time it was written;
     /// arrows from a wheel scroll count as what may be at the prompt.
     func noteTerminalWrite(_ data: Data) {
-        guard PtySession.isUserText(data) || data == TypedInput.pasteEnd || AgentStatusMachine.isUpDownArrows(data)
-                || AgentStatusMachine.isPromptShortcut(data) else { return }
+        guard PtySession.isUserText(data) || data == TypedInput.pasteEnd || AgentStatusMachine.isUpDownArrows(data) else { return }
         let time = now
         pendingTerminalInput.withLock { $0.append((data, time)) }
         if Thread.isMainThread {
@@ -1977,7 +2023,7 @@ private final class PtyState: @unchecked Sendable {
         for (data, time) in writes {
             noteInput(data, at: time)
             if data == TypedInput.pasteEnd { continue }
-            if PtySession.isUserText(data) || AgentStatusMachine.isPromptShortcut(data) {
+            if PtySession.isUserText(data) {
                 machine.noteKeystroke(now: now, keys: data)
             } else {
                 machine.notePromptRecall(now: now)

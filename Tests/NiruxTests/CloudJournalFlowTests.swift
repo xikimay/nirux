@@ -3,11 +3,8 @@ import XCTest
 import os
 @testable import Nirux
 
-/// A space with "Show tasks in Nirux Cloud" on keeps each task's journal and
-/// card on the server: where its agent stands, what it says and does, who may
-/// answer it. Off, nothing leaves the Mac.
 @MainActor
-final class CloudJournalFlowTests: XCTestCase {
+final class CloudJournalDirectFlowTests: XCTestCase {
     func testDirectClaudeWaitsForAnEmptyPromptAndReportsPartialPasteOnce() throws {
         try withClaudeTask { harness, task, cloud, worker in
             cloud.version = 7
@@ -233,7 +230,13 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(cloud.takes, 1)
         }
     }
+}
 
+/// A space with "Show tasks in Nirux Cloud" on keeps each task's journal and
+/// card on the server: where its agent stands, what it says and does, who may
+/// answer it. Off, nothing leaves the Mac.
+@MainActor
+final class CloudJournalPublishingFlowTests: XCTestCase {
     func testNothingLeavesTheMacUntilItsSpaceShowsItsTasks() throws {
         try withClaudeTask { harness, task, cloud, _ in
             let shell = harness.shell
@@ -818,7 +821,8 @@ private extension XCTestCase {
     }
 }
 
-extension CloudJournalFlowTests {
+@MainActor
+final class CloudJournalLeadFlowTests: XCTestCase {
     func testLeadWaitsForIdleAndRechecksTheClaimBeforeSubmission() throws {
         try withSharedLead { harness, lead, column, cloud, worker in
             let shell = harness.shell
@@ -1715,7 +1719,9 @@ extension CloudJournalFlowTests {
             XCTAssertEqual(next.snapshots.last?.first?["id"] as? String, task.id)
         }
     }
+}
 
+extension CloudJournalPublishingFlowTests {
     func testPresenceRetriesOnlyTheLatestSharingDecisionAndKeepsTheLeadPrivateByDefault() throws {
         try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, _ in
             let center = harness.shell.cloudJournalCenter

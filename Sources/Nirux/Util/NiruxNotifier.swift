@@ -54,6 +54,7 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     var withdraw: (String) -> Void = { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [$0]) }
     nonisolated private static let signedOutNotification = "claudeSignedOut"
+    nonisolated private static let missionHoldPrefix = "missionHold-"
     nonisolated private static let lowBatteryNotification = "lowBattery"
 
     /// The turn end a notification's Reply answers: that agent's, then.
@@ -315,6 +316,15 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
         withdraw(Self.signedOutNotification)
     }
 
+    func postMissionHold(workspaceID: String, title: String, column: Int, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Message waiting for " + title
+        content.body = body
+        content.sound = .default
+        content.userInfo = ["workspaceID": workspaceID, "columnIndex": column]
+        post(content, as: Self.missionHoldPrefix + workspaceID + "-\(column)")
+    }
+
     /// Comes over Nirux too: the user may be away from it.
     func postLowBattery(title: String, body: String) {
         let content = UNMutableNotificationContent()
@@ -447,6 +457,6 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated static func presentation(overNirux identifier: String) -> UNNotificationPresentationOptions {
-        identifier == lowBatteryNotification ? [.banner, .list, .sound] : []
+        identifier == lowBatteryNotification || identifier.hasPrefix(missionHoldPrefix) ? [.banner, .list, .sound] : []
     }
 }

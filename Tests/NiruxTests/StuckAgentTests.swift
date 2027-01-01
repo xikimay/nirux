@@ -399,6 +399,11 @@ final class StuckAgentTests: XCTestCase {
     func testTerminalWritesThatAreTheUsersText() {
         XCTAssertTrue(PtySession.isUserText(Data("hello".utf8)), "dictation, the emoji picker")
         XCTAssertTrue(PtySession.isUserText(Data("\u{1B}[200~git status\u{1B}[201~".utf8)), "a bracketed paste")
+        XCTAssertTrue(PtySession.isUserText(Data("\u{1B}[112;69:1u".utf8)), "Ctrl-P with Caps Lock")
+        XCTAssertTrue(PtySession.isUserText(Data("\u{1B}[27;5;112~".utf8)), "modifyOtherKeys Ctrl-P")
+        XCTAssertTrue(PtySession.isUserText(Data("\u{1B}[27;6;45~".utf8)), "Ctrl-Shift-minus")
+        XCTAssertFalse(PtySession.isUserText(Data("\u{1B}[112;5:3u".utf8)), "key release")
+        XCTAssertFalse(PtySession.isUserText(Data("\u{1B}[?5u".utf8)), "keyboard protocol reply")
         XCTAssertFalse(PtySession.isUserText(Data("\u{1B}[?62;22c".utf8)), "a device-attributes reply")
         XCTAssertFalse(PtySession.isUserText(Data("\u{1B}[I".utf8)), "a focus report")
         XCTAssertFalse(PtySession.isUserText(Data()))

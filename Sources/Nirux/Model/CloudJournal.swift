@@ -71,6 +71,11 @@ struct CloudJournal: Codable, Equatable {
     mutating func apply(_ event: NiruxCloud.Line.Event) {
         line = line.after(event)
         if line.isLost { pendingPaste = nil }
+        // A phone can reply to any ring. Close this one undelivered
+        // before any terminal, paste retry or handoff sees that reply.
+        for answer in line.runner?.toGive ?? [] where answer.stop.hasPrefix(Self.missionAlertPrefix) {
+            line = line.after(.agent(.misses(seq: answer.seq)))
+        }
     }
 
     /// While a machine has its session.
@@ -105,5 +110,27 @@ extension CloudJournal {
         leadGeneration = try saved.decodeIfPresent(UUID.self, forKey: .leadGeneration)
         copy = try saved.decodeIfPresent(Copy.self, forKey: .copy) ?? Copy()
         retiredAt = try saved.decodeIfPresent(Date.self, forKey: .retiredAt)
+    }
+}
+
+extension CloudJournal {
+    static let missionAlertPrefix = "mission-hold-"
+
+    var missionAlerts: [NiruxCloud.Runner.Stop] {
+        stops.filter { $0.name.hasPrefix(Self.missionAlertPrefix) }
+    }
+
+    private var stops: [NiruxCloud.Runner.Stop] {
+        line.runner?.waits.map { .init(name: $0) } ?? []
+    }
+
+    mutating func openMissionAlert(_ name: String, text: String) {
+        let waits = stops + [.init(name: name)]
+        apply(.agent(.said(text)))
+        apply(.agent(.waits(at: waits)))
+    }
+
+    mutating func closeMissionAlert(_ name: String) {
+        apply(.agent(.waits(at: stops.filter { $0.name != name })))
     }
 }
