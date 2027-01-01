@@ -17,9 +17,10 @@ final class ProductPollingTests: XCTestCase {
         return try XCTUnwrap(register.item(id))
     }
 
-    private func poll(_ task: inout ProductTask, minute: Int, answer: ProductEvidence.Tests?, expected: Bool, revisit: Bool = false, line: UInt = #line) throws {
+    private func poll(_ task: inout ProductTask, minute: Int, answer: ProductEvidence.Tests?, expected: Bool,
+                      opened: Int? = nil, line: UInt = #line) throws {
         let date = start.addingTimeInterval(TimeInterval(60 * minute))
-        let snapshot = ProductEvidence(live: [:], past: [:], revisitBlocked: revisit)
+        let snapshot = ProductEvidence(live: [:], past: [:], openedAt: opened.map { start.addingTimeInterval(TimeInterval(60 * $0)) })
         let asked = OSAllocatedUnfairLock(initialState: false)
         let news = snapshot.read([task], at: date, lookup: { _ in
             XCTFail("Already merged")
@@ -43,7 +44,7 @@ final class ProductPollingTests: XCTestCase {
         try poll(&task, minute: 29, answer: [], expected: false)
         try poll(&task, minute: 30, answer: nil, expected: true)
         try poll(&task, minute: 31, answer: [], expected: true)
-        try poll(&task, minute: 1440, answer: [], expected: false, revisit: true)
+        try poll(&task, minute: 1440, answer: [], expected: false, opened: 1440)
         XCTAssertEqual(task.events, events)
         let other = String(repeating: "b", count: 40)
         task.settle([.init(number: 7, url: url, state: .carried, head: other)], at: start)
@@ -63,15 +64,28 @@ final class ProductPollingTests: XCTestCase {
             }
             try poll(&task, minute: 1440, answer: [], expected: false)
             XCTAssertEqual(task.pullRequests.first?.tests, block)
-            try poll(&task, minute: 1441, answer: block, expected: true, revisit: true)
-            try poll(&task, minute: 1442, answer: block, expected: false, revisit: true)
-            try poll(&task, minute: 1451, answer: [.init("test", .passed)], expected: true, revisit: true)
+            try poll(&task, minute: 1441, answer: nil, expected: true, opened: 1441)
+            try poll(&task, minute: 1442, answer: block, expected: true, opened: 1441)
+            try poll(&task, minute: 1443, answer: block, expected: false, opened: 1443)
+            try poll(&task, minute: 1452, answer: block, expected: false, opened: 1443)
+            try poll(&task, minute: 1452, answer: [.init("test", .passed)], expected: true, opened: 1452)
             XCTAssertEqual(task.pullRequests.first?.tests.first?.result, .passed)
         }
         var task = try merged([.init("test", .failed)])
         try poll(&task, minute: 0, answer: [.init("test", .pending)], expected: true)
         try poll(&task, minute: 5, answer: [.init("test", .passed)], expected: true)
         try poll(&task, minute: 30, answer: [], expected: false)
+    }
+
+    func testOpeningProductBetweenPollsAndCorrectingTheClock() throws {
+        let failed = [ProductTask.TestRun("test", .failed)]
+        var task = try merged(failed)
+        try poll(&task, minute: 240, answer: failed, expected: true)
+        try poll(&task, minute: 300, answer: failed, expected: false)
+        try poll(&task, minute: 300, answer: failed, expected: true, opened: 300)
+        try poll(&task, minute: 301, answer: failed, expected: false, opened: 300)
+        try poll(&task, minute: 260, answer: failed, expected: true, opened: 300)
+        try poll(&task, minute: 261, answer: failed, expected: false, opened: 300)
     }
 
     private struct StandIn: Sendable {
@@ -186,8 +200,9 @@ final class ProductPollingTests: XCTestCase {
         var saved = task
         saved.settle(snapshot.pulls(task, changelog: nil, news: news), at: start.addingTimeInterval(60))
         XCTAssertNil(read(saved, after: 120).found[url])
+        XCTAssertEqual(read(saved, after: 0).found[url]?.state, .closed)
         XCTAssertEqual(read(saved, after: 660).found[url]?.state, .closed)
-        XCTAssertEqual(github.calls.withLock { $0.count }, 3)
+        XCTAssertEqual(github.calls.withLock { $0.count }, 4)
     }
 
     func testTheNextPollRetriesAfterANetworkFailure() {
@@ -195,9 +210,11 @@ final class ProductPollingTests: XCTestCase {
         let reads = github.client()
         XCTAssertNil(reads.check(url, sha))
         XCTAssertNil(reads.check(url, sha))
+        XCTAssertNil(reads.check(url, String(repeating: "b", count: 40)))
+        XCTAssertEqual(github.calls.withLock { $0.count }, 2)
         github.date.withLock { $0.addTimeInterval(60) }
         XCTAssertNil(reads.check(url, sha))
-        XCTAssertEqual(github.calls.withLock { $0.count }, 2)
+        XCTAssertEqual(github.calls.withLock { $0.count }, 3)
     }
 
     func testRefusalWithNoResetRetriesAfterFiveMinutes() {

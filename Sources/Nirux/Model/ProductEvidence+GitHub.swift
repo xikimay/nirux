@@ -60,8 +60,10 @@ extension ProductEvidence {
                     pauseForQuota(reset ?? known)
                 case .secondaryRateLimit:
                     pause(until: date.addingTimeInterval(15 * 60))
-                case .ghMissing, .notSignedIn, .noAnswer:
+                case .ghMissing, .notSignedIn:
                     pause(until: date.addingTimeInterval(30))
+                case .noAnswer:
+                    budget.withLock { $0.retry[request] = max($0.retry[request] ?? .distantPast, date.addingTimeInterval(30)) }
                 case .refused, .unreadable:
                     budget.withLock { $0.retry[request] = date.addingTimeInterval(15 * 60) }
                 }

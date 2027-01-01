@@ -9,6 +9,7 @@ extension ProductRegisterView {
 
         /// Those the ledger keeps of each session.
         var past: [String: [AgentSessionRecord.PullRequest]] = [:]
+        var openedAt: Date?
         /// Far away while GitHub is asked.
         var next: Date = .distantPast
     }
@@ -69,7 +70,8 @@ extension ProductRegisterView {
         lookUps.past = shell.productHistory(in: space.id)
         let tasks = register.items.filter { !$0.isClosed }
         var snapshot = observations
-        snapshot.revisitBlocked = lookUps.next == .distantPast
+        if lookUps.openedAt == nil { lookUps.openedAt = date }
+        snapshot.openedAt = lookUps.openedAt
         lookUps.next = .distantFuture
         shell.readProductEvidence(tasks, snapshot: snapshot, at: date) { [weak self] news in
             guard let self, self.shell?.productRegister === self else { return }

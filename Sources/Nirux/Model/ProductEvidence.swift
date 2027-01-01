@@ -9,7 +9,7 @@ struct ProductEvidence: Sendable {
 
     var live: [String: PRInfo]
     var past: [String: [AgentSessionRecord.PullRequest]]
-    var revisitBlocked = false
+    var openedAt: Date?
 
     struct News: Sendable {
         var readAt: Date?
@@ -76,10 +76,9 @@ struct ProductEvidence: Sendable {
     /// Missing several polls costs one read on return. A failed read leaves the same poll due.
     private func due(_ pull: ProductTask.PullRequest, last: Date?, at date: Date) -> Bool {
         guard pull.tests.isEmpty || pull.tests.contains(where: \.result.blocksAfterMerge) else { return false }
-        guard let last else { return true }
+        guard let last, last <= date else { return true }
+        if !pull.tests.isEmpty, let openedAt, openedAt <= date, openedAt.timeIntervalSince(last) >= MergeWait.lookUpInterval { return true }
         let merged = pull.mergedAt ?? pull.firstSeen
-        if revisitBlocked, !pull.tests.isEmpty, date.timeIntervalSince(merged) >= 8 * 3600,
-           date.timeIntervalSince(last) >= MergeWait.lookUpInterval { return true }
         let minutes = pull.tests.isEmpty ? [5, 30] : [5, 15, 30, 60, 120, 240, 480]
         return minutes.contains { minute in
             let due = merged.addingTimeInterval(TimeInterval(minute * 60))
@@ -93,7 +92,7 @@ struct ProductEvidence: Sendable {
         var urls = Set<String>()
         for task in tasks {
             let closed = task.pullRequests.filter { pull in
-                guard pull.standing == .closed, let last = task.checkDates[pull.url] else { return false }
+                guard pull.standing == .closed, let last = task.checkDates[pull.url], last <= date else { return false }
                 return date.timeIntervalSince(last) < MergeWait.lookUpInterval
             }
             urls.formUnion(archived(task).subtracting(closed.map(\.url)))
