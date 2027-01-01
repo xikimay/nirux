@@ -517,6 +517,7 @@ final class NiruxShellView: NSView {
     /// painted before the resize end up with broken text because their
     /// internal grid still matches the old size.
     private var resizeRedrawTimer: Timer?
+    private(set) var cameraReleaseTimer: Timer?
     /// Displays woke or changed since terminals were last told theirs
     /// (see `sendDisplayToTerminals`).
     var needsDisplayResync = false
@@ -1592,15 +1593,15 @@ extension NiruxShellView {
     /// button's or a menu's tracking takes; the default run loop mode runs
     /// it once that tracking is over.
     private func scheduleCameraRelease(after delay: TimeInterval = NSEvent.doubleClickInterval) {
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(releaseHeldCameras), object: nil)
-        perform(#selector(releaseHeldCameras), with: nil, afterDelay: delay)
+        cameraReleaseTimer?.invalidate()
+        cameraReleaseTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseHeldCameras() }
+        }
     }
 
-    @objc private func releaseHeldCameras() {
-        // A drag or a long press goes on; a double-click's interval counts
-        // from the mouse-up.
-        let wait = NSEvent.pressedMouseButtons & 1 != 0
-            ? NSEvent.doubleClickInterval : NSEvent.doubleClickInterval - sideEffects.secondsSinceMouseUp()
+    private func releaseHeldCameras() {
+        cameraReleaseTimer = nil
+        let wait = NSEvent.doubleClickInterval - sideEffects.secondsSinceMouseUp()
         guard wait <= 0 else { return scheduleCameraRelease(after: wait) }
         // A swipe under way keeps its hold.
         let held = workspaces.filter { $0.heldCamera != nil && $0 !== swipedWorkspace }

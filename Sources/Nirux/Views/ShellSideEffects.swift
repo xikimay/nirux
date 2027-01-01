@@ -204,10 +204,11 @@ struct ShellSideEffects {
         try await CookieImporter.importCookies(from: source, into: WebViewColumn.sharedDataStore)
     }
 
-    /// Seconds since the last left mouse-up, even one a button's or a menu's
-    /// tracking took from the app.
+    /// Zero during a press, otherwise seconds since the last left mouse-up,
+    /// including one a button's or a menu's tracking took from the app.
     var secondsSinceMouseUp: @MainActor () -> TimeInterval = {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp)
+        if NSEvent.pressedMouseButtons & 1 != 0 { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp)
     }
 
     /// A drag's own ticks (`HeldPress`) on or off: tests post theirs.

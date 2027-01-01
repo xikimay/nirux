@@ -791,9 +791,15 @@ final class PhoneLeadTests: XCTestCase {
                 cloud.failImage = send == .photoFailed
                 cloud.earlierAnswer = send == .answeredElsewhere ? "Monday" : nil
                 cloud.earlierPhoto = send == .answeredWithPhoto ? image.id : nil
+                let reads = cloud.journalReads
                 let failure = await list.reply("Friday", pictures: send == .photoFailed ? [image] : [], to: row, target: .wait(question)) { [question] }
                 XCTAssertNotNil(failure)
-                await list.load()
+                if send == .answeredElsewhere || send == .answeredWithPhoto {
+                    // A recorded answer starts its own refresh, even when it differs from ours.
+                    try await waitUntil("the receipt's journal refresh") { cloud.journalReads > reads }
+                } else {
+                    await list.load()
+                }
             }
             XCTAssertEqual(cloud.writes, sends.map { $0 == .photoFailed ? "images" : "commands" })
 
@@ -1187,6 +1193,7 @@ private final class LeadFixture {
     var card: [String: Any]
     var rows: [[String: Any]] = []
     var showCard = true
+    private(set) var journalReads = 0
     var leadReads: Int { leadQueries.count }
     var leadQueries: [String?] = []
     var leadQueriesAtStop: [String?] = []
@@ -1314,6 +1321,7 @@ private final class LeadFixture {
             return (Data(), response)
         }
         if url.lastPathComponent == "journal" {
+            journalReads += 1
             if denyJournal {
                 let body = try JSONSerialization.data(withJSONObject: try XCTUnwrap(fixture["refused"]))
                 return (body, HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!)

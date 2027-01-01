@@ -2164,116 +2164,14 @@ extension CloudJournalFlowTests {
     }
 }
 
-/// The end of a turn is a wait any screen answers, the answer typed at
-/// Claude's prompt: when it may be typed, and what closes the wait.
 @MainActor
-final class CloudJournalAnswerFlowTests: XCTestCase {
-    func testAnOverlongImageReplyLeavesTheWaitOpenForACorrection() throws {
-        try withClaudeTask { harness, task, cloud, worker in
-            cloud.version = 7
-            let wait = try question(in: task, harness, cloud)
-            let id = UUID()
-            let bad = cloud.answer(String(repeating: "🌕", count: 7_601), to: wait, images: [id])
-            sync(harness, until: "the Mac declines the incompatible answer") {
-                harness.shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.headline == "Image reply too long"
-            }
-            XCTAssertFalse(cloud.requests.contains { $0.contains("/images/") })
-            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
-            XCTAssertFalse(worker.typed.contains("🌕"))
-            let correction = cloud.answer("Use the corrected answer", to: wait)
-            try takes("Use the corrected answer", worker, in: task, harness)
-            sync(harness, until: "only the corrected answer reaches the agent") {
-                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == correction }
-                    && worker.input.contains("Use the corrected answer")
-            }
-            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == bad })
-            XCTAssertNil(harness.shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
-        }
-    }
+private func close(_ task: WorkspaceState, _ harness: UIFlowHarness) throws {
+    harness.shell.closeWorkspace(at: try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
+    harness.waitUntil("the task gone") { !harness.shell.workspaces.contains { $0 === task } }
+}
 
-    func testAPhotoReplyReachesOnlyItsTurnWithTheDownloadedFile() throws {
-        try withClaudeTask { harness, task, cloud, worker in
-            cloud.version = 7
-            harness.shell.cloudJournalCenter.retryDelay = 0
-            let wait = try question(in: task, harness, cloud)
-            let id = UUID()
-            let image = Data([137, 80, 78, 71])
-            let path = "/tasks/task_synthetic1/images/\(id.uuidString.lowercased())"
-            XCTAssertEqual(cloud.entries.filter { $0.type == "side.speaks" }.compactMap { $0.fields["protocol"] as? Int }, [7])
-            cloud.answer("/clear", to: wait, images: [id])
-            let answer = cloud.answer("", to: wait, images: [id])
-            sync(harness, until: "the photo is requested") { cloud.requests.contains("GET \(path)") }
-            XCTAssertFalse(worker.typed.contains(id.uuidString))
-            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
-            let shell = harness.shell
-            let key = try XCTUnwrap(task.cloudJournal?.line.key)
-            let shares = shell.sideEffects.sharesTerminalInput
-            shell.sideEffects.sharesTerminalInput = { _, _ in true }
-            cloud.pictures[path] = image
-            sync(harness, until: "the files wait for exclusive input") {
-                if case .ready(answer, _) = shell.cloudJournalCenter.pictures[key] { true } else { false }
-            }
-            guard case .ready(_, let paths) = shell.cloudJournalCenter.pictures[key] else { return XCTFail() }
-            let missing = try XCTUnwrap(paths.first)
-            try FileManager.default.removeItem(at: missing)
-            defer { try? FileManager.default.removeItem(at: missing.deletingLastPathComponent()) }
-            let requests = cloud.requests.count
-            cloud.pictures[path] = nil
-            shell.sideEffects.sharesTerminalInput = shares
-            sync(harness, until: "the missing attachment is requested again") {
-                cloud.requests.dropFirst(requests).contains("GET \(path)")
-            }
-            XCTAssertFalse(worker.typed.contains(id.uuidString))
-            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
-            cloud.pictures[path] = image
-            try takes("\(id.uuidString).png", worker, in: task, harness)
-            sync(harness, until: "the photo reaches the waiting agent") {
-                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
-                    && worker.input.contains("\(id.uuidString).png")
-            }
-            XCTAssertFalse(worker.typed.contains("/clear"))
-            let file = try XCTUnwrap(worker.input.components(separatedBy: .newlines)
-                .first(where: { $0.contains(id.uuidString) })?.components(separatedBy: "\u{1B}").first)
-            let url = URL(fileURLWithPath: file)
-            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-            XCTAssertEqual(try Data(contentsOf: url), image)
-            XCTAssertEqual(worker.input.components(separatedBy: id.uuidString).count, 2)
-        }
-    }
-
-    func testQuietClaudeStopAcceptsAContinuationWithoutAskingForOne() throws {
-        try withClaudeTask { harness, task, cloud, worker in
-            cloud.version = 7
-            let wait = try question(in: task, harness, cloud, saying: "Tests passed.")
-            let digest = try cloud.digest()
-            XCTAssertNil(digest.question)
-            XCTAssertEqual(digest.current.map(\.id), [wait])
-            cloud.answer("Continue", to: wait)
-            try takes("Continue", worker, in: task, harness)
-        }
-    }
-
-    func testAnAnswerFromAnyScreenIsTypedAtClaudesPrompt() throws {
-        try withClaudeTask { harness, task, cloud, worker in
-            let wait = try question(in: task, harness, cloud)
-            XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.map { $0.fields["text"] as? String }, ["Shall I renew it?"])
-
-            cloud.answer(" /clear", to: wait)
-            cloud.answer("!rm -rf build", to: wait)
-            cloud.answer("& fix the tests", to: wait)
-            cloud.answer("\u{FEFF}!rm -rf build", to: wait)
-            cloud.answer("＃ remember this", to: wait)
-            let answer = cloud.answer("Yes, renew it", to: wait)
-            try takes("Yes, renew it", worker, in: task, harness)
-            XCTAssertFalse(["/clear", "rm -rf", "fix the tests", "remember this"].contains(where: worker.typed.contains), "commands never typed: \(worker.typed)")
-            sync(harness, until: "its wait closed by that answer") {
-                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] as? Int == answer }
-            }
-            for _ in 0..<3 { harness.shell.syncCloudJournals(snapshot: harness.shownReading()) }
-            XCTAssertEqual(worker.input.components(separatedBy: "Yes, renew it").count, 2, "typed once")
-        }
-    }
-
+@MainActor
+final class CloudJournalCopyFlowTests: XCTestCase {
     /// A task whose Claude ends turns as `end` says, its transcript growing by `line`.
     private func withCopiedTask(
         direct: Bool = false,
@@ -3432,6 +3330,117 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         XCTAssertEqual(copy.sent.map(\.held.bytes), [1, 14, 15, 16, 17, 18, 19, 20])
         XCTAssertEqual(copy.oldest, left(1))
     }
+}
+
+/// The end of a turn is a wait any screen answers, the answer typed at
+/// Claude's prompt: when it may be typed, and what closes the wait.
+@MainActor
+final class CloudJournalReplyFlowTests: XCTestCase {
+    func testAnOverlongImageReplyLeavesTheWaitOpenForACorrection() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            let wait = try question(in: task, harness, cloud)
+            let id = UUID()
+            let bad = cloud.answer(String(repeating: "🌕", count: 7_601), to: wait, images: [id])
+            sync(harness, until: "the Mac declines the incompatible answer") {
+                harness.shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.headline == "Image reply too long"
+            }
+            XCTAssertFalse(cloud.requests.contains { $0.contains("/images/") })
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
+            XCTAssertFalse(worker.typed.contains("🌕"))
+            let correction = cloud.answer("Use the corrected answer", to: wait)
+            try takes("Use the corrected answer", worker, in: task, harness)
+            sync(harness, until: "only the corrected answer reaches the agent") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == correction }
+                    && worker.input.contains("Use the corrected answer")
+            }
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == bad })
+            XCTAssertNil(harness.shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+        }
+    }
+
+    func testAPhotoReplyReachesOnlyItsTurnWithTheDownloadedFile() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            harness.shell.cloudJournalCenter.retryDelay = 0
+            let wait = try question(in: task, harness, cloud)
+            let id = UUID()
+            let image = Data([137, 80, 78, 71])
+            let path = "/tasks/task_synthetic1/images/\(id.uuidString.lowercased())"
+            XCTAssertEqual(cloud.entries.filter { $0.type == "side.speaks" }.compactMap { $0.fields["protocol"] as? Int }, [7])
+            cloud.answer("/clear", to: wait, images: [id])
+            let answer = cloud.answer("", to: wait, images: [id])
+            sync(harness, until: "the photo is requested") { cloud.requests.contains("GET \(path)") }
+            XCTAssertFalse(worker.typed.contains(id.uuidString))
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
+            let shell = harness.shell
+            let key = try XCTUnwrap(task.cloudJournal?.line.key)
+            let shares = shell.sideEffects.sharesTerminalInput
+            shell.sideEffects.sharesTerminalInput = { _, _ in true }
+            cloud.pictures[path] = image
+            sync(harness, until: "the files wait for exclusive input") {
+                if case .ready(answer, _) = shell.cloudJournalCenter.pictures[key] { true } else { false }
+            }
+            guard case .ready(_, let paths) = shell.cloudJournalCenter.pictures[key] else { return XCTFail() }
+            let missing = try XCTUnwrap(paths.first)
+            try FileManager.default.removeItem(at: missing)
+            defer { try? FileManager.default.removeItem(at: missing.deletingLastPathComponent()) }
+            let requests = cloud.requests.count
+            cloud.pictures[path] = nil
+            shell.sideEffects.sharesTerminalInput = shares
+            sync(harness, until: "the missing attachment is requested again") {
+                cloud.requests.dropFirst(requests).contains("GET \(path)")
+            }
+            XCTAssertFalse(worker.typed.contains(id.uuidString))
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
+            cloud.pictures[path] = image
+            try takes("\(id.uuidString).png", worker, in: task, harness)
+            sync(harness, until: "the photo reaches the waiting agent") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+                    && worker.input.contains("\(id.uuidString).png")
+            }
+            XCTAssertFalse(worker.typed.contains("/clear"))
+            let file = try XCTUnwrap(worker.input.components(separatedBy: .newlines)
+                .first(where: { $0.contains(id.uuidString) })?.components(separatedBy: "\u{1B}").first)
+            let url = URL(fileURLWithPath: file)
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            XCTAssertEqual(try Data(contentsOf: url), image)
+            XCTAssertEqual(worker.input.components(separatedBy: id.uuidString).count, 2)
+        }
+    }
+
+    func testQuietClaudeStopAcceptsAContinuationWithoutAskingForOne() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            let wait = try question(in: task, harness, cloud, saying: "Tests passed.")
+            let digest = try cloud.digest()
+            XCTAssertNil(digest.question)
+            XCTAssertEqual(digest.current.map(\.id), [wait])
+            cloud.answer("Continue", to: wait)
+            try takes("Continue", worker, in: task, harness)
+        }
+    }
+
+    func testAnAnswerFromAnyScreenIsTypedAtClaudesPrompt() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let wait = try question(in: task, harness, cloud)
+            XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.map { $0.fields["text"] as? String }, ["Shall I renew it?"])
+
+            cloud.answer(" /clear", to: wait)
+            cloud.answer("!rm -rf build", to: wait)
+            cloud.answer("& fix the tests", to: wait)
+            cloud.answer("\u{FEFF}!rm -rf build", to: wait)
+            cloud.answer("＃ remember this", to: wait)
+            let answer = cloud.answer("Yes, renew it", to: wait)
+            try takes("Yes, renew it", worker, in: task, harness)
+            XCTAssertFalse(["/clear", "rm -rf", "fix the tests", "remember this"].contains(where: worker.typed.contains), "commands never typed: \(worker.typed)")
+            sync(harness, until: "its wait closed by that answer") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] as? Int == answer }
+            }
+            for _ in 0..<3 { harness.shell.syncCloudJournals(snapshot: harness.shownReading()) }
+            XCTAssertEqual(worker.input.components(separatedBy: "Yes, renew it").count, 2, "typed once")
+        }
+    }
 
     /// A journal saved before tasks of other agents showed reads back as a
     /// Claude task's, with its question's owner.
@@ -3660,226 +3669,6 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
             }
             XCTAssertFalse(worker.typed.contains("Yes, renew it"), worker.typed)
-        }
-    }
-
-    func testTurningTheSwitchOffClosesItsQuestion() throws {
-        try leavingThePage { _, task, _ in try show(task, false) }
-    }
-
-    func testClosingATaskClosesItsQuestion() throws {
-        try leavingThePage { harness, task, _ in try close(task, harness) }
-    }
-
-    /// Its journal goes on once the server is back, after a relaunch.
-    func testATaskClosedWhileTheServerIsOutSaysSoAfterARelaunch() throws {
-        try leavingThePage { harness, task, cloud in
-            let center = harness.shell.cloudJournalCenter
-            center.retryDelay = 0
-            let wait = try XCTUnwrap(task.cloudJournal?.line.runner?.waits.first)
-            let seq = cloud.answer("Before closing", to: wait)
-            harness.shell.sideEffects.pasteCloudAnswer = { _, _, _, done in done(.init(outcome: .cancelled, written: 1), 0) }
-            sync(harness, until: "the task has a partial paste") { task.cloudJournal?.pendingPaste == seq }
-            cloud.isDown = true
-            try close(task, harness)
-            sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
-            harness.waitUntil("the offline request finished") { center.performing.isEmpty }
-            XCTAssertTrue(harness.shell.saveState())
-            center.retiring = try XCTUnwrap(Persistence.load()?.retiringCloudJournals).elements.map(\.relaunched)
-            center.tokens[Self.server]?.readAt = .distantPast
-            let token = harness.shell.sideEffects.cloudToken
-            harness.shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadUnknown) }
-            sync(harness, until: "the failed Keychain read is cached") {
-                if case .failure? = center.tokens[Self.server]?.answer { return true }
-                return false
-            }
-            XCTAssertEqual(center.retiring.count, 1, "kept")
-            XCTAssertNil(try XCTUnwrap(center.retiring.first).pendingPaste, "retirement clears a partial paste")
-            let readsAfterRecovery = OSAllocatedUnfairLock(initialState: 0)
-            harness.shell.sideEffects.cloudToken = { server in
-                readsAfterRecovery.withLock { $0 += 1 }
-                return try token(server)
-            }
-            cloud.isDown = false
-            harness.shell.syncCloudJournals(snapshot: harness.shownReading())
-            XCTAssertEqual(readsAfterRecovery.withLock { $0 }, 0, "the failed read is held until the next refresh")
-            center.tokens[Self.server]?.readAt = .distantPast
-        }
-    }
-
-    /// A token Access turns down stops the space's tasks and says so by the
-    /// switch; they go on once Settings holds another.
-    func testATokenTurnedDownWaitsForAnother() throws {
-        try withClaudeTask { harness, task, cloud, _ in
-            let shell = harness.shell
-            let center = shell.cloudJournalCenter
-            _ = try question(in: task, harness, cloud)
-            cloud.turnsTokensDown = true
-            try hook(.userPromptSubmit, of: try XCTUnwrap(task.columns.first), in: shell)
-            sync(harness, until: "the token turned down") { center.turnedDown[Self.server] != nil }
-            sync(harness, until: "a heartbeat after") { true }
-            XCTAssertTrue(center.performing.isEmpty, "nothing sent with it")
-            XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages dropped meanwhile")
-            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
-            let note = try XCTUnwrap(shell.spaceSettings).defaults.cloudProblemLabel
-            harness.waitUntil("the refusal shown") { !note.isHidden }
-            XCTAssertTrue(note.stringValue.contains("turned the token down"), note.stringValue)
-
-            cloud.turnsTokensDown = false
-            shell.sideEffects.cloudToken = { $0 == Self.server ? NiruxCloud.ServiceToken(clientID: "4f2e.access", clientSecret: "n3w") : nil }
-            center.tokens[Self.server]?.readAt = .distantPast
-            sync(harness, until: "Claude working on the server") {
-                cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "working"
-            }
-            XCTAssertNil(center.turnedDown[Self.server])
-        }
-    }
-
-    func testChainedWriteUsesTheOriginalTokenAfterTheCachedTokenChanges() throws {
-        try withClaudeTask { harness, task, cloud, _ in
-            let shell = harness.shell
-            let center = shell.cloudJournalCenter
-            let server = Self.server
-            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
-            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
-            shell.sideEffects.cloudTransport = { request in
-                try await MainActor.run {
-                    let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
-                    if request.url?.path == "/tasks" {
-                        // The start succeeds with the old client. Its chained write still uses that client.
-                        center.tokens[server] = (.success(new), Date())
-                    } else if request.httpMethod == "POST" {
-                        cloud.turnsTokensDown = id == old.clientID
-                        if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
-                    }
-                    return try cloud.answer(request)
-                }
-            }
-            try show(task, true)
-            sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
-            harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
-            XCTAssertEqual(center.turnedDown[server]?.token, old)
-            sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
-        }
-    }
-
-    func testARefusalBelongsToTheClientThatSentTheRequest() throws {
-        try withClaudeTask { harness, task, cloud, _ in
-            let shell = harness.shell
-            let center = shell.cloudJournalCenter
-            let server = Self.server
-            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
-            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
-            shell.sideEffects.cloudTransport = { request in
-                try await MainActor.run {
-                    let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
-                    if request.url?.path != "/tasks", request.httpMethod == "POST" {
-                        cloud.turnsTokensDown = id == old.clientID
-                        if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
-                    }
-                    return try cloud.answer(request)
-                }
-            }
-            try show(task, true)
-            sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
-            shell.sideEffects.cloudToken = { $0 == server ? new : nil }
-            harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
-            XCTAssertEqual(center.turnedDown[server]?.token, old)
-            XCTAssertEqual(try center.tokens[server]?.answer.get(), old)
-            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
-            let defaults = try XCTUnwrap(shell.spaceSettings).defaults
-            harness.waitUntil("Settings read the replacement token") { defaults.cloudProblemRead == nil }
-            XCTAssertTrue(defaults.cloudProblemLabel.isHidden, "Settings already holds the replacement")
-            center.tokens[server]?.readAt = .distantPast
-            sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
-        }
-    }
-
-    func testSpaceSettingsReportsADeniedKeychainReadOffTheMainThread() throws {
-        try withClaudeTask { harness, task, _, _ in
-            try show(task, true)
-            let main = OSAllocatedUnfairLock(initialState: false)
-            harness.shell.sideEffects.cloudToken = { _ in
-                main.withLock { $0 = Thread.isMainThread }
-                throw CocoaError(.fileReadNoPermission)
-            }
-            harness.shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
-            let pane = try XCTUnwrap(harness.shell.spaceSettings).defaults
-            harness.waitUntil("the token read completed") { pane.cloudProblemRead == nil }
-            XCTAssertFalse(main.withLock { $0 })
-            XCTAssertFalse(pane.cloudProblemLabel.isHidden)
-            XCTAssertTrue(pane.cloudProblemLabel.stringValue.contains(CocoaError(.fileReadNoPermission).localizedDescription))
-        }
-    }
-
-    func testAServerChangeReplacesThePendingKeychainWarning() throws {
-        try withClaudeTask { harness, task, _, _ in
-            let shell = harness.shell
-            let next = URL(string: "https://spruce.example.com")!
-            try show(task, true)
-            let started = OSAllocatedUnfairLock(initialState: false)
-            let gate = DispatchSemaphore(value: 0)
-            defer { gate.signal() }
-            shell.sideEffects.cloudToken = { server in
-                if server == next { return nil }
-                started.withLock { $0 = true }
-                gate.wait()
-                throw CocoaError(.fileReadNoPermission)
-            }
-            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
-            let pane = try XCTUnwrap(shell.spaceSettings).defaults
-            harness.waitUntil("the old server's read started") { started.withLock { $0 } }
-            let oldRead = try XCTUnwrap(pane.cloudProblemRead)
-            let app = NiruxApp()
-            app.shell = shell
-            XCTAssertTrue(app.writeCloudServer(next))
-            harness.waitUntil("the new server's warning") { pane.cloudProblemRead == nil }
-            var oldFinished = false
-            Task {
-                await oldRead.value
-                oldFinished = true
-            }
-            gate.signal()
-            harness.waitUntil("the old server's warning task finished") { oldFinished }
-            XCTAssertFalse(pane.cloudProblemLabel.isHidden)
-            XCTAssertTrue(pane.cloudProblemLabel.stringValue.contains("holds no token"))
-        }
-    }
-
-    func testJournalHeartbeatsReadTheKeychainOffMain() throws {
-        try withClaudeTask { harness, task, _, _ in
-            let shell = harness.shell
-            let read = shell.sideEffects.cloudToken
-            let main = OSAllocatedUnfairLock(initialState: true)
-            shell.sideEffects.cloudToken = { server in
-                main.withLock { $0 = Thread.isMainThread }
-                return try read(server)
-            }
-            try show(task, true)
-            sync(harness, until: "the heartbeat cached the token") { shell.cloudJournalCenter.tokens[Self.server] != nil }
-            XCTAssertFalse(main.withLock { $0 })
-        }
-    }
-
-    func testAProtocolRefusalBelongsToTheTokenSent() throws {
-        try withClaudeTask { harness, task, cloud, _ in
-            let shell = harness.shell
-            let center = shell.cloudJournalCenter
-            let server = Self.server
-            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
-            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
-            shell.sideEffects.cloudTransport = { request in
-                try await MainActor.run {
-                    cloud.turnsTokensDown = request.value(forHTTPHeaderField: "CF-Access-Client-Id") == old.clientID
-                    if cloud.turnsTokensDown { center.tokens[server] = (.success(new), Date()) }
-                    return try cloud.answer(request)
-                }
-            }
-            try show(task, true)
-            sync(harness, until: "the protocol request started") { center.protocolRequests[server] != nil }
-            harness.waitUntil("the protocol refused") { center.turnedDown[server] != nil }
-            XCTAssertEqual(center.turnedDown[server]?.token, old)
-            sync(harness, until: "the task shown with the replacement token") { cloud.entries.contains { $0.type == "task.status" } }
         }
     }
 
@@ -5045,6 +4834,229 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertTrue(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }, "delivered")
         }
     }
+}
+
+@MainActor
+final class CloudJournalLifecycleFlowTests: XCTestCase {
+    func testTurningTheSwitchOffClosesItsQuestion() throws {
+        try leavingThePage { _, task, _ in try show(task, false) }
+    }
+
+    func testClosingATaskClosesItsQuestion() throws {
+        try leavingThePage { harness, task, _ in try close(task, harness) }
+    }
+
+    /// Its journal goes on once the server is back, after a relaunch.
+    func testATaskClosedWhileTheServerIsOutSaysSoAfterARelaunch() throws {
+        try leavingThePage { harness, task, cloud in
+            let center = harness.shell.cloudJournalCenter
+            center.retryDelay = 0
+            let wait = try XCTUnwrap(task.cloudJournal?.line.runner?.waits.first)
+            let seq = cloud.answer("Before closing", to: wait)
+            harness.shell.sideEffects.pasteCloudAnswer = { _, _, _, done in done(.init(outcome: .cancelled, written: 1), 0) }
+            sync(harness, until: "the task has a partial paste") { task.cloudJournal?.pendingPaste == seq }
+            cloud.isDown = true
+            try close(task, harness)
+            sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
+            harness.waitUntil("the offline request finished") { center.performing.isEmpty }
+            XCTAssertTrue(harness.shell.saveState())
+            center.retiring = try XCTUnwrap(Persistence.load()?.retiringCloudJournals).elements.map(\.relaunched)
+            center.tokens[Self.server]?.readAt = .distantPast
+            let token = harness.shell.sideEffects.cloudToken
+            harness.shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadUnknown) }
+            sync(harness, until: "the failed Keychain read is cached") {
+                if case .failure? = center.tokens[Self.server]?.answer { return true }
+                return false
+            }
+            XCTAssertEqual(center.retiring.count, 1, "kept")
+            XCTAssertNil(try XCTUnwrap(center.retiring.first).pendingPaste, "retirement clears a partial paste")
+            let readsAfterRecovery = OSAllocatedUnfairLock(initialState: 0)
+            harness.shell.sideEffects.cloudToken = { server in
+                readsAfterRecovery.withLock { $0 += 1 }
+                return try token(server)
+            }
+            cloud.isDown = false
+            harness.shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(readsAfterRecovery.withLock { $0 }, 0, "the failed read is held until the next refresh")
+            center.tokens[Self.server]?.readAt = .distantPast
+        }
+    }
+
+    /// A token Access turns down stops the space's tasks and says so by the
+    /// switch; they go on once Settings holds another.
+    func testATokenTurnedDownWaitsForAnother() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            _ = try question(in: task, harness, cloud)
+            cloud.turnsTokensDown = true
+            try hook(.userPromptSubmit, of: try XCTUnwrap(task.columns.first), in: shell)
+            sync(harness, until: "the token turned down") { center.turnedDown[Self.server] != nil }
+            sync(harness, until: "a heartbeat after") { true }
+            XCTAssertTrue(center.performing.isEmpty, "nothing sent with it")
+            XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages dropped meanwhile")
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let note = try XCTUnwrap(shell.spaceSettings).defaults.cloudProblemLabel
+            harness.waitUntil("the refusal shown") { !note.isHidden }
+            XCTAssertTrue(note.stringValue.contains("turned the token down"), note.stringValue)
+
+            cloud.turnsTokensDown = false
+            shell.sideEffects.cloudToken = { $0 == Self.server ? NiruxCloud.ServiceToken(clientID: "4f2e.access", clientSecret: "n3w") : nil }
+            center.tokens[Self.server]?.readAt = .distantPast
+            sync(harness, until: "Claude working on the server") {
+                cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "working"
+            }
+            XCTAssertNil(center.turnedDown[Self.server])
+        }
+    }
+
+    func testChainedWriteUsesTheOriginalTokenAfterTheCachedTokenChanges() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let server = Self.server
+            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
+            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run {
+                    let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
+                    if request.url?.path == "/tasks" {
+                        // The start succeeds with the old client. Its chained write still uses that client.
+                        center.tokens[server] = (.success(new), Date())
+                    } else if request.httpMethod == "POST" {
+                        cloud.turnsTokensDown = id == old.clientID
+                        if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
+                    }
+                    return try cloud.answer(request)
+                }
+            }
+            try show(task, true)
+            sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
+            harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
+            XCTAssertEqual(center.turnedDown[server]?.token, old)
+            sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
+        }
+    }
+
+    func testARefusalBelongsToTheClientThatSentTheRequest() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let server = Self.server
+            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
+            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run {
+                    let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
+                    if request.url?.path != "/tasks", request.httpMethod == "POST" {
+                        cloud.turnsTokensDown = id == old.clientID
+                        if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
+                    }
+                    return try cloud.answer(request)
+                }
+            }
+            try show(task, true)
+            sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
+            shell.sideEffects.cloudToken = { $0 == server ? new : nil }
+            harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
+            XCTAssertEqual(center.turnedDown[server]?.token, old)
+            XCTAssertEqual(try center.tokens[server]?.answer.get(), old)
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let defaults = try XCTUnwrap(shell.spaceSettings).defaults
+            harness.waitUntil("Settings read the replacement token") { defaults.cloudProblemRead == nil }
+            XCTAssertTrue(defaults.cloudProblemLabel.isHidden, "Settings already holds the replacement")
+            center.tokens[server]?.readAt = .distantPast
+            sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
+        }
+    }
+
+    func testSpaceSettingsReportsADeniedKeychainReadOffTheMainThread() throws {
+        try withClaudeTask { harness, task, _, _ in
+            try show(task, true)
+            let main = OSAllocatedUnfairLock(initialState: false)
+            harness.shell.sideEffects.cloudToken = { _ in
+                main.withLock { $0 = Thread.isMainThread }
+                throw CocoaError(.fileReadNoPermission)
+            }
+            harness.shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let pane = try XCTUnwrap(harness.shell.spaceSettings).defaults
+            harness.waitUntil("the token read completed") { pane.cloudProblemRead == nil }
+            XCTAssertFalse(main.withLock { $0 })
+            XCTAssertFalse(pane.cloudProblemLabel.isHidden)
+            XCTAssertTrue(pane.cloudProblemLabel.stringValue.contains(CocoaError(.fileReadNoPermission).localizedDescription))
+        }
+    }
+
+    func testAServerChangeReplacesThePendingKeychainWarning() throws {
+        try withClaudeTask { harness, task, _, _ in
+            let shell = harness.shell
+            let next = URL(string: "https://spruce.example.com")!
+            try show(task, true)
+            let started = OSAllocatedUnfairLock(initialState: false)
+            let gate = DispatchSemaphore(value: 0)
+            defer { gate.signal() }
+            shell.sideEffects.cloudToken = { server in
+                if server == next { return nil }
+                started.withLock { $0 = true }
+                gate.wait()
+                throw CocoaError(.fileReadNoPermission)
+            }
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let pane = try XCTUnwrap(shell.spaceSettings).defaults
+            harness.waitUntil("the old server's read started") { started.withLock { $0 } }
+            let oldRead = try XCTUnwrap(pane.cloudProblemRead)
+            let app = NiruxApp()
+            app.shell = shell
+            XCTAssertTrue(app.writeCloudServer(next))
+            harness.waitUntil("the new server's warning") { pane.cloudProblemRead == nil }
+            var oldFinished = false
+            Task {
+                await oldRead.value
+                oldFinished = true
+            }
+            gate.signal()
+            harness.waitUntil("the old server's warning task finished") { oldFinished }
+            XCTAssertFalse(pane.cloudProblemLabel.isHidden)
+            XCTAssertTrue(pane.cloudProblemLabel.stringValue.contains("holds no token"))
+        }
+    }
+
+    func testJournalHeartbeatsReadTheKeychainOffMain() throws {
+        try withClaudeTask { harness, task, _, _ in
+            let shell = harness.shell
+            let read = shell.sideEffects.cloudToken
+            let main = OSAllocatedUnfairLock(initialState: true)
+            shell.sideEffects.cloudToken = { server in
+                main.withLock { $0 = Thread.isMainThread }
+                return try read(server)
+            }
+            try show(task, true)
+            sync(harness, until: "the heartbeat cached the token") { shell.cloudJournalCenter.tokens[Self.server] != nil }
+            XCTAssertFalse(main.withLock { $0 })
+        }
+    }
+
+    func testAProtocolRefusalBelongsToTheTokenSent() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let server = Self.server
+            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
+            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run {
+                    cloud.turnsTokensDown = request.value(forHTTPHeaderField: "CF-Access-Client-Id") == old.clientID
+                    if cloud.turnsTokensDown { center.tokens[server] = (.success(new), Date()) }
+                    return try cloud.answer(request)
+                }
+            }
+            try show(task, true)
+            sync(harness, until: "the protocol request started") { center.protocolRequests[server] != nil }
+            harness.waitUntil("the protocol refused") { center.turnedDown[server] != nil }
+            XCTAssertEqual(center.turnedDown[server]?.token, old)
+            sync(harness, until: "the task shown with the replacement token") { cloud.entries.contains { $0.type == "task.status" } }
+        }
+    }
 
     /// A start whose answer was lost may have made the task: closed, it
     /// still says it stopped there.
@@ -5090,11 +5102,6 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                     && cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
             }
         }
-    }
-
-    private func close(_ task: WorkspaceState, _ harness: UIFlowHarness) throws {
-        harness.shell.closeWorkspace(at: try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
-        harness.waitUntil("the task gone") { !harness.shell.workspaces.contains { $0 === task } }
     }
 
     /// A switch whose file can't be read leaves the task as it is.
