@@ -23,6 +23,34 @@ final class PtyExitTests: XCTestCase {
         XCTAssertEqual(held.filter { [0, terminal].contains($0) }, [0])
     }
 
+    /// Let go by another thread right as its shell is reaped: that thread
+    /// could then signal process 0, all of Nirux's group, or trap.
+    func testATerminalCanGoOnAnyThreadAsItsShellEnds() throws {
+        let folder = try temporaryFolder("nirux-exit")
+        useStateFolder(folder.path)
+        for _ in 0..<100 {
+            nonisolated(unsafe) let held = try (0..<10).map { _ in
+                let shell = PtySession()
+                shell.start(shell: "/usr/bin/true", args: [], cwd: folder.path)
+                return (pid: try XCTUnwrap(shell.shellPID), shell: Unmanaged.passRetained(shell))
+            }
+            let gone = DispatchSemaphore(value: 0)
+            let letGo: @Sendable () -> Void = {
+                var left = held
+                while !left.isEmpty {
+                    left.removeAll {
+                        guard kill($0.pid, 0) != 0 else { return false }
+                        $0.shell.release()
+                        return true
+                    }
+                }
+                gone.signal()
+            }
+            Thread(block: letGo).start()
+            waitUntil("the terminals to go") { gone.wait(timeout: .now()) == .success }
+        }
+    }
+
     /// A program can close its terminal and go on. The descriptor's number
     /// then goes to the next file Nirux opens: no key may reach that one.
     func testKeysNeverReachTheFileThatTookAClosedTerminalsNumber() throws {
