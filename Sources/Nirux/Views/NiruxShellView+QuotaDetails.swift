@@ -1,4 +1,5 @@
 import AppKit
+import NiruxCore
 
 struct QuotaPreview {
     let id = UUID()
@@ -21,15 +22,57 @@ extension NiruxShellView {
         }
     }
 
+    func setTaskQuotaPreference(_ preference: TaskQuotaPreference?, for task: WorkspaceState) {
+        let normalized = preference == .followSpace ? nil : preference
+        guard task.quotaPreference != normalized else { return }
+        task.quotaPreference = normalized
+        if normalized == .pinned {
+            transfers.clearWait(for: task.id)
+            if case .queued? = quotaHandoffs[task.id] { quotaHandoffs[task.id] = nil }
+        }
+        saveState()
+        updateSidebar()
+    }
+
     func quotaDiagnostic(_ task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> String? {
         if transfers.unreadable { return QuotaDecision.journal.reason }
         let record = transfers.records[task.id]
         if let record, record.phase.holdsMail { return record.diagnostic }
+        if let wait = transfers.waits[task.id] {
+            let clock = wait.nextCheckAt.map { "Next check " + ClaudeUsageLimits.clockText($0, now: now, calendar: .current) }
+            return [wait.diagnostic, clock].compactMap { $0 }.joined(separator: " · ")
+        }
+        if let column = taskWorker(task, snapshot: snapshot),
+           let evaluated = evaluateQuotaDecision(of: task, column: column, moment: Self.handoffMoment(of: column, snapshot: snapshot), snapshot: snapshot, now: now) {
+            let signal = planStandings.first { $0.agent == evaluated.sourceAgent }
+            let skipped = evaluated.result.skipped.isEmpty ? nil : "Skipped: " + evaluated.result.skipped.map {
+                "\($0.destination.provider.shortName) (\($0.reason))"
+            }.joined(separator: ", ")
+            let target = evaluated.handoff.map { handoff -> String in
+                let standing = planStandings.first { $0.agent == handoff.to }
+                return [standing?.line ?? QuotaHandoff.name(handoff.to), handoff.targetModel, handoff.targetModelGroup, standing?.leading?.detail]
+                    .compactMap { $0 }.joined(separator: " · ")
+            }
+            if evaluated.result.action != .stay || task.quotaPreference == .pinned || signal?.isInTrouble == true {
+                return [
+                    evaluated.result.code,
+                    evaluated.result.reason,
+                    signal?.line,
+                    signal?.leading?.detail,
+                    signal?.phrase(short: false, now: now, calendar: .current),
+                    target,
+                    skipped,
+                    "Next: \(evaluated.result.nextCondition)"
+                ].compactMap { $0 }.joined(separator: " · ")
+            }
+        }
         guard let (handoff, column, moment) = quotaHandoff(of: task, snapshot: snapshot) else {
             if let record { return record.diagnostic }
             if let worker = taskWorker(task, snapshot: snapshot), let agent = worker.pty?.runningAgent(snapshot: snapshot),
-               let other = QuotaHandoff.other(agent), let plan = planStandings.first(where: { $0.agent == agent && $0.isInTrouble }) {
-                return [plan.line, QuotaHandoff.name(other), QuotaDecision.capacity.reason].joined(separator: " · ")
+               let plan = planStandings.first(where: { $0.agent == agent && $0.isInTrouble }) {
+                let others = quotaPolicy(forSpace: task.profileID).destinations.filter { CodingAgent($0.provider) != agent }
+                    .map(\.displayLabel).joined(separator: ", ")
+                return [plan.line, others.isEmpty ? nil : others, QuotaDecision.capacity.reason].compactMap { $0 }.joined(separator: " · ")
             }
             return nil
         }
@@ -51,7 +94,9 @@ extension NiruxShellView {
             let origin = QuotaHandoffSource(column: column.id, process: front.instance, space: task.profileID, since: now,
                                              failedAt: column.pty?.turnFailedAt(of: front), session: sourceSession(column, front: front))
             let transfer = QuotaTransfer(id: UUID(), task: task.id, worker: worker, mission: task.missionID, source: origin,
-                                         handoff: handoff, automatic: false, started: now)
+                                         handoff: handoff, automatic: false, started: now,
+                                         attempted: attemptedProviders(of: task, source: handoff.from, now: now).map(CodingAgent.init),
+                                         role: quotaRole(of: task))
             return preview(transfer, task: task, column: column, moment: moment)
         }
         let alert = NSAlert()
@@ -70,17 +115,28 @@ extension NiruxShellView {
             if column.pty?.hasPromptDraft == true { alert.informativeText += " Draft text stays in the terminal." }
         }
         alert.addButton(withTitle: "Done")
-        guard let record, record.phase == .uncertain, canRelease(record, in: task, snapshot: snapshot) else {
-            _ = runModal(alert)
+        if let record, record.phase == .uncertain, canRelease(record, in: task, snapshot: snapshot) {
+            alert.informativeText += " Only release this hold after checking the other session and any command effects. Nothing will be resent."
+            alert.addButton(withTitle: "I Checked — Release Hold")
+            guard runModal(alert) == .alertSecondButtonReturn, canRelease(record, in: task, snapshot: ProcessSnapshot()),
+                  transfers.change(record, to: .released),
+                  let column = task.columns.first(where: { $0.agentUUID == record.worker }) else { return }
+            quotaHandoffs[task.id] = .failed(record.handoff, column: column.id)
+            updateSidebar()
             return
         }
-        alert.informativeText += " Only release this hold after checking the other session and any command effects. Nothing will be resent."
-        alert.addButton(withTitle: "I Checked — Release Hold")
-        guard runModal(alert) == .alertSecondButtonReturn, canRelease(record, in: task, snapshot: ProcessSnapshot()),
-              transfers.change(record, to: .released),
-              let column = task.columns.first(where: { $0.agentUUID == record.worker }) else { return }
-        quotaHandoffs[task.id] = .failed(record.handoff, column: column.id)
-        updateSidebar()
+        if transfers.waits[task.id] != nil {
+            alert.addButton(withTitle: "Recheck Quotas")
+            if runModal(alert) == .alertSecondButtonReturn {
+                recheckWaitingQuotaHandoffs()
+            }
+            return
+        }
+        let pinTitle = task.quotaPreference == .pinned ? "Follow Space Policy" : "Keep Current Agent"
+        alert.addButton(withTitle: pinTitle)
+        if runModal(alert) == .alertSecondButtonReturn {
+            setTaskQuotaPreference(task.quotaPreference == .pinned ? .followSpace : .pinned, for: task)
+        }
     }
 
     private func preview(_ transfer: QuotaTransfer, task: WorkspaceState, column: ColumnState, moment: QuotaHandoffMoment) {
@@ -105,7 +161,14 @@ extension NiruxShellView {
             alert.accessoryView = Self.handoverText(approved.prompt)
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Continue Once")
-            guard runModal(alert) == .alertSecondButtonReturn, !workerIsReserved(task.id), task.cwd == cwd,
+            let pinTitle = task.quotaPreference == .pinned ? "Follow Space Policy" : "Keep Current Agent"
+            alert.addButton(withTitle: pinTitle)
+            let response = runModal(alert)
+            if response == .alertThirdButtonReturn {
+                setTaskQuotaPreference(task.quotaPreference == .pinned ? .followSpace : .pinned, for: task)
+                return
+            }
+            guard response == .alertSecondButtonReturn, !workerIsReserved(task.id), task.cwd == cwd,
                   hooksReadBeforeTyping(), MissionEventCenter.shared.drain() else { return }
             startHandoff(current, of: task, column: column, moment: moment, source: transfer.source, byUser: true, approved: approved)
         }

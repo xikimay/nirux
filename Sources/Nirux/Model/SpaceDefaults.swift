@@ -51,8 +51,15 @@ struct SpaceDefaults: Equatable, Sendable {
     /// (`RelaunchResume`). Nil: on; only false turns it off.
     var resumeWorkOnRelaunch: Bool?
     /// Space Settings › Defaults, "Continue with the other agent at a plan
-    /// limit" (`QuotaHandoff`). Nil: off.
+    /// limit" (`QuotaHandoff`). Nil: off. Kept for legacy compatibility;
+    /// `quotaContinuityMode` takes precedence when set.
     var continueAtPlanLimit: Bool?
+    /// Per-space quota handoff mode (`off`, `ask`, `automatic`). Nil falls back
+    /// to legacy `continueAtPlanLimit`.
+    var quotaContinuityMode: QuotaContinuityMode?
+    /// Ordered allowed destinations for quota continuity. Nil uses the legacy
+    /// Claude ↔ Codex pair only (never implicitly adds Antigravity).
+    var quotaContinuityDestinations: [QuotaContinuityDestination]?
     /// Space Settings › Defaults, "Lead on Fable, subagents on Opus". Nil:
     /// on.
     var claudeModelSplit: Bool?
@@ -108,7 +115,19 @@ struct SpaceDefaults: Equatable, Sendable {
     /// Whether Nirux types the rounds its tasks' pull requests need.
     var followsUpPullRequests: Bool { prFollowUp ?? true }
     var resumesWorkOnRelaunch: Bool { resumeWorkOnRelaunch ?? true }
-    var continuesAtPlanLimit: Bool { continueAtPlanLimit ?? false }
+    var effectiveQuotaContinuityMode: QuotaContinuityMode {
+        quotaContinuityMode ?? (continueAtPlanLimit == true ? .automatic : .off)
+    }
+    var continuesAtPlanLimit: Bool { effectiveQuotaContinuityMode == .automatic }
+    var effectiveQuotaDestinations: [QuotaContinuityDestination] {
+        if let list = quotaContinuityDestinations, !list.isEmpty {
+            return QuotaContinuityPolicy.normalized(list)
+        }
+        return QuotaContinuityPolicy.legacyDestinations
+    }
+    var quotaContinuityPolicy: QuotaContinuityPolicy {
+        QuotaContinuityPolicy(mode: effectiveQuotaContinuityMode, destinations: effectiveQuotaDestinations)
+    }
     var splitsClaudeModels: Bool { claudeModelSplit ?? true }
     var plansTheDay: Bool { hasTeam && (dayPlan ?? false) }
     var servesKnowledge: Bool { knowledgeBricks ?? true }
@@ -327,6 +346,7 @@ extension SpaceDefaults: Codable {
         case leadGroupsResults, reviewChecklist
         case leadFreshStart, tasksManageSpaces, tasksQueuePullRequests, dayPlan, team
         case claudeModelSplit, taskBudget, knowledgeBricks, continueAtPlanLimit
+        case quotaContinuityMode, quotaContinuityDestinations
         case claudeTrustsRepositories, claudeDeniesIrreversible, claudeSandbox, claudeAllow, claudeEnvironment
         case keepsConversations, cloudJournal, cloudAgentProfiles, cloudLeadProfileID
     }
@@ -359,6 +379,8 @@ extension SpaceDefaults: Codable {
         leadFreshStart = (try? container.decodeIfPresent(Bool.self, forKey: .leadFreshStart)) ?? nil
         resumeWorkOnRelaunch = (try? container.decodeIfPresent(Bool.self, forKey: .resumeWorkOnRelaunch)) ?? nil
         continueAtPlanLimit = (try? container.decodeIfPresent(Bool.self, forKey: .continueAtPlanLimit)) ?? nil
+        quotaContinuityMode = (try? container.decodeIfPresent(QuotaContinuityMode.self, forKey: .quotaContinuityMode)) ?? nil
+        quotaContinuityDestinations = (try? container.decodeIfPresent([QuotaContinuityDestination].self, forKey: .quotaContinuityDestinations)) ?? nil
         claudeModelSplit = (try? container.decodeIfPresent(Bool.self, forKey: .claudeModelSplit)) ?? nil
         knowledgeBricks = (try? container.decodeIfPresent(Bool.self, forKey: .knowledgeBricks)) ?? nil
         taskBudget = ((try? container.decodeIfPresent(Int.self, forKey: .taskBudget)) ?? nil).flatMap { $0 >= 0 ? $0 : nil }
@@ -401,6 +423,10 @@ extension SpaceDefaults: Codable {
         try container.encodeIfPresent(leadFreshStart, forKey: .leadFreshStart)
         try container.encodeIfPresent(resumeWorkOnRelaunch, forKey: .resumeWorkOnRelaunch)
         try container.encodeIfPresent(continueAtPlanLimit, forKey: .continueAtPlanLimit)
+        try container.encodeIfPresent(quotaContinuityMode, forKey: .quotaContinuityMode)
+        if let destinations = quotaContinuityDestinations, !destinations.isEmpty {
+            try container.encode(destinations, forKey: .quotaContinuityDestinations)
+        }
         try container.encodeIfPresent(claudeModelSplit, forKey: .claudeModelSplit)
         try container.encodeIfPresent(knowledgeBricks, forKey: .knowledgeBricks)
         try container.encodeIfPresent(taskBudget, forKey: .taskBudget)

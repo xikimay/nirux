@@ -167,6 +167,7 @@ extension NiruxShellView {
         workspace.usesChrome = persistedWS.usesChrome
         workspace.readOnly = persistedWS.readOnly
         workspace.effort = persistedWS.effort
+        workspace.quotaPreference = persistedWS.quotaPreference
         workspace.isImported = persistedWS.isImported
         workspace.phase = persistedWS.phase
         workspace.unknownPhaseRawValue = persistedWS.unknownPhaseRawValue
@@ -564,6 +565,7 @@ extension NiruxShellView {
             usesChrome: workspace.usesChrome,
             readOnly: workspace.readOnly,
             effort: workspace.effort,
+            quotaPreference: workspace.quotaPreference,
             cloudTask: workspace.cloudTask,
             cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal,
             cloudAside: workspace.cloudAside.isEmpty ? nil : workspace.cloudAside,

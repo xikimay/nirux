@@ -115,7 +115,9 @@ extension NiruxShellView {
     func followSpaceDefaults(_ defaults: SpaceDefaults, replacing old: SpaceDefaults, spaceID: String) {
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         spaceDefaultsSaved(defaults, replacing: old, spaceID: spaceID)
-        if defaults.taskBudget != old.taskBudget || defaults.continueAtPlanLimit != old.continueAtPlanLimit { refreshTaskBudgets() }
+        if defaults.taskBudget != old.taskBudget || defaults.continueAtPlanLimit != old.continueAtPlanLimit
+            || defaults.quotaContinuityMode != old.quotaContinuityMode
+            || defaults.quotaContinuityDestinations != old.quotaContinuityDestinations { refreshTaskBudgets() }
         if defaults.servesKnowledge != old.servesKnowledge { recheckKnowledge(spaceIDs: [spaceID]) }
     }
 

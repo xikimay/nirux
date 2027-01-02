@@ -64,6 +64,8 @@ extension NewTask {
         var effort: AgentEffort?
         /// create_squad's agents.
         var squad: [SquadSeat]?
+        /// Explicitly chosen agent or model at creation.
+        var quotaPinned: Bool?
     }
 
     /// A first line, read for the task's name.

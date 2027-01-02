@@ -137,6 +137,8 @@ struct SpaceDefaultsStore: Sendable {
     static var unreadDefaults: SpaceDefaults {
         var defaults = SpaceDefaults()
         for item in SpaceDefaults.switches { defaults[keyPath: item.key] = item.safe }
+        defaults.quotaContinuityMode = .off
+        defaults.quotaContinuityDestinations = nil
         return defaults
     }
 
@@ -178,6 +180,11 @@ struct SpaceDefaultsStore: Sendable {
         }
         // An hour it can't read: off, as a switch it can't read.
         if set["leadDailyPassHour"] != nil, defaults.leadDailyPassHour == nil { defaults.leadDailyPass = false }
+        if unknown.contains("quotaContinuityMode") || unknown.contains("quotaContinuityDestinations") {
+            defaults.quotaContinuityMode = .off
+            defaults.continueAtPlanLimit = false
+            defaults.quotaContinuityDestinations = nil
+        }
         let readOnly: ReadOnlyReason
         if let version = top["schemaVersion"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),
            version.doubleValue > Double(schemaVersion) {
@@ -207,9 +214,25 @@ struct SpaceDefaultsStore: Sendable {
             (.agent, decoded.agent == nil), (.leadAgent, decoded.leadAgent == nil),
             (.claudeLaunchMode, decoded.claudeLaunchMode == nil), (.codexLaunchMode, decoded.codexLaunchMode == nil),
             (.agyLaunchMode, decoded.agyLaunchMode == nil), (.leadDailyPassHour, decoded.leadDailyPassHour == nil),
-            (.taskBudget, decoded.taskBudget == nil), (.cloudLeadProfileID, decoded.cloudLeadProfileID == nil)
+            (.taskBudget, decoded.taskBudget == nil), (.cloudLeadProfileID, decoded.cloudLeadProfileID == nil),
+            (.quotaContinuityMode, decoded.quotaContinuityMode == nil)
         ] + SpaceDefaults.switches.map { ($0.name, decoded[keyPath: $0.key] == nil) }
         for (key, isUnread) in unread where isUnread && set[key.rawValue] != nil { unknown.insert(key.rawValue) }
+        if let rawDestinations = set["quotaContinuityDestinations"] {
+            let entries = rawDestinations as? [Any] ?? []
+            let validKeys: Set<String> = ["provider", "model", "modelGroup"]
+            let readable = (rawDestinations is [Any]) && entries.allSatisfy { entry in
+                guard let object = entry as? [String: Any],
+                      let provider = object["provider"] as? String, QuotaProvider(rawValue: provider) != nil,
+                      Set(object.keys).isSubset(of: validKeys) else { return false }
+                let modelOK = object["model"] == nil || object["model"] is NSNull || object["model"] is String
+                let groupOK = object["modelGroup"] == nil || object["modelGroup"] is NSNull || object["modelGroup"] is String
+                return modelOK && groupOK
+            }
+            if !readable || entries.count != decoded.quotaContinuityDestinations?.count {
+                unknown.insert("quotaContinuityDestinations")
+            }
+        }
         for key in [SpaceDefaults.CodingKeys.claudeAllow, .claudeEnvironment] {
             if let value = set[key.rawValue], !(value is [String]) { unknown.insert(key.rawValue) }
         }

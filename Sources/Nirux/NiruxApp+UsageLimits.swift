@@ -20,6 +20,11 @@ extension NiruxApp {
         let readout = TitleBarReadout(level: shell?.interfaceTransparency ?? .defaultValue)
         shell?.adopt(readout)
         readout.onShowUsage = { [weak self] in self?.shell?.showUsageWindow() }
+        readout.onShowHandoffSettings = { [weak self] in
+            guard let shell = self?.shell else { return }
+            shell.showSpaceSettings(profileID: shell.activeProfileID, tab: .defaults)
+        }
+        readout.handoffSummary = { [weak self] in self?.shell?.quotaPopoverSummary() }
         readout.burnRows = { [weak self] readings in self?.shell?.quotaBurnRows(readings: readings) ?? [] }
         readout.onBurnAction = { [weak self] workspaceID, action in self?.shell?.takeBurnAction(action, workspaceID: workspaceID) }
         let alerter = QuotaAlerter(
@@ -33,6 +38,13 @@ extension NiruxApp {
         window.addTitlebarAccessoryViewController(readout)
         let monitor = ClaudeUsageLimitsMonitor()
         let agy = AgyQuotaMonitor()
+        readout.onRecheck = { [weak self, weak agy] in
+            agy?.forceRefresh(now: Date().timeIntervalSince1970)
+            self?.shell?.recheckWaitingQuotaHandoffs()
+        }
+        shell?.triggerQuotaRecheck = { [weak agy] in
+            agy?.forceRefresh(now: Date().timeIntervalSince1970)
+        }
         agy.onUpdate = { [weak self, weak readout] reading in
             readout?.update(agy: reading, now: Date().timeIntervalSince1970)
             self?.shell?.updateUsageWindowLimits()

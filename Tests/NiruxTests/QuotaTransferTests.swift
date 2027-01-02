@@ -123,4 +123,60 @@ final class QuotaTransferTests: XCTestCase {
             XCTAssertEqual(CodexTurnEnd.last(inRolloutAt: url.path)?.unverifiedCall, held)
         }
     }
+
+    func testAgyAccessReceiptAndJournalMigration() throws {
+        for key in ["GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_CLOUD_PROJECT", "AGY_CONFIG_DIR"] {
+            XCTAssertFalse(QuotaAccess.allows([key: "x"], for: .agy))
+        }
+        XCTAssertTrue(QuotaAccess.subscription(.agy, output: Data("1.6.7\n".utf8), error: Data()))
+        XCTAssertFalse(QuotaAccess.subscription(.agy, output: Data("1.5.9\n".utf8), error: Data()))
+
+        let claudeReadOnly = ForegroundProcess(instance: .init(pid: 61, startedAt: now), name: "claude", arguments: ["claude", "--permission-mode", "plan"])
+        XCTAssertEqual(QuotaAccess.launch(.agy(resume: nil, mode: .auto, model: "gemini-pro"), source: claudeReadOnly), .agy(resume: nil, mode: .plan, model: "gemini-pro"))
+        XCTAssertNil(QuotaAccess.launch(.agy(resume: nil, mode: .bypassPermissions, model: "gemini-pro"), source: nil))
+
+        let agyQuota = AgyQuota(buckets: [.init(group: "Gemini Models", window: "5h", fraction: 0.8, resetsAt: now + 3600)], reportedAt: now, modelsByGroup: ["Gemini Models": ["gemini-pro"]])
+        let standings = PlanFixture.standings([.init(.claude, used: 100)], now: now)
+            + PlanStanding.all(limits: [], agy: agyQuota, running: [], now: now, calendar: .current)
+        let dest = QuotaContinuityDestination(provider: .agy, model: "gemini-pro", modelGroup: "Gemini Models")
+        let handoff = try XCTUnwrap(QuotaHandoff(from: .claude, to: dest, standings: standings, now: now))
+        let origin = QuotaHandoffSource(column: UUID(), process: .init(pid: 31, startedAt: now - 100), space: "space", since: now)
+        var record = QuotaTransfer(id: UUID(), task: "task", worker: "worker", mission: "mission", source: origin,
+                                   handoff: handoff, automatic: true, prompt: "[Nirux] Continue this task", started: now)
+        record.phase = .launching
+        record.sentAt = now
+        let session = UUID().uuidString
+        let front = ForegroundProcess(instance: .init(pid: 70, startedAt: now), name: "agy", arguments: ["agy", "--model", "gemini-pro", "-i", record.prompt])
+        let wrongPromptFront = ForegroundProcess(instance: .init(pid: 70, startedAt: now), name: "agy", arguments: ["agy", "-i", "other"])
+        let mainEvent = AgentHookEvent(
+            kind: .agy, payload: ["hookEventName": "SessionStart", "conversationId": session, "rootConversationId": session],
+            env: ["NIRUX_AGENT_UUID": record.worker, "NIRUX_WORKSPACE_ID": record.task], now: now, emitterProcess: front.instance
+        )
+        let subagentEvent = AgentHookEvent(
+            kind: .agy, payload: ["hookEventName": "SessionStart", "conversationId": UUID().uuidString, "rootConversationId": session],
+            env: ["NIRUX_AGENT_UUID": record.worker, "NIRUX_WORKSPACE_ID": record.task], now: now, emitterProcess: front.instance
+        )
+        XCTAssertEqual(record.receipt(try XCTUnwrap(mainEvent), foreground: front, ownsEmitter: true), session)
+        XCTAssertNil(record.receipt(try XCTUnwrap(mainEvent), foreground: wrongPromptFront, ownsEmitter: true))
+        XCTAssertNil(record.receipt(try XCTUnwrap(subagentEvent), foreground: front, ownsEmitter: true))
+
+        // Verify durable wait + v1 legacy dictionary migration
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("journal.json")
+        let legacy = try JSONEncoder().encode([record.task: record])
+        try PrivateFileWrite.write(legacy, to: url)
+        var migrated = QuotaTransferJournal(url: url)
+        XCTAssertFalse(migrated.unreadable)
+        XCTAssertEqual(migrated.records[record.task]?.id, record.id)
+        let wait = QuotaWait(
+            id: UUID(), task: "waiting-task", space: "space", worker: "w2", source: .claude,
+            sourceProcess: nil, sourceSession: nil, sourceFailedAt: now, attempted: [.claude],
+            waitingSince: now, nextCheckAt: now + 600, lastCheckedAt: now, needsRecheck: false,
+            code: "hold:capacity", reason: QuotaDecision.capacity.reason, skippedReasons: [], role: .local
+        )
+        XCTAssertTrue(migrated.recordWait(wait))
+        let reloaded = QuotaTransferJournal(url: url)
+        XCTAssertEqual(reloaded.waits["waiting-task"], wait)
+    }
 }

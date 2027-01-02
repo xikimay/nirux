@@ -92,8 +92,12 @@ extension NiruxShellView {
 
         let (id, spaceID, cwd) = (task.id, task.profileID, task.cwd)
         resumingTasks.insert(id)
+        if let destination = transfer?.handoff.to.quotaProvider {
+            reservingQuotaDestinations[id] = destination
+        }
         let finish: LeadAnswer = { [self] message, failed in
             resumingTasks.remove(id)
+            reservingQuotaDestinations.removeValue(forKey: id)
             typeMissionMessages()
             answer(message, failed)
         }
@@ -167,7 +171,7 @@ extension NiruxShellView {
                 agentLaunch, in: task, column: column, launchDirectory: task.cwd,
                 worktreeBranch: task.gitBranch, handoverPrompt: prompt, executablePath: executable
             )
-            let checked = transfer == nil ? command : QuotaAccess.guarded(command)
+            let checked = transfer == nil ? command : QuotaAccess.guarded(command, for: choice.agent)
             sideEffects.restartTaskTerminal(column, checked + " || exit 1", {
                 guard stillAllowed(), task.cwd == cwd, !cloudHolds(task), unchanged() else {
                     finish("The task changed before the switch. Try again.", true)

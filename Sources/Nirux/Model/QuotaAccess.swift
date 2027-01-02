@@ -4,18 +4,27 @@ enum QuotaAccess {
     private static let overrides = BranchReview.ClaudeCLI.accountVariables.union([
         "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME", "CLAUDE_CONFIG_DIR"
     ])
+    private static let agyOverrides: Set<String> = [
+        "GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS",
+        "CLOUDSDK_CORE_PROJECT", "CLOUDSDK_AUTH_ACCESS_TOKEN", "AGY_CONFIG_DIR", "VERTEX_API_KEY",
+        "GOOGLE_GENAI_USE_VERTEXAI"
+    ]
 
     static func usesPlan(_ agent: CodingAgent, executable: String, environment: [String: String], cwd: String, home: String) -> Bool {
-        guard allows(environment), !TurnEndText.settingsUseOtherAccount(environment: environment, cwd: cwd, home: home) else { return false }
+        guard allows(environment, for: agent), !TurnEndText.settingsUseOtherAccount(environment: environment, cwd: cwd, home: home) else { return false }
         let arguments: [String]
         switch agent {
         case .claude: arguments = ["auth", "status", "--json"]
         case .codex: arguments = ["login", "status"]
+        case .agy:
+            guard hasEnabledAgyHooks(home: home) else { return false }
+            arguments = ["--version"]
         default: return false
         }
+        let env = agent == .agy ? environment.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "1"]) { _, flag in flag } : environment
         guard let result = BoundedProcess.run(
             executableURL: URL(fileURLWithPath: executable), arguments: arguments, currentDirectoryURL: URL(fileURLWithPath: cwd),
-            environment: environment, standardInput: Data(), timeout: 5, captureStandardError: true, maxStandardOutputBytes: 32 * 1024
+            environment: env, standardInput: Data(), timeout: 5, captureStandardError: true, maxStandardOutputBytes: 32 * 1024
         ), result.terminationStatus == 0 else { return false }
         return subscription(agent, output: result.standardOutput, error: result.standardError)
     }
@@ -24,9 +33,25 @@ enum QuotaAccess {
         overrides.allSatisfy { environment[$0]?.isEmpty != false }
     }
 
+    static func allows(_ environment: [String: String], for agent: CodingAgent) -> Bool {
+        let checked = agent == .agy ? overrides.union(agyOverrides) : overrides
+        return checked.allSatisfy { environment[$0]?.isEmpty != false }
+    }
+
+    static func hasEnabledAgyHooks(home: String) -> Bool {
+        let url = URL(fileURLWithPath: home).appendingPathComponent(".gemini/config/hooks.json")
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entry = root["nirux"] as? [String: Any] else { return false }
+        if entry["enabled"] as? Bool == false { return false }
+        return (entry["SessionStart"] as? [[String: Any]])?.isEmpty == false
+            && (entry["Stop"] as? [[String: Any]])?.isEmpty == false
+    }
+
     /// Login shell startup files can add a billing override after preflight.
-    static func guarded(_ command: String) -> String {
-        let variables = overrides.sorted().map { "${\($0)-}" }.joined()
+    static func guarded(_ command: String, for agent: CodingAgent = .codex) -> String {
+        let checked = agent == .agy ? overrides.union(agyOverrides) : overrides
+        let variables = checked.sorted().map { "${\($0)-}" }.joined()
         let check = "test -z \"\(variables)\""
         return "command /bin/sh -c \(check.shellQuoted) && " + command
     }
@@ -39,26 +64,70 @@ enum QuotaAccess {
                 && status["apiProvider"] as? String == "firstParty"
         case .codex:
             return String(decoding: output + error, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "Logged in using ChatGPT"
+        case .agy:
+            let version = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return AgyQuota.supportsRootConversationHooks(version)
         default: return false
         }
     }
 
+    private enum PriorAccess {
+        case unknown, readOnly, workspaceEdits, auto
+    }
+
+    private static func priorAccess(of source: ForegroundProcess?) -> PriorAccess {
+        guard let source else { return .unknown }
+        switch source.interactiveAgent {
+        case .claude:
+            switch ClaudeLaunchMode.detect(arguments: source.arguments) {
+            case .acceptEdits: return .workspaceEdits
+            case .auto, .bypassPermissions, .skipPermissions: return .auto
+            case .plan, .dontAsk, .manual, .default: return .readOnly
+            case nil: return .unknown
+            }
+        case .codex:
+            switch CodexLaunchMode.detect(arguments: source.arguments) {
+            case .workspaceWrite: return .workspaceEdits
+            case .fullAccess, .fullAuto, .bypass: return .auto
+            case .readOnly, .default: return .readOnly
+            case nil: return .unknown
+            }
+        case .agy:
+            switch AgyLaunchMode.detect(arguments: source.arguments) {
+            case .acceptEdits: return .workspaceEdits
+            case .auto, .bypassPermissions: return .auto
+            case .plan, .default: return .readOnly
+            case nil: return .unknown
+            }
+        default: return .unknown
+        }
+    }
+
     static func launch(_ configured: AgentLaunch, source: ForegroundProcess?) -> AgentLaunch? {
+        let prior = priorAccess(of: source)
         switch configured {
         case .codex(nil, let mode, let model):
             guard mode == .default || mode == .workspaceWrite || mode == .readOnly else { return nil }
-            let prior = source.flatMap { ClaudeLaunchMode.detect(arguments: $0.arguments) }
-            if mode == .readOnly || prior == .plan || prior == .dontAsk || prior == .manual || prior == nil {
+            if mode == .readOnly || prior == .readOnly || prior == .unknown {
                 return .codex(resume: nil, mode: .readOnly, model: model)
             }
             return .codex(resume: nil, mode: .workspaceWrite, model: model)
         case .claude(nil, let mode, let model):
-            let prior = source.flatMap { CodexLaunchMode.detect(arguments: $0.arguments) }
-            if mode == .plan || prior == .readOnly || (prior == nil && (mode == .default || mode == .manual)) {
+            guard mode != .bypassPermissions, mode != .skipPermissions else { return nil }
+            if mode == .plan || prior == .readOnly || (prior == .unknown && (mode == .default || mode == .manual)) {
                 return .claude(resume: nil, mode: .plan, model: model)
             }
             guard mode == .default || mode == .manual else { return nil }
             return .claude(resume: nil, mode: .manual, model: model)
+        case .agy(nil, let mode, let model):
+            guard mode == .plan || mode == .acceptEdits || mode == .auto else { return nil }
+            if mode == .plan || prior == .readOnly || prior == .unknown {
+                return .agy(resume: nil, mode: .plan, model: model)
+            }
+            if mode == .acceptEdits || prior == .workspaceEdits {
+                return .agy(resume: nil, mode: .acceptEdits, model: model)
+            }
+            return .agy(resume: nil, mode: .auto, model: model)
         default: return nil
         }
     }

@@ -151,10 +151,14 @@ final class NiruxShellView: NSView {
     var quotaHandoffs: [String: QuotaHandoffProgress] = [:]
     /// The spaces that continue at a plan limit by themselves (`refreshTaskBudgets`).
     var handoffSpaces: Set<String> = []
+    /// Per-space quota continuity policy cache (`refreshTaskBudgets`).
+    var quotaPolicies: [String: QuotaContinuityPolicy] = [:]
     var quotaHandoffLog = QuotaHandoffLog()
     var transfers = QuotaTransferJournal(url: Persistence.stateDirectory.appendingPathComponent("quota-continuity.json"))
     var quotaPreviews: [String: QuotaPreview] = [:]
     var queuedCodexInputs: [UUID: (process: ProcessInstance, at: TimeInterval)] = [:]
+    /// Triggers an immediate fresh quota check (e.g. Antigravity `/usage`) without assuming capacity.
+    var triggerQuotaRecheck: (() -> Void)?
     /// Each task's last failed turn, once read about, by task ID.
     var judgedTurnFailures: [String: JudgedTurnFailure] = [:]
     /// The title bar's limits, held forecasts included, and the folder of
@@ -291,6 +295,8 @@ final class NiruxShellView: NSView {
     var pendingLeadNotices: [LeadNotice] = []
     /// Mission messages that wait too long for a prompt (`waitingMissionMessages`).
     var resumingTasks: Set<String> = []
+    /// Destinations already reserved by an in-flight quota resume before its journal entry lands.
+    var reservingQuotaDestinations: [String: QuotaProvider] = [:]
     /// Tasks on their way to Nirux Cloud or back: one move at a time.
     var cloudMoves: [String: CloudMove] = [:]
     var pendingCloudCleanups: [CloudBranchCleanup] = []

@@ -543,4 +543,45 @@ final class SpaceDefaultsTests: XCTestCase {
         defer { chmod(folder.path, 0o755) }
         XCTAssertEqual(store.load(), SpaceDefaultsStore.Loaded(defaults: SpaceDefaultsStore.unreadDefaults, status: .unreadable))
     }
+
+    // MARK: - Quota continuity migration & validation
+
+    func testLegacyQuotaConsentStaysClaudeCodexOnlyAndInvalidPolicyFailsClosed() throws {
+        let store = try store()
+        try PrivateFileWrite.write(Data(#"{"schemaVersion":1,"continueAtPlanLimit":true}"#.utf8), to: store.fileURL)
+        let legacyOn = store.load()
+        XCTAssertEqual(legacyOn.status, .loaded)
+        XCTAssertEqual(legacyOn.defaults.effectiveQuotaContinuityMode, .automatic)
+        XCTAssertEqual(legacyOn.defaults.effectiveQuotaDestinations.map(\.provider), [.claude, .codex])
+        XCTAssertFalse(legacyOn.defaults.effectiveQuotaDestinations.contains { $0.provider == .agy })
+
+        try PrivateFileWrite.write(Data(#"{"schemaVersion":1}"#.utf8), to: store.fileURL)
+        XCTAssertEqual(store.load().defaults.effectiveQuotaContinuityMode, .off)
+
+        var custom = SpaceDefaults()
+        custom.quotaContinuityMode = .ask
+        custom.quotaContinuityDestinations = [
+            .init(provider: .claude),
+            .init(provider: .codex),
+            .init(provider: .agy, model: "gemini-pro", modelGroup: "Gemini Models")
+        ]
+        _ = try store.save(custom, replacing: store.load()).get()
+        let reloaded = store.load()
+        XCTAssertEqual(reloaded.status, .loaded)
+        XCTAssertEqual(reloaded.defaults.effectiveQuotaContinuityMode, .ask)
+        XCTAssertEqual(reloaded.defaults.effectiveQuotaDestinations.map(\.provider), [.claude, .codex, .agy])
+        XCTAssertEqual(reloaded.defaults.effectiveQuotaDestinations.last?.model, "gemini-pro")
+        XCTAssertEqual(reloaded.defaults.effectiveQuotaDestinations.last?.modelGroup, "Gemini Models")
+
+        for malformed in [
+            #"{"schemaVersion":1,"quotaContinuityMode":"always"}"#,
+            #"{"schemaVersion":1,"continueAtPlanLimit":true,"quotaContinuityDestinations":[{"provider":"grok"}]}"#,
+            #"{"schemaVersion":1,"continueAtPlanLimit":true,"quotaContinuityDestinations":"codex"}"#
+        ] {
+            let decoded = SpaceDefaultsStore.decode(Data(malformed.utf8))
+            XCTAssertFalse(decoded.isWritable, malformed)
+            XCTAssertEqual(decoded.defaults.effectiveQuotaContinuityMode, .off, malformed)
+            XCTAssertEqual(decoded.defaults.continuesAtPlanLimit, false, malformed)
+        }
+    }
 }

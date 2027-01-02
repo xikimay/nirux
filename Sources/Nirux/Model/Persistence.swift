@@ -924,6 +924,8 @@ struct PersistedWorkspace: Codable {
     var readOnly: Bool
     /// See `WorkspaceState.effort`. One this build can't read is dropped.
     var effort: AgentEffort?
+    /// See `WorkspaceState.quotaPreference`. One this build can't read is dropped.
+    var quotaPreference: TaskQuotaPreference?
     /// See `WorkspaceState.squad`. One this build can't read is dropped,
     /// never the workspace.
     var squad: Squad?
@@ -983,6 +985,7 @@ struct PersistedWorkspace: Codable {
         usesChrome: Bool = false,
         readOnly: Bool = false,
         effort: AgentEffort? = nil,
+        quotaPreference: TaskQuotaPreference? = nil,
         cloudTask: CloudTask? = nil,
         cloudJournal: CloudJournal? = nil,
         cloudAside: CloudAside? = nil,
@@ -1041,6 +1044,7 @@ struct PersistedWorkspace: Codable {
         self.usesChrome = usesChrome
         self.readOnly = readOnly
         self.effort = effort
+        self.quotaPreference = quotaPreference
         self.cloudTask = cloudTask
         self.cloudJournal = cloudJournal
         self.cloudAside = cloudAside
@@ -1056,7 +1060,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt, sessionPulls
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal, cloudAside, squad, wordsToGive
+        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, quotaPreference, cloudTask, cloudJournal, cloudAside, squad, wordsToGive
     }
 
     init(from decoder: Decoder) throws {
@@ -1124,6 +1128,7 @@ struct PersistedWorkspace: Codable {
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
         readOnly = (try? container.decodeIfPresent(Bool.self, forKey: .readOnly)) ?? false
         effort = try? container.decodeIfPresent(AgentEffort.self, forKey: .effort)
+        quotaPreference = try? container.decodeIfPresent(TaskQuotaPreference.self, forKey: .quotaPreference)
         squad = try? container.decodeIfPresent(Squad.self, forKey: .squad)
         wordsToGive = try? container.decodeIfPresent([LeadWords].self, forKey: .wordsToGive)
     }
@@ -1184,6 +1189,7 @@ struct PersistedWorkspace: Codable {
         if usesChrome { try container.encode(true, forKey: .usesChrome) }
         if readOnly { try container.encode(true, forKey: .readOnly) }
         try container.encodeIfPresent(effort, forKey: .effort)
+        try container.encodeIfPresent(quotaPreference, forKey: .quotaPreference)
         try container.encodeIfPresent(cloudTask, forKey: .cloudTask)
         try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
         try container.encodeIfPresent(cloudAside, forKey: .cloudAside)

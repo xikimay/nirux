@@ -708,7 +708,8 @@ enum LeadTools {
             title: title(arguments), branch: string(arguments, "branch"),
             goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) },
             effort: string(arguments, "effort").flatMap(AgentEffort.init(rawValue:)),
-            squad: arguments["agents"] == nil ? nil : SquadTools.seats(arguments)
+            squad: arguments["agents"] == nil ? nil : SquadTools.seats(arguments),
+            quotaPinned: (string(arguments, "agent") != nil || string(arguments, "model") != nil) ? true : nil
         )
     }
 

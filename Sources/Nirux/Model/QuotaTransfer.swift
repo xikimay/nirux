@@ -13,9 +13,14 @@ struct QuotaTransfer: Codable, Equatable {
             case .committed, .stopped, .released: false
             }
         }
+
+        var reservesDestination: Bool {
+            self == .stopping || self == .launching || self == .accepted
+        }
     }
 
     let id: UUID
+    var incidentID: UUID
     let task: String
     let worker: String
     let mission: String?
@@ -29,8 +34,71 @@ struct QuotaTransfer: Codable, Equatable {
     var process: ProcessInstance?
     var conversation: String?
     var revoked = false
+    /// Providers already tried in this incident (always includes `handoff.from`), preventing loops.
+    var attempted: [CodingAgent]
+    var role: QuotaContinuityRole
+    var skippedReasons: [String]
 
-    var transition: String { "\(QuotaHandoff.name(handoff.from)) → \(QuotaHandoff.name(handoff.to))" }
+    init(
+        id: UUID, incidentID: UUID? = nil, task: String, worker: String, mission: String?, source: QuotaHandoffSource,
+        handoff: QuotaHandoff, automatic: Bool, prompt: String = "", started: TimeInterval, phase: Phase = .stopping,
+        sentAt: TimeInterval? = nil, process: ProcessInstance? = nil, conversation: String? = nil, revoked: Bool = false,
+        attempted: [CodingAgent]? = nil, role: QuotaContinuityRole = .local, skippedReasons: [String] = []
+    ) {
+        self.id = id
+        self.incidentID = incidentID ?? id
+        self.task = task
+        self.worker = worker
+        self.mission = mission
+        self.source = source
+        self.handoff = handoff
+        self.automatic = automatic
+        self.prompt = prompt
+        self.started = started
+        self.phase = phase
+        self.sentAt = sentAt
+        self.process = process
+        self.conversation = conversation
+        self.revoked = revoked
+        let base = attempted ?? [handoff.from]
+        self.attempted = base.contains(handoff.from) ? base : [handoff.from] + base
+        self.role = role
+        self.skippedReasons = skippedReasons
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, incidentID, task, worker, mission, source, handoff, automatic, prompt, started, phase, sentAt, process, conversation, revoked
+        case attempted, role, skippedReasons
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decode(UUID.self, forKey: .id)
+        self.id = id
+        self.incidentID = try container.decodeIfPresent(UUID.self, forKey: .incidentID) ?? id
+        self.task = try container.decode(String.self, forKey: .task)
+        self.worker = try container.decode(String.self, forKey: .worker)
+        self.mission = try container.decodeIfPresent(String.self, forKey: .mission)
+        self.source = try container.decode(QuotaHandoffSource.self, forKey: .source)
+        let handoff = try container.decode(QuotaHandoff.self, forKey: .handoff)
+        self.handoff = handoff
+        self.automatic = try container.decode(Bool.self, forKey: .automatic)
+        self.prompt = try container.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        self.started = try container.decode(TimeInterval.self, forKey: .started)
+        self.phase = try container.decodeIfPresent(Phase.self, forKey: .phase) ?? .stopping
+        self.sentAt = try container.decodeIfPresent(TimeInterval.self, forKey: .sentAt)
+        self.process = try container.decodeIfPresent(ProcessInstance.self, forKey: .process)
+        self.conversation = try container.decodeIfPresent(String.self, forKey: .conversation)
+        self.revoked = try container.decodeIfPresent(Bool.self, forKey: .revoked) ?? false
+        self.attempted = try container.decodeIfPresent([CodingAgent].self, forKey: .attempted) ?? [handoff.from]
+        self.role = try container.decodeIfPresent(QuotaContinuityRole.self, forKey: .role) ?? .local
+        self.skippedReasons = try container.decodeIfPresent([String].self, forKey: .skippedReasons) ?? []
+    }
+
+    var transition: String {
+        let target = QuotaHandoff.name(handoff.to) + (handoff.targetModel.map { " (\($0))" } ?? "")
+        return "\(QuotaHandoff.name(handoff.from)) → \(target)"
+    }
 
     var detail: String {
         switch phase {
@@ -46,7 +114,9 @@ struct QuotaTransfer: Codable, Equatable {
     }
 
     var diagnostic: String {
-        "\(transition) · \(phase.rawValue) · \(automatic ? "plan limit" : "manual") · \(detail)"
+        let skipped = skippedReasons.isEmpty ? "" : " Skipped: " + skippedReasons.joined(separator: "; ") + "."
+        return "\(transition) · \(phase.rawValue) · \(automatic ? "plan limit" : "manual") · \(detail)"
+            + skipped
             + (revoked ? " Permission was withdrawn. Already sent text cannot be recalled." : "")
     }
 
@@ -60,6 +130,11 @@ struct QuotaTransfer: Codable, Equatable {
         switch (event.kind, event.name) {
         case (.claude, .userPromptSubmit) where event.source != "poll_event" && event.notePromptDigest == digest,
              (.codex, .turnComplete) where event.soleInputDigest == digest:
+            return session
+        case (.agy, .sessionStart), (.agy, .stop):
+            guard UUID(uuidString: session) != nil,
+                  event.rootSessionID == nil || event.rootSessionID == session,
+                  AgyLaunch.prompt(of: foreground) == prompt else { return nil }
             return session
         default: return nil
         }
@@ -86,19 +161,70 @@ struct QuotaTransfer: Codable, Equatable {
     }
 }
 
+/// Durable wait record when a task hits a plan limit and all allowed destinations
+/// are exhausted, unavailable or queued. Survives relaunch and triggers a fresh
+/// recheck (never an assumed refill) when `nextCheckAt` arrives.
+struct QuotaWait: Codable, Equatable, Sendable {
+    let id: UUID
+    let task: String
+    let space: String
+    let worker: String
+    let source: CodingAgent
+    let sourceProcess: ProcessInstance?
+    let sourceSession: String?
+    let sourceFailedAt: TimeInterval?
+    var attempted: [CodingAgent]
+    let waitingSince: TimeInterval
+    var nextCheckAt: TimeInterval?
+    var lastCheckedAt: TimeInterval?
+    var needsRecheck: Bool
+    var code: String
+    var reason: String
+    var skippedReasons: [String]
+    var role: QuotaContinuityRole
+
+    var diagnostic: String {
+        let skipped = skippedReasons.isEmpty ? "" : " Skipped: " + skippedReasons.joined(separator: "; ") + "."
+        let check = needsRecheck ? " Recheck needed before resuming." : ""
+        return "\(code) · \(reason)\(skipped)\(check)"
+    }
+}
+
+/// Persisted container for quota transfers, durable waits and fairness state.
+/// Reads legacy `[String: QuotaTransfer]` files seamlessly.
+private struct QuotaContinuityFile: Codable {
+    var version = 2
+    var records: [String: QuotaTransfer] = [:]
+    var waits: [String: QuotaWait] = [:]
+    var lastServedSpace: [String: String] = [:]
+}
+
 /// One writer (the state folder's owner, on the main actor). Keep the
 /// original per-window log as a second veto for older builds and upgrades.
 @MainActor
 struct QuotaTransferJournal {
     let url: URL
     private(set) var records: [String: QuotaTransfer] = [:]
+    private(set) var waits: [String: QuotaWait] = [:]
+    private(set) var lastServedSpace: [QuotaProvider: String] = [:]
     private(set) var unreadable = false
 
     init(url: URL) {
         self.url = url
         do {
-            records = try JSONDecoder().decode([String: QuotaTransfer].self, from: Data(contentsOf: url))
-            unreadable = records.contains { $0.key != $0.value.task }
+            let data = try Data(contentsOf: url)
+            if let file = try? JSONDecoder().decode(QuotaContinuityFile.self, from: data),
+               file.version >= 2 {
+                records = file.records
+                waits = file.waits
+                lastServedSpace = Dictionary(uniqueKeysWithValues: file.lastServedSpace.compactMap { key, space in
+                    QuotaProvider(rawValue: key).map { ($0, space) }
+                })
+                unreadable = records.contains { $0.key != $0.value.task } || waits.contains { $0.key != $0.value.task }
+            } else {
+                records = try JSONDecoder().decode([String: QuotaTransfer].self, from: data)
+                unreadable = records.contains { $0.key != $0.value.task }
+            }
         } catch CocoaError.fileReadNoSuchFile {
         } catch {
             unreadable = true
@@ -107,9 +233,20 @@ struct QuotaTransferJournal {
 
     func holds(_ task: String) -> Bool { unreadable || records[task]?.phase.holdsMail == true }
 
+    /// Providers that currently have a transfer reserving or launching a replacement.
+    var activeDestinations: Set<QuotaProvider> {
+        Set(records.values.compactMap { record in
+            record.phase.reservesDestination ? record.handoff.to.quotaProvider : nil
+        })
+    }
+
     mutating func reserve(_ transfer: QuotaTransfer) -> Bool {
         guard !holds(transfer.task), transfer.phase == .stopping else { return false }
-        return save(transfer)
+        var nextRecords = records
+        nextRecords[transfer.task] = transfer
+        var nextWaits = waits
+        nextWaits[transfer.task] = nil
+        return persist(records: nextRecords, waits: nextWaits, lastServed: lastServedSpace)
     }
 
     mutating func change(_ old: QuotaTransfer, to phase: QuotaTransfer.Phase, update: (inout QuotaTransfer) -> Void = { _ in }) -> Bool {
@@ -125,15 +262,54 @@ struct QuotaTransferJournal {
         next.phase = phase
         update(&next)
         guard !next.revoked || phase == .uncertain || phase == .released else { return false }
-        return save(next)
+        var nextRecords = records
+        nextRecords[next.task] = next
+        var nextServed = lastServedSpace
+        if phase == .committed, let provider = next.handoff.to.quotaProvider {
+            nextServed[provider] = next.source.space
+        }
+        return persist(records: nextRecords, waits: waits, lastServed: nextServed)
     }
 
-    private mutating func save(_ transfer: QuotaTransfer) -> Bool {
-        var next = records
-        next[transfer.task] = transfer
+    @discardableResult
+    mutating func recordWait(_ wait: QuotaWait) -> Bool {
+        guard !unreadable else { return false }
+        if waits[wait.task] == wait { return true }
+        var nextWaits = waits
+        nextWaits[wait.task] = wait
+        return persist(records: records, waits: nextWaits, lastServed: lastServedSpace)
+    }
+
+    @discardableResult
+    mutating func clearWait(for task: String) -> Bool {
+        guard !unreadable, waits[task] != nil else { return false }
+        var nextWaits = waits
+        nextWaits[task] = nil
+        return persist(records: records, waits: nextWaits, lastServed: lastServedSpace)
+    }
+
+    @discardableResult
+    mutating func markRecheckNeeded(for task: String, at now: TimeInterval) -> Bool {
+        guard !unreadable, var wait = waits[task], !wait.needsRecheck else { return false }
+        wait.needsRecheck = true
+        wait.lastCheckedAt = now
+        var nextWaits = waits
+        nextWaits[task] = wait
+        return persist(records: records, waits: nextWaits, lastServed: lastServedSpace)
+    }
+
+    private mutating func persist(
+        records nextRecords: [String: QuotaTransfer],
+        waits nextWaits: [String: QuotaWait],
+        lastServed nextServed: [QuotaProvider: String]
+    ) -> Bool {
+        let encodedServed = Dictionary(uniqueKeysWithValues: nextServed.map { ($0.key.rawValue, $0.value) })
+        let file = QuotaContinuityFile(version: 2, records: nextRecords, waits: nextWaits, lastServedSpace: encodedServed)
         do {
-            try PrivateFileWrite.write(JSONEncoder().encode(next), to: url)
-            records = next
+            try PrivateFileWrite.write(JSONEncoder().encode(file), to: url)
+            records = nextRecords
+            waits = nextWaits
+            lastServedSpace = nextServed
             return true
         } catch { return false }
     }

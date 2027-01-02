@@ -1,8 +1,17 @@
 import AppKit
 
+struct QuotaPopoverSummary: Equatable {
+    let modeLabel: String
+    let detail: String?
+    let hasWaiting: Bool
+    let affectedCount: Int
+}
+
 final class QuotaPopoverViewController: NSViewController {
     static let width: CGFloat = 420
     var onShowUsage: (() -> Void)?
+    var onShowHandoffSettings: (() -> Void)?
+    var onRecheck: (() -> Void)?
     var onBurnAction: ((String, QuotaBurnRow.Action) -> Void)?
 
     private let stack = UsageLayout.column(spacing: Theme.Space.md)
@@ -10,6 +19,10 @@ final class QuotaPopoverViewController: NSViewController {
     private lazy var height = scroll.heightAnchor.constraint(equalToConstant: 0)
     private let verdictTitle = UsageLayout.label("", Theme.Font.display, wraps: true)
     private let limits = PlanLimitsView(compact: true)
+    private let handoffSection = UsageLayout.column(spacing: Theme.Space.xs)
+    private let handoffLabel = UsageLayout.label("", Theme.Font.body, Theme.Color.textSecondary, wraps: true)
+    private lazy var recheckButton = NiruxKeyButton(title: "Recheck", kind: .secondary, focusable: true, target: self, action: #selector(recheck))
+    private lazy var settingsButton = NiruxKeyButton(title: "Handoff Settings…", kind: .secondary, focusable: true, target: self, action: #selector(showHandoffSettings))
     private let tasks = UsageLayout.column(spacing: Theme.Space.md)
     private let awake = UsageLayout.label("Mac awake")
     private let lastRead = UsageLayout.label("")
@@ -22,9 +35,16 @@ final class QuotaPopoverViewController: NSViewController {
         usage.setAccessibilityHelp(usage.toolTip)
         let header = UsageLayout.row([verdictTitle, NSView(), usage])
         limits.onResize = { [weak self] in self?.fitHeight() }
+
+        recheckButton.toolTip = "Request a fresh quota reading before resuming waiting tasks"
+        settingsButton.toolTip = "Configure space quota handoff mode and destination order"
+        UsageLayout.append(UsageLayout.rule(), to: handoffSection)
+        UsageLayout.append(UsageLayout.row([handoffLabel, NSView(), recheckButton, settingsButton]), to: handoffSection)
+        handoffSection.isHidden = true
+
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         let footer = UsageLayout.row([awake, NSView(), lastRead])
-        for row in [header, limits, tasks, UsageLayout.rule(), footer] {
+        for row in [header, limits, handoffSection, tasks, UsageLayout.rule(), footer] {
             UsageLayout.append(row, to: stack)
         }
         UsageDocumentView.install(stack, in: scroll)
@@ -42,7 +62,7 @@ final class QuotaPopoverViewController: NSViewController {
     }
 
     func update(
-        standings: [PlanStanding], burn: [QuotaBurnRow] = [], keepAwake: String? = nil,
+        standings: [PlanStanding], burn: [QuotaBurnRow] = [], handoff: QuotaPopoverSummary? = nil, keepAwake: String? = nil,
         readAt: TimeInterval?, now: TimeInterval, calendar: Calendar
     ) {
         loadViewIfNeeded()
@@ -54,6 +74,13 @@ final class QuotaPopoverViewController: NSViewController {
         verdictTitle.setAccessibilityHelp(summary)
         verdictTitle.textColor = verdict.isWarning ? Theme.Color.error : Theme.Color.textPrimary
         limits.show(standings)
+        if let handoff {
+            handoffLabel.stringValue = ["Handoff · \(handoff.modeLabel)", handoff.detail].compactMap { $0 }.joined(separator: " · ")
+            recheckButton.isHidden = !handoff.hasWaiting
+            handoffSection.isHidden = false
+        } else {
+            handoffSection.isHidden = true
+        }
         if burn != burnRows {
             burnRows = burn
             tasks.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -120,4 +147,6 @@ final class QuotaPopoverViewController: NSViewController {
     }
 
     @objc private func showUsage() { onShowUsage?() }
+    @objc private func showHandoffSettings() { onShowHandoffSettings?() }
+    @objc private func recheck() { onRecheck?() }
 }

@@ -414,19 +414,24 @@ final class QuotaHandoffFlowTests: XCTestCase {
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
             shell.showSpaceSettings(profileID: lead.space, tab: .defaults)
             let pane = try XCTUnwrap(shell.spaceSettings).defaults
-            XCTAssertEqual(pane.planLimitSwitch.state, .off)
-            @MainActor func set(_ state: NSControl.StateValue) {
-                pane.planLimitSwitch.state = state
-                pane.planLimitSwitch.sendAction(pane.planLimitSwitch.action, to: pane.planLimitSwitch.target)
+            XCTAssertEqual(pane.quotaModePopup.selectedItem?.representedObject as? String, QuotaContinuityMode.off.rawValue)
+            @MainActor func set(_ mode: QuotaContinuityMode) {
+                SettingsForm.select(mode.rawValue, in: pane.quotaModePopup)
+                pane.quotaModePopup.sendAction(pane.quotaModePopup.action, to: pane.quotaModePopup.target)
             }
-            set(.on)
+            set(.automatic)
             XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).continueAtPlanLimit, true)
             XCTAssertEqual(shell.handoffSpaces, [lead.space])
             XCTAssertTrue(try newTaskCommand(lead: lead, in: harness).hasPrefix("command codex"))
             XCTAssertTrue(try newTaskCommand(["agent": "claude"], lead: lead, in: harness).hasPrefix("command claude"))
             XCTAssertTrue(try newTaskCommand(["model": "opus"], lead: lead, in: harness).hasPrefix("command claude"))
+            set(.ask)
+            XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).effectiveQuotaContinuityMode, .ask)
+            XCTAssertTrue(shell.handoffSpaces.isEmpty)
+            XCTAssertTrue(try newTaskCommand(lead: lead, in: harness).hasPrefix("command claude"))
             set(.off)
             XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: lead.space).continueAtPlanLimit, "its default writes nothing")
+            XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: lead.space).quotaContinuityMode, "its default writes nothing")
             XCTAssertTrue(shell.handoffSpaces.isEmpty)
             XCTAssertTrue(try newTaskCommand(lead: lead, in: harness).hasPrefix("command claude"))
         }

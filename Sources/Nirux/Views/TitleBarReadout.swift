@@ -18,6 +18,12 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
     let popoverContent = QuotaPopoverViewController()
     /// The Usage window, from the panel.
     var onShowUsage: (() -> Void)?
+    /// Space Settings › Defaults for quota handoff configuration.
+    var onShowHandoffSettings: (() -> Void)?
+    /// Request fresh readings for waiting tasks.
+    var onRecheck: (() -> Void)?
+    /// Grouped summary of affected tasks and current space handoff policy.
+    var handoffSummary: (() -> QuotaPopoverSummary?)?
     /// The tasks spending Claude's session, asked as the panel opens and
     /// at each update while it shows; their actions go to `onBurnAction`.
     var burnRows: (([QuotaReading]) -> [QuotaBurnRow])?
@@ -81,6 +87,13 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
         popoverContent.onShowUsage = { [weak self] in
             self?.popover.performClose(nil)
             self?.onShowUsage?()
+        }
+        popoverContent.onShowHandoffSettings = { [weak self] in
+            self?.popover.performClose(nil)
+            self?.onShowHandoffSettings?()
+        }
+        popoverContent.onRecheck = { [weak self] in
+            self?.onRecheck?()
         }
         popoverContent.onBurnAction = { [weak self] workspaceID, action in
             self?.popover.performClose(nil)
@@ -211,7 +224,7 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
 
     private func refreshPopover() {
         popoverContent.update(
-            standings: standings, burn: burnRows?(claudeReadings["five_hour"] ?? []) ?? [], keepAwake: keepAwake,
+            standings: standings, burn: burnRows?(claudeReadings["five_hour"] ?? []) ?? [], handoff: handoffSummary?(), keepAwake: keepAwake,
             readAt: (limits.map(\.latest.time) + [agy?.reportedAt].compactMap { $0 }).max(), now: readAt, calendar: calendar
         )
     }
