@@ -150,7 +150,7 @@ extension NiruxShellView {
             let thread = TaskThread.Store.queue.sync {
                 TaskResumeHandover.threadContext(workspaceID: transfer.task, spaceID: transfer.source.space)
             }
-            return [TaskResumeHandover.checkout(cwd)] + thread
+            return [TaskResumeHandover.checkout(cwd)] + TaskResumeHandover.wholeRequest(in: cwd) + thread
         }) { [weak self, weak task, weak column] context in
             guard let self, let task, let column, task.cwd == cwd, !workerIsReserved(task.id),
                   transferIsCurrent(transfer, task: task, column: column) else { return }

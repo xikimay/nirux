@@ -18,12 +18,13 @@ final class QuotaHandoffFlowTests: XCTestCase {
         let rollout: URL
         let sessionID = UUID().uuidString
 
-        @MainActor func hook(_ name: AgentHookEvent.Name, errorKind: String? = nil, atPlanLimit: Bool = true, inBackground: Bool? = nil, source: String? = nil) {
+        @MainActor func hook(_ name: AgentHookEvent.Name, errorKind: String? = nil, atPlanLimit: Bool = true, inBackground: Bool? = nil, source: String? = nil, permissionMode: String? = nil) {
             var event = AgentHookEvent(
                 kind: .claude, name: name, agentUUID: column.agentUUID, sessionID: sessionID, emitterProcess: process,
                 source: source, errorKind: errorKind, timestamp: Date().timeIntervalSince1970
             )
             event.hasBackgroundWork = inBackground
+            event.permissionMode = permissionMode
             event.reachedUsageLimit = errorKind == "rate_limit" && atPlanLimit
             _ = pty.applyAgentHook(event, isUserFocused: false)
         }
@@ -700,7 +701,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             try withWorker(.claude) { worker in
                 let (harness, shell) = (worker.harness, worker.harness.shell)
                 plans(.init(.claude, used: 100), open, in: harness)
-                worker.hook(.userPromptSubmit)
+                worker.hook(.userPromptSubmit, permissionMode: "auto")
                 worker.hook(.stopFailure, errorKind: "rate_limit")
                 let restart = shell.sideEffects.restartTaskTerminal
                 shell.sideEffects.restartTaskTerminal = { [weak shell] column, command, canStop, starts in
@@ -727,6 +728,25 @@ final class QuotaHandoffFlowTests: XCTestCase {
                 worker.waitForAgent("codex")
                 shell.updateSidebar()
                 XCTAssertNil(shell.quotaHandoffs[worker.task.id])
+                let retried = try XCTUnwrap(harness.terminalRestarts.last)
+                XCTAssertTrue(retried.contains("--sandbox workspace-write"), "what Claude could change before it stopped: \(retried)")
+            }
+        }
+    }
+
+    func testCodexMayChangeWhatClaudeCould() throws {
+        for (mode, sandbox) in [("auto", "workspace-write"), ("plan", "read-only"), (nil, "read-only")] {
+            try withWorker(.claude) { worker in
+                let (harness, shell) = (worker.harness, worker.harness.shell)
+                worker.hook(.userPromptSubmit, permissionMode: mode)
+                worker.hook(.stopFailure, errorKind: "rate_limit")
+                plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+                try worker.press()
+                worker.waitForAgent("codex")
+                let command = try XCTUnwrap(harness.terminalRestarts.last)
+                XCTAssertTrue(command.contains("--sandbox \(sandbox)"), command)
+                harness.waitUntil("the switch is told") { shell.toast != nil }
+                XCTAssertEqual(shell.toast?.message.contains("starts read-only"), mode == nil, "said where nothing tells")
             }
         }
     }

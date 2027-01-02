@@ -105,11 +105,43 @@ final class QuotaTransferTests: XCTestCase {
         XCTAssertFalse(QuotaAccess.subscription(.claude, output: Data(#"{"loggedIn":true}"#.utf8), error: Data()))
         XCTAssertTrue(QuotaAccess.subscription(.codex, output: Data(), error: Data("Logged in using ChatGPT\n".utf8)))
         XCTAssertFalse(QuotaAccess.subscription(.codex, output: Data("Logged in using an API key".utf8), error: Data()))
-        let readOnly = ForegroundProcess(instance: .init(pid: 51, startedAt: now), name: "codex",
-                                         arguments: ["codex", "--sandbox", "read-only"])
-        XCTAssertEqual(QuotaAccess.launch(.claude(resume: nil, mode: .auto), source: readOnly), .claude(resume: nil, mode: .plan))
-        XCTAssertNil(QuotaAccess.launch(.codex(resume: nil, mode: .bypass), source: nil))
-        XCTAssertNil(QuotaAccess.launch(.claude(resume: nil, mode: .bypassPermissions), source: nil))
+    }
+
+    func testAReplacementMayChangeNoMoreThanItsPredecessor() throws {
+        func prior(_ arguments: String..., claudeMode: ClaudeLaunchMode? = nil, rollout: String? = nil) -> QuotaAccess.Prior {
+            let front = ForegroundProcess(instance: .init(pid: 51, startedAt: now), name: arguments[0], arguments: arguments)
+            return QuotaAccess.prior(of: front, claudeMode: claudeMode, codexRollout: rollout)
+        }
+        XCTAssertEqual(prior("codex", "--sandbox", "read-only"), .readOnly)
+        XCTAssertEqual(prior("claude", "--permission-mode", "plan"), .readOnly)
+        XCTAssertEqual(prior("claude"), .unknown)
+        XCTAssertEqual(prior("claude", claudeMode: .auto), .auto, "what its hooks say, with no flag")
+        XCTAssertEqual(prior("claude", "--permission-mode", "auto", claudeMode: .plan), .readOnly, "the mode it changed to")
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        func turn(_ sandbox: String) -> String { #"{"type":"turn_context","payload":{"sandbox_policy":{"type":"\#(sandbox)"}}}"# }
+        for (turns, access) in [(["read-only", "workspace-write"], QuotaAccess.Prior.workspaceEdits), (["workspace-write", "new-kind"], .unknown)] {
+            try Data((turns.map(turn) + [#"{"type":"event_msg","payload":{"text":"\"turn_context\""}}"#]).joined(separator: "\n").utf8).write(to: url)
+            XCTAssertEqual(prior("codex", "--sandbox", "read-only", rollout: url.path), access)
+        }
+
+        for (configured, access, launched) in [
+            (AgentLaunch.claude(resume: nil, mode: .auto), QuotaAccess.Prior.auto, AgentLaunch.claude(resume: nil, mode: .manual)),
+            (.claude(resume: nil, mode: .auto), .readOnly, .claude(resume: nil, mode: .plan)),
+            (.claude(resume: nil, mode: .acceptEdits), .unknown, .claude(resume: nil, mode: .plan)),
+            (.codex(resume: nil, mode: .fullAuto), .auto, .codex(resume: nil, mode: .workspaceWrite)),
+            (.codex(resume: nil, mode: .default), .workspaceEdits, .codex(resume: nil, mode: .workspaceWrite)),
+            (.codex(resume: nil, mode: .readOnly), .auto, .codex(resume: nil, mode: .readOnly)),
+            (.agy(resume: nil, mode: .auto), .workspaceEdits, .agy(resume: nil, mode: .acceptEdits)),
+            (.agy(resume: nil, mode: .auto, model: "gemini-pro"), .readOnly, .agy(resume: nil, mode: .plan, model: "gemini-pro"))
+        ] {
+            XCTAssertEqual(QuotaAccess.launch(configured, prior: access), launched)
+        }
+        for skipsChecks in [AgentLaunch.codex(resume: nil, mode: .bypass), .claude(resume: nil, mode: .bypassPermissions),
+                            .agy(resume: nil, mode: .bypassPermissions)] {
+            XCTAssertNil(QuotaAccess.launch(skipsChecks, prior: .auto))
+        }
     }
 
     func testIncompleteToolCallAndItsResult() throws {
@@ -130,10 +162,6 @@ final class QuotaTransferTests: XCTestCase {
         }
         XCTAssertTrue(QuotaAccess.subscription(.agy, output: Data("1.6.7\n".utf8), error: Data()))
         XCTAssertFalse(QuotaAccess.subscription(.agy, output: Data("1.5.9\n".utf8), error: Data()))
-
-        let claudeReadOnly = ForegroundProcess(instance: .init(pid: 61, startedAt: now), name: "claude", arguments: ["claude", "--permission-mode", "plan"])
-        XCTAssertEqual(QuotaAccess.launch(.agy(resume: nil, mode: .auto, model: "gemini-pro"), source: claudeReadOnly), .agy(resume: nil, mode: .plan, model: "gemini-pro"))
-        XCTAssertNil(QuotaAccess.launch(.agy(resume: nil, mode: .bypassPermissions, model: "gemini-pro"), source: nil))
 
         let agyQuota = AgyQuota(buckets: [.init(group: "Gemini Models", window: "5h", fraction: 0.8, resetsAt: now + 3600)], reportedAt: now, modelsByGroup: ["Gemini Models": ["gemini-pro"]])
         let standings = PlanFixture.standings([.init(.claude, used: 100)], now: now)

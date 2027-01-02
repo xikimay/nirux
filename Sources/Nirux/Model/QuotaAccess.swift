@@ -71,21 +71,25 @@ enum QuotaAccess {
         }
     }
 
-    private enum PriorAccess {
+    /// What an agent may do without asking. `unknown` counts as read-only.
+    enum Prior: String, Codable {
         case unknown, readOnly, workspaceEdits, auto
     }
 
-    private static func priorAccess(of source: ForegroundProcess?) -> PriorAccess {
+    /// The access of the agent to replace: what Claude's hooks or Codex's
+    /// last turn said, else what it was launched with.
+    static func prior(of source: ForegroundProcess?, claudeMode: ClaudeLaunchMode?, codexRollout: String?) -> Prior {
         guard let source else { return .unknown }
         switch source.interactiveAgent {
         case .claude:
-            switch ClaudeLaunchMode.detect(arguments: source.arguments) {
+            switch claudeMode ?? ClaudeLaunchMode.detect(arguments: source.arguments) {
             case .acceptEdits: return .workspaceEdits
             case .auto, .bypassPermissions, .skipPermissions: return .auto
             case .plan, .dontAsk, .manual, .default: return .readOnly
             case nil: return .unknown
             }
         case .codex:
+            if let access = codexRollout.flatMap(CodexTurnEnd.access(inRolloutAt:)) { return access }
             switch CodexLaunchMode.detect(arguments: source.arguments) {
             case .workspaceWrite: return .workspaceEdits
             case .fullAccess, .fullAuto, .bypass: return .auto
@@ -103,31 +107,22 @@ enum QuotaAccess {
         }
     }
 
-    static func launch(_ configured: AgentLaunch, source: ForegroundProcess?) -> AgentLaunch? {
-        let prior = priorAccess(of: source)
+    /// `configured`, brought down to what `prior` allowed and to a mode that
+    /// still asks: no switch gives an agent more than its predecessor had.
+    /// Nil where the space skips every check.
+    static func launch(_ configured: AgentLaunch, prior: Prior) -> AgentLaunch? {
+        let readsOnly = prior == .readOnly || prior == .unknown
         switch configured {
         case .codex(nil, let mode, let model):
-            guard mode == .default || mode == .workspaceWrite || mode == .readOnly else { return nil }
-            if mode == .readOnly || prior == .readOnly || prior == .unknown {
-                return .codex(resume: nil, mode: .readOnly, model: model)
-            }
-            return .codex(resume: nil, mode: .workspaceWrite, model: model)
+            guard mode != .bypass else { return nil }
+            return .codex(resume: nil, mode: readsOnly || mode == .readOnly ? .readOnly : .workspaceWrite, model: model)
         case .claude(nil, let mode, let model):
-            guard mode != .bypassPermissions, mode != .skipPermissions else { return nil }
-            if mode == .plan || prior == .readOnly || (prior == .unknown && (mode == .default || mode == .manual)) {
-                return .claude(resume: nil, mode: .plan, model: model)
-            }
-            guard mode == .default || mode == .manual else { return nil }
-            return .claude(resume: nil, mode: .manual, model: model)
+            guard ![.bypassPermissions, .skipPermissions, .dontAsk].contains(mode) else { return nil }
+            return .claude(resume: nil, mode: readsOnly || mode == .plan ? .plan : .manual, model: model)
         case .agy(nil, let mode, let model):
             guard mode == .plan || mode == .acceptEdits || mode == .auto else { return nil }
-            if mode == .plan || prior == .readOnly || prior == .unknown {
-                return .agy(resume: nil, mode: .plan, model: model)
-            }
-            if mode == .acceptEdits || prior == .workspaceEdits {
-                return .agy(resume: nil, mode: .acceptEdits, model: model)
-            }
-            return .agy(resume: nil, mode: .auto, model: model)
+            if readsOnly || mode == .plan { return .agy(resume: nil, mode: .plan, model: model) }
+            return .agy(resume: nil, mode: mode == .acceptEdits || prior == .workspaceEdits ? .acceptEdits : .auto, model: model)
         default: return nil
         }
     }

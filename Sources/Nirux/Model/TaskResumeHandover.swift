@@ -41,6 +41,12 @@ enum TaskResumeHandover {
         return [request.map { "Original request: \($0)" }].compactMap { $0 } + statuses.suffix(3).map { "Progress: \($0)" }
     }
 
+    /// The thread keeps only the start of a long request.
+    static func wholeRequest(in cwd: String) -> [String] {
+        let files = HandoverFile.existing(in: cwd)
+        return files.isEmpty ? [] : ["The whole request the task started with: \(files.joined(separator: ", ")) in this folder."]
+    }
+
     static func checkout(_ cwd: String) -> String {
         switch GitDetect.observe(at: cwd, timeout: 3) {
         case .failure: return "Checkout unknown. Verify the branch and changes before acting."
@@ -56,7 +62,7 @@ enum TaskResumeHandover {
     /// what to do.
     static func withholdingSecrets(_ text: String) -> String {
         let text = text.replacingOccurrences(
-            of: #"(?m)^.*\b[A-Z_][A-Z_0-9]{2,}=[^\s].*$"#, with: "[environment withheld]", options: .regularExpression
+            of: #"\b([A-Z_][A-Z_0-9]{2,})=(?:"[^"]*"|'[^']*'|\S+)"#, with: "$1=[withheld]", options: .regularExpression
         )
         guard HistorySearch.holdsOrAssignsSecret(text) else { return text }
         let sentences = text.replacingOccurrences(of: #"(?<=[.!?;])\s+"#, with: "\n", options: .regularExpression)

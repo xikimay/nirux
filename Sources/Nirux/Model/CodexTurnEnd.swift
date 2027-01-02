@@ -47,6 +47,27 @@ struct CodexTurnEnd: Equatable {
         return partial
     }
 
+    /// What the last turn could write, as Codex records it at its start; nil
+    /// when the file's end doesn't say.
+    static func access(inRolloutAt path: String) -> QuotaAccess.Prior? {
+        let marker = Data(#""turn_context""#.utf8)
+        guard let tail = TranscriptLastMessage.tail(of: path, bytes: 4 * 1024 * 1024),
+              let context = tail.data.split(separator: 10).reversed().lazy
+                  .compactMap({ $0.range(of: marker) == nil ? nil : context(in: $0) }).first else { return nil }
+        switch (context["sandbox_policy"] as? [String: Any])?["type"] as? String {
+        case "read-only": return .readOnly
+        case "workspace-write": return .workspaceEdits
+        case "danger-full-access": return .auto
+        default: return .unknown
+        }
+    }
+
+    private static func context(in line: Data) -> [String: Any]? {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["type"] as? String == "turn_context"
+        else { return nil }
+        return object["payload"] as? [String: Any]
+    }
+
     /// A turn's start or end; nil for any other line.
     static func boundary(in line: Data) -> (starts: Bool, at: TimeInterval)? {
         guard let (object, _, event) = event(in: line), starts.contains(event) || ends.contains(event),

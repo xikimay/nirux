@@ -21,6 +21,11 @@ enum HandoverFile {
 
     /// Every agent's: what `info/exclude` ignores and Clean Up clears.
     static let filenames = CodingAgent.launchable.map(filename(for:))
+
+    static func existing(in directory: String) -> [String] {
+        filenames.filter { FileManager.default.fileExists(atPath: directory + "/" + $0) }
+    }
+
     static let maxBytes = 1_048_576
 
     enum TransferError: Error, Equatable {

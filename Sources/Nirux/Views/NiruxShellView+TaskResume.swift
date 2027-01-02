@@ -128,8 +128,12 @@ extension NiruxShellView {
         if transfer != nil { preparePreview(of: task) }
         let preview = quotaPreviews[id]
         let prepared = preview?.space == spaceID ? preview?.lines : nil
-        Self.offMain({ () -> [String]? in
-            guard session == nil else { return [] }
+        // A stopped agent says nothing any more: what it could do is on its last switch's record.
+        let recorded = transfers.record(forTask: id, worker: uuid).flatMap { $0.handoff.from == transfer?.handoff.from ? $0.access : nil }
+        let claudeMode = foreground.flatMap { pty.claudeMode(since: $0.instance.startedAt) }
+        let rollouts = foreground.map { $0.interactiveAgent == .codex ? Set(Self.rollouts(heldBy: $0.instance, in: snapshot)) : [] } ?? []
+        Self.offMain({ () -> (lines: [String], access: QuotaAccess.Prior)? in
+            guard session == nil else { return ([], .unknown) }
             if transfer != nil {
                 let thread = prepared ?? TaskThread.Store.queue.sync {
                     TaskResumeHandover.threadContext(workspaceID: id, spaceID: spaceID)
@@ -137,11 +141,14 @@ extension NiruxShellView {
                 let checkout = TaskResumeHandover.checkout(cwd)
                 guard usesPlan(choice.agent, executable, environment, cwd, home) else { return nil }
                 if needsAgySquadCheck, !allowsAgySquad(executable, home, environment) { return nil }
-                return [checkout] + thread
+                let access = foreground == nil ? recorded ?? .unknown
+                    : QuotaAccess.prior(of: foreground, claudeMode: claudeMode, codexRollout: rollouts.count == 1 ? rollouts.first : nil)
+                return ([checkout] + TaskResumeHandover.wholeRequest(in: cwd) + thread, access)
             }
-            return TaskResumeHandover.localContext(workspaceID: id, spaceID: spaceID, previous: previous)
-        }) { [self] context in
-            guard let context else { return finish(QuotaDecision.access.reason, true) }
+            return (TaskResumeHandover.wholeRequest(in: cwd)
+                + TaskResumeHandover.localContext(workspaceID: id, spaceID: spaceID, previous: previous), .unknown)
+        }) { [self] reading in
+            guard let (context, access) = reading else { return finish(QuotaDecision.access.reason, true) }
             let latest = ProcessSnapshot()
             let currentColumn = targetColumn ?? (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: latest))
             guard stillAllowed(), task.cwd == cwd, !task.isClosing, !task.isInactive, task.profileID == spaceID, workspaces.contains(where: { $0 === task }),
@@ -176,7 +183,7 @@ extension NiruxShellView {
                 let targetModel = choice.model ?? (task.isLead ? SpaceDefaultsStore.defaults(forSpace: spaceID).leadModel(for: choice.agent) : nil)
                 guard let configured = Self.launch(of: choice.agent, resume: session.map(AgentResumeTarget.session), model: targetModel, in: task)
                 else { return nil }
-                return transfer == nil ? configured : QuotaAccess.launch(configured, source: foreground)
+                return transfer == nil ? configured : QuotaAccess.launch(configured, prior: access)
             }
             guard let agentLaunch = launch() else {
                 if transfer != nil { return finish(QuotaDecision.access.reason, true) }
@@ -218,6 +225,7 @@ extension NiruxShellView {
                 }
                 if var attempt = transfer, let prompt {
                     attempt.prompt = prompt
+                    attempt.access = access
                     guard transfers.reserve(attempt) else {
                         finish(QuotaDecision.journal.reason, true)
                         return false
@@ -266,7 +274,7 @@ extension NiruxShellView {
                 column.noteTurn = prompt.flatMap { words in openingSource.map { .init(words, context: $0, at: now, delivery: .launch) } }
                 sessionLedger.closeSessions(ofWorker: uuid, at: now)
                 DispatchQueue.main.async {
-                    self.confirmTaskLaunch(choice, in: task, column: column, deadline: .now() + 12, attempt: transfer?.id, answer: finish)
+                    self.confirmTaskLaunch(choice, in: task, column: column, deadline: .now() + (transfer == nil ? 12 : 60), attempt: transfer?.id, answer: finish)
                 }
                 return true
             }

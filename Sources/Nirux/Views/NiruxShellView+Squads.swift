@@ -117,7 +117,7 @@ extension NiruxShellView {
     }
 
     func squadHandover(in workspace: WorkspaceState) -> String? {
-        HandoverFile.filenames.first { FileManager.default.fileExists(atPath: workspace.cwd + "/" + $0) }
+        HandoverFile.existing(in: workspace.cwd).first
     }
 
     /// One more agent, in a column at the end of the row.

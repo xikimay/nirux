@@ -320,6 +320,8 @@ struct AgentStatusMachine {
     /// attention it raised, it lasts until the agent moves again: a new
     /// prompt or tool call, another turn's end, the session's end.
     private(set) var turnFailure: AgentTurnFailure?
+    /// The permission mode Claude last reported, and when.
+    private(set) var permissionMode: (name: String, at: TimeInterval)?
     /// When a prompt followed a turn that failed signed out: the end of its
     /// turn says whether the user signed in.
     private var signInTriedAt: TimeInterval?
@@ -473,6 +475,7 @@ struct AgentStatusMachine {
         let now = event.timestamp
         lastEventAt = now
         lastEventName = event.name.rawValue + (event.agentID == nil ? "" : "(sub)")
+        if event.agentID == nil, let mode = event.permissionMode { permissionMode = (mode, now) }
         agents.apply(event)
         let waitingBefore = heldApprovals
         var outcome = AgentHookOutcome()

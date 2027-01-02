@@ -846,7 +846,9 @@ extension NiruxShellView {
                 transfers.clearWait(for: key)
             }
             let back = handoff.resetsAt.map { " \(from) is back " + ClaudeUsageLimits.atClockText($0, now: Date().timeIntervalSince1970, calendar: .current) + "." }
-            showToast(failed ? message : "“\(task.title)” continues with \(to) in a new conversation.\(back ?? "")", tone: failed ? .error : .info)
+            let access = transfers.record(forTask: task.id, worker: transfer.worker)?.access == .unknown
+                ? " It starts read-only: Nirux couldn’t read what \(from) was allowed to change." : ""
+            showToast(failed ? message : "“\(task.title)” continues with \(to) in a new conversation.\(access)\(back ?? "")", tone: failed ? .error : .info)
             updateSidebar()
         }
     }

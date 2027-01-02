@@ -305,6 +305,11 @@ final class PtySession: @unchecked Sendable {
     /// See `AgentStatusMachine.reportsHooks`.
     func agentReportsHooks(since startedAt: TimeInterval) -> Bool { state.machine.reportsHooks(since: startedAt) }
 
+    /// The mode the `claude` started at `startedAt` last reported.
+    func claudeMode(since startedAt: TimeInterval) -> ClaudeLaunchMode? {
+        state.machine.permissionMode.flatMap { $0.at >= startedAt ? ClaudeLaunchMode(rawValue: $0.name) : nil }
+    }
+
     /// When `foreground`'s agent said its last turn failed; nil once another
     /// one started.
     func turnFailedAt(of foreground: ForegroundProcess) -> TimeInterval? {

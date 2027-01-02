@@ -38,6 +38,8 @@ struct QuotaTransfer: Codable, Equatable {
     var attempted: [CodingAgent]
     var role: QuotaContinuityRole
     var skippedReasons: [String]
+    /// What the source could do, for a retry once it is gone.
+    var access = QuotaAccess.Prior.unknown
 
     /// Stable journal key: workspace ID for single-worker roles, workspace:worker for multi-seat classic Squads.
     static func journalKey(task: String, worker: String, role: QuotaContinuityRole) -> String {
@@ -75,7 +77,7 @@ struct QuotaTransfer: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, incidentID, task, worker, mission, source, handoff, automatic, prompt, started, phase, sentAt, process, conversation, revoked
-        case attempted, role, skippedReasons
+        case attempted, role, skippedReasons, access
     }
 
     init(from decoder: Decoder) throws {
@@ -100,6 +102,7 @@ struct QuotaTransfer: Codable, Equatable {
         self.attempted = try container.decodeIfPresent([CodingAgent].self, forKey: .attempted) ?? [handoff.from]
         self.role = try container.decodeIfPresent(QuotaContinuityRole.self, forKey: .role) ?? .local
         self.skippedReasons = try container.decodeIfPresent([String].self, forKey: .skippedReasons) ?? []
+        self.access = try container.decodeIfPresent(QuotaAccess.Prior.self, forKey: .access) ?? .unknown
     }
 
     var transition: String {

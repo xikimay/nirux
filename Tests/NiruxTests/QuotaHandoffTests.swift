@@ -147,6 +147,26 @@ final class QuotaHandoffTests: XCTestCase {
         XCTAssertEqual(TaskResumeHandover.withholdingSecrets("Fix it. Then push."), "Fix it. Then push.")
     }
 
+    func testASettingLosesItsValueNotTheRequestAroundIt() {
+        let request = "Add the export. Run it with EXPORT_MODE=draft, then NAME_LIST='a b' twice. Open a pull request."
+        XCTAssertEqual(
+            TaskResumeHandover.withholdingSecrets(request),
+            "Add the export. Run it with EXPORT_MODE=[withheld] then NAME_LIST=[withheld] twice. Open a pull request."
+        )
+    }
+
+    func testAHandoverNamesTheFileWithTheWholeRequest() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        XCTAssertEqual(TaskResumeHandover.wholeRequest(in: folder.path), [])
+        try Data("All of it".utf8).write(to: folder.appendingPathComponent(HandoverFile.filename(for: .codex)))
+        XCTAssertEqual(
+            TaskResumeHandover.wholeRequest(in: folder.path),
+            ["The whole request the task started with: .codex-handover.md in this folder."]
+        )
+    }
+
     func testOnlyClaudesUsageLimitWordsCountAsThePlans() {
         func reached(_ payload: [String: Any]) -> Bool? {
             let payload = payload.merging(["hook_event_name": "StopFailure", "session_id": "s", "error": "rate_limit"]) { $1 }
