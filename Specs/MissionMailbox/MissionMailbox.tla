@@ -1,5 +1,7 @@
 --------------------------- MODULE MissionMailbox ---------------------------
 \* Models: NiruxCore/Sources/NiruxCore/Squad.swift
+\* Models: Sources/Nirux/Views/SquadThreadView.swift
+\* SquadDraft models the recipient check between composing and posting.
 \* Models: Sources/Nirux/Views/NiruxShellView+Squads.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+KeptSquads.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+SquadPicker.swift

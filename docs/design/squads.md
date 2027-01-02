@@ -22,6 +22,10 @@ Switching conversations keeps the seat but holds delivery. Use the confirmed Cla
 
 `SidebarSquadListing` projects the current space’s sidebar snapshot. For each present seat, `squadRecipient` resolves the original terminal. A classic seat gets a child control on its owner’s card. A kept seat uses its real workspace card, including wake, budget, approval and pull request actions. Only the projected lists change. The store, search, folder ownership and mail continue to use the original workspaces. Group owners and their members appear once, between the Lead and independent residents. Multiple groups follow workspace order. An archived task stays in the archive.
 
+The shared composer records the recipient and, for an implicit reply, the question number. It checks the destination again after reconciling membership on submit. A departed longer name still shadows a shorter one. An unresolved draft cannot post, answer or resume delivery. `SquadDraft` models a membership or question change between typing and posting.
+
+The current projection determines whether the active agent’s private wake result is visible before marking it read. A conversation mismatch sets `needsReconnect` on both the kept row and its terminal return link. Resuming the exact conversation clears both indicators. No navigation action resumes a different session to collect pending mail.
+
 Disclosure and opening a thread are separate actions. The icon rail and adjacent-workspace keys follow the group order. When folded, a group represents its selected member and counts outstanding alerts without copying private text. The private header resolves the way back against live membership. A background creation offers Open in its own space as soon as the banner is free.
 
 `SquadPosition` saves disclosure, thread focus and the last message number seen at the end of the active thread. Older saves start caught up. Unread counts only agent messages beyond that point. Each member’s delivery receipt is independent. A working face needs a matching conversation and live activity. Folding sends no mail and changes no wake.

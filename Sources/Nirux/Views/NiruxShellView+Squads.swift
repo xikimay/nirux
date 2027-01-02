@@ -287,15 +287,19 @@ extension NiruxShellView {
 
     /// False, and why on screen, when `text` is too long to reach a prompt whole.
     @discardableResult
-    func sayToSquad(_ text: String, answering asker: Squad.Party? = nil, in workspace: WorkspaceState) -> Bool {
+    func sayToSquad(_ text: String, answering asker: Squad.Party? = nil, expecting target: Squad.DraftTarget? = nil, in workspace: WorkspaceState) -> Bool {
         reconcileSquads()
         guard !workspace.isClosing, !workspace.isInactive else { return false }
         guard text.unicodeScalars.count <= Squad.maxUserTextLength else {
             showToast("A message holds at most \(Squad.maxUserTextLength) characters")
             return false
         }
-        guard workspace.squad?.sayAsUser(text, answering: asker, at: sideEffects.wallNow().timeIntervalSince1970) == true else {
-            showToast("Type a message first")
+        guard workspace.squad?.sayAsUser(text, answering: asker, expecting: target, at: sideEffects.wallNow().timeIntervalSince1970) == true else {
+            if let target, workspace.squad?.draftTarget(for: text) != target {
+                showToast("Recipient changed. Check the draft before sending.")
+            } else {
+                showToast("Type a message first")
+            }
             return false
         }
         if let squad = workspace.squad {
@@ -428,7 +432,9 @@ extension NiruxShellView {
         thread.onOpen = { [weak self, weak workspace] agentUUID in
             if let workspace { self?.openSquadDestination(workspace.id, member: agentUUID) }
         }
-        thread.onSay = { [weak self, weak workspace] text, asker in workspace.flatMap { self?.sayToSquad(text, answering: asker, in: $0) } ?? false }
+        thread.onSay = { [weak self, weak workspace] text, asker, target in
+            workspace.flatMap { self?.sayToSquad(text, answering: asker, expecting: target, in: $0) } ?? false
+        }
         thread.onGoOn = { [weak self, weak workspace] in workspace.map { self?.letSquadGoOn($0) } }
         thread.onPause = { [weak self, weak workspace] in
             workspace?.squad?.pause()

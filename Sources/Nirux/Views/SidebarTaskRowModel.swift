@@ -91,6 +91,7 @@ struct SidebarRowSummary: Hashable {
     var isPlanStep = false
     /// The line is a kept agent's wake (`WorkspaceInfo.wake`).
     var saysWake = false
+    var saysOnlyBudget = false
     /// Nothing goes on, waits or came out of it: a row is its title alone.
     var isAtRest = false
 
@@ -243,7 +244,9 @@ extension WorkspaceInfo {
         if usage?.isOverBudget == true, talk?.consent == nil, wake == nil {
             let isUnread = columns.contains { $0.attention == .finished }
             let mark = pullRequest.flatMap { $0.mark == .idle ? nil : $0.mark } ?? (isUnread ? .finished : .blocked)
-            return row(mark, mark == .merged ? "Merged · over budget" : "Over budget", .neutral)
+            var summary = row(mark, mark == .merged ? "Merged · over budget" : "Over budget", .neutral)
+            summary.saysOnlyBudget = mark != .merged
+            return summary
         }
         let wakeNeedsYou = switch wake?.state { case .failed?, .held?: true; default: false }
         if let awaitedChecks, talk?.consent == nil, !wakeNeedsYou {

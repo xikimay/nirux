@@ -1,6 +1,6 @@
 import AppKit
 
-final class SidebarSquadButton: NSButton {
+final class SidebarRowButton: NSButton {
     enum Purpose: Equatable {
         case fold, open, member(String), budget, form
     }
@@ -13,7 +13,7 @@ final class SidebarSquadButton: NSButton {
         super.init(frame: frame)
         title = ""
         isBordered = false
-        isTransparent = purpose != .fold && purpose != .form
+        isTransparent = purpose != .fold && purpose != .form && purpose != .budget
         setAccessibilityLabel(label)
         toolTip = label
         target = self
@@ -41,10 +41,9 @@ final class SidebarSquadButton: NSButton {
 }
 
 extension SidebarView {
-    func wireSquadControls(in views: [NSView], row: WorkspaceInfo) {
-        guard row.squad != nil || row.isResident else { return }
+    func wireRowButtons(in views: [NSView], row: WorkspaceInfo) {
         let id = row.id
-        for case let button as SidebarSquadButton in views {
+        for case let button as SidebarRowButton in views {
             button.identifier = .init("squad.\(id).\(button.purpose)")
             if button.purpose == .open, row.isResident && row.squadMember == nil {
                 button.setAccessibilityCustomActions(squadActions(for: id))
@@ -141,7 +140,7 @@ extension SidebarView {
         guard !squadSelection.isEmpty else { return }
         let count = squadSelection.count
         let frame = NSRect(x: plus.minX - 120, y: plus.minY, width: 112, height: plus.height)
-        let button = SidebarSquadButton(.form, label: "New Squad with \(count) selected", frame: frame)
+        let button = SidebarRowButton(.form, label: "New Squad with \(count) selected", frame: frame)
         button.identifier = .init("squad.form")
         button.attributedTitle = NSAttributedString(string: "New Squad (\(count))…", attributes: [
             .font: Theme.Font.bodyMedium, .foregroundColor: Theme.SidebarColor.accent

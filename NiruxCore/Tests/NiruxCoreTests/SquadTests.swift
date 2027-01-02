@@ -217,6 +217,48 @@ struct SquadTests {
         #expect(squad.messages.last?.to == .everyone)
     }
 
+    @Test func aDraftNeverFallsBackToAShorterNameOrAnswersAnotherMember() throws {
+        var squad = shop()
+        squad.join(name: "Critic Étoile", role: "Review", agentUUID: "star")
+        let text = "  @critic etoile: Proofread"
+        let target = squad.draftTarget(for: text)
+        var connected = squad
+        let delivered = connected.sayAsUser(text, expecting: target, at: 1)
+        #expect(delivered)
+        #expect(connected.messages.last?.to == .member("Critic Étoile"))
+        #expect(connected.messages.last?.text == "Proofread")
+        #expect(Set(mails(&connected).keys) == ["star"])
+
+        squad.leave(agentUUID: "star")
+        try squad.say("Ship?", from: "m", to: "user", at: 2)
+        squad.pause()
+        let before = squad
+        let stale = squad.sayAsUser(text, expecting: target, at: 3)
+        #expect(!stale)
+        let removed = squad.sayAsUser(text, at: 3)
+        #expect(!removed)
+        #expect(squad == before)
+        let corrected = "@Critic: etoile next"
+        let retry = squad.sayAsUser(corrected, expecting: squad.draftTarget(for: corrected), at: 4)
+        #expect(retry)
+        #expect(squad.messages.last?.to == .member("Critic"))
+        #expect(squad.openQuestion?.from == .member("Maker"))
+    }
+
+    @Test func anUnaddressedDraftBelongsToTheQuestionItWasWrittenFor() throws {
+        var squad = shop()
+        try squad.say("Ship?", from: "m", to: "user", at: 1)
+        let target = squad.draftTarget(for: "Yes")
+        squad.dismissWait()
+        try squad.say("Cancel?", from: "m", to: "user", at: 2)
+        let wrongQuestion = squad.sayAsUser("Yes", expecting: target, at: 3)
+        #expect(!wrongQuestion)
+        #expect(squad.openQuestion?.text == "Cancel?")
+        let broadcast = squad.sayAsUser("@everyone Wait", expecting: .everyone, at: 4)
+        #expect(broadcast)
+        #expect(squad.messages.last?.to == .everyone)
+    }
+
     @Test func whatItRefusesSaysWhatToDo() {
         var squad = shop()
         func refusal(_ text: String, to: String) -> String? {

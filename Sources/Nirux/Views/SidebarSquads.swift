@@ -13,6 +13,10 @@ struct SidebarSquad: Hashable {
         let needsReconnect: Bool
     }
 
+    static func reconnectHelp(_ name: String) -> String {
+        "Reconnect needed. Resume \(name)’s original conversation in this terminal. Squad messages are held."
+    }
+
     let members: [Member]
     let folded: Bool
     let hasQuestion: Bool

@@ -426,7 +426,7 @@ struct SidebarLast: Hashable {
     /// What its turn said it found or did (`AgentLast.words`): the line stands out.
     let words: String?
     /// Not opened since: a dot beside its name.
-    let isNew: Bool
+    var isNew: Bool
 }
 
 /// What a kept agent's due wake waits for the user to press.

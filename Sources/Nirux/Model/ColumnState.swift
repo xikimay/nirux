@@ -160,11 +160,24 @@ final class ColumnState {
     struct SquadReturn: Equatable {
         let thread: String
         let member: String
+        let needsReconnect: Bool
     }
 
-    var squadReturn: SquadReturn? { didSet { showHeaderTitle() } }
+    var squadReturn: SquadReturn? {
+        didSet {
+            let help = squadReturn.flatMap { $0.needsReconnect ? SidebarSquad.reconnectHelp($0.member) : nil }
+            terminalHeader?.titleLabel.setAccessibilityHelp(help)
+            terminalHeader?.titleToolTip = help ?? (folder.isEmpty ? nil : folder)
+            showHeaderTitle()
+        }
+    }
 
     private func showHeaderTitle() {
+        if squadReturn?.needsReconnect == true {
+            terminalHeader?.title = "Private · Reconnect needed"
+            terminalHeader?.context = ""
+            return
+        }
         terminalHeader?.title = squadReturn.map { "Private · \($0.member)" } ?? seat?.name ?? title
         terminalHeader?.context = seat?.role ?? (squadReturn == nil ? "" : title)
     }
@@ -293,7 +306,7 @@ final class ColumnState {
         // An agent waiting to resume: the folder it will launch in.
         let path = deferredAgent != nil ? launchDirectory : pty?.childCwd
         folder = path?.abbreviatedPath(maxComponents: .max) ?? ""
-        terminalHeader?.titleToolTip = folder.isEmpty ? nil : folder
+        if squadReturn?.needsReconnect != true { terminalHeader?.titleToolTip = folder.isEmpty ? nil : folder }
     }
 
     /// The terminal header's agent icon and status, from the sidebar's

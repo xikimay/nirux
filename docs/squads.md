@@ -60,7 +60,11 @@ Look below the Lead, above the other kept agents and Tasks. A space without a Le
 
 ## The thread
 
-What they say to each other is in the thread, at the left, with who says it to whom. It stays there while the row of terminals scrolls. Write to all of them, or start with `@` and a name to write to one. Your message reaches them as soon as their prompt is free. While one asks you something, what you write answers it: start with `@everyone` to tell them all. **Dismiss** on its row puts the question aside: what you write goes to all of them again. Until one of them asks you something else, you can still answer it, with its button in the thread or from its row.
+Everyone can read the thread. Check the recipient above the message field. Start with `@Robin` to wake only Robin or `@everyone` to wake the group. For similar names, use a colon after the full name, as in `@Robin: Draft ready` or `@Robin Lee: Draft ready`.
+
+While a question is open, a message without a name answers the person asking. **Dismiss** puts the question aside and new messages go to everyone again. You can still answer the question with its button or by naming the asker.
+
+If a recipient leaves or the question changes while you’re writing, Nirux keeps the draft. Check the warning above the field and start the message with the right name or `@everyone`. Pressing Return on an unresolved draft leaves the question, pause and pending messages alone.
 
 - **A question for you** turns amber in the thread, on the squad's row and in ⌘J. Answer in any of them. A squad has one open at a time.
 - **After 20 messages without you**, they stop and wait: **Go On** lets them continue, and so does anything you write, in the thread or in one of their terminals. **Dismiss** pauses them instead.
@@ -70,7 +74,7 @@ The unread count follows messages from agents since you last viewed the end of t
 
 ## Their terminals
 
-For a kept agent, membership follows one conversation in one terminal. If you switch CLI, start fresh or use `/resume` to change conversations, messages wait. Return to the original conversation to receive them. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
+For a kept agent, membership follows one conversation in one terminal. If you switch CLI, start fresh or use `/resume` to change conversations, the row and private terminal show **Reconnect needed**. Resume the original conversation in that terminal to receive the waiting messages. The return arrow still takes you back to the shared thread. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
 
 Click a face in the thread to go straight to that agent’s terminal. Use **⋯ → Add Existing Agent…** in either kind of squad. **Remove … from Squad** ends that agent’s access and cancels pending mail. Its earlier messages keep their name. Closing the squad leaves the kept agents and their conversations open.
 

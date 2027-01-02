@@ -39,11 +39,9 @@ extension NiruxShellView {
         let askQuestions = askQuestions
         let mergeReceipts = mergeReceipts
         let ruleOffers = ruleOffers(inSpaces: Set(visibleIndices.map { workspaces[$0].profileID }))
-        let built = visibleIndices.map { index in
+        var built = visibleIndices.map { index in
             let workspace = workspaces[index]
             let isActive = index == activeWSIndex
-            // What its last wake found, read on screen: its row open, the user there.
-            if isActive, isSidebarExpanded, userIsThere, workspace.last?.read() == true { readALast = true }
             let leadTerminal = workspace.leadTerminal
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
                 let isInFront = place == nil && colIndex == workspace.keyboardIndex && isActive
@@ -104,6 +102,13 @@ extension NiruxShellView {
                 info.offersAntigravityRelaunch = leadTerminal?.offersAntigravityRelaunch(foreground: foreground) == true
             }
             return info
+        }
+        // Opening a terminal from a folded group doesn't show its private result.
+        if isSidebarExpanded, activeWorkspace?.last?.state == .unread, userIsThere,
+           let index = built.firstIndex(where: \.isActive), SidebarSquadListing(built).foldedSelection == nil,
+           workspaces[built[index].index].last?.read() == true {
+            built[index].last?.isNew = false
+            readALast = true
         }
         // Kept: a relaunch doesn't bring its dot back.
         if readALast { saveState(snapshot: snapshot) }
@@ -434,7 +439,7 @@ extension NiruxShellView {
         var returns: [UUID: ColumnState.SquadReturn] = [:]
         for info in infos {
             for member in info.squad?.members ?? [] {
-                returns[member.columnID] = .init(thread: info.title, member: member.name)
+                returns[member.columnID] = .init(thread: info.title, member: member.name, needsReconnect: member.needsReconnect)
             }
         }
         for info in infos {

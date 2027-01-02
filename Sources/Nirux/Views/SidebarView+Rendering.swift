@@ -18,11 +18,11 @@ extension SidebarView {
             return
         }
         defer { followScroll() }
-        let squadFocus = (window?.firstResponder as? SidebarSquadButton)?.identifier
+        let rowButtonFocus = (window?.firstResponder as? SidebarRowButton)?.identifier
         let disclosureHadFocus = finishedDisclosure != nil && window?.firstResponder === finishedDisclosure
         let closeHadFocus = finishedCloseButton != nil && window?.firstResponder === finishedCloseButton
         defer {
-            if let squadFocus, let control = expandedViews.first(where: { $0.identifier == squadFocus }) {
+            if let rowButtonFocus, let control = expandedViews.first(where: { $0.identifier == rowButtonFocus }) {
                 window?.makeFirstResponder(control)
             }
             if disclosureHadFocus, let disclosure = finishedDisclosure { window?.makeFirstResponder(disclosure) }
@@ -960,7 +960,7 @@ extension SidebarView {
             ).render()
             result.views.forEach(addExpandedView)
         }
-        wireSquadControls(in: result.views, row: workspace)
+        wireRowButtons(in: result.views, row: workspace)
         if let key { builtCards[workspace.id] = BuiltCard(key: key, top: yOffset, result: result) }
         hitAreas.append(contentsOf: result.hitAreas)
         cardHoverViews[workspace.index] = result.cardHoverView

@@ -187,7 +187,7 @@ final class SidebarWorkspaceCardRenderer {
     private func buildTitle(top: CGFloat) {
         let midY = top - Metrics.titleRowHeight / 2
         if let squad = workspace.squad {
-            let disclosure = SidebarSquadButton(.fold, label: "\(squad.folded ? "Expand" : "Collapse") \(workspace.title)",
+            let disclosure = SidebarRowButton(.fold, label: "\(squad.folded ? "Expand" : "Collapse") \(workspace.title)",
                                                  frame: NSRect(x: layout.cardX, y: midY - 13, width: 24, height: 26))
             disclosure.setAccessibilityExpanded(!squad.folded)
             disclosure.image = SidebarRenderer.symbol(squad.folded ? "chevron.right" : "chevron.down", color: Theme.SidebarColor.textSecondary, pointSize: 11)
@@ -217,15 +217,18 @@ final class SidebarWorkspaceCardRenderer {
         if let end = layout.end {
             let label = NSTextField.sidebarLine(end.text, lineBreakMode: .byClipping)
             let size = NSSize(width: SidebarCardLayout.width(of: end), height: ceil(label.fittingSize.height))
-            label.frame = NSRect(x: layout.maxX - size.width - (layout.compactBudget ? Metrics.menuButtonWidth + 3 : 0), y: midY - size.height / 2, width: size.width, height: size.height)
+            label.frame = NSRect(x: layout.maxX - size.width, y: midY - size.height / 2, width: size.width, height: size.height)
             label.toolTip = end.toolTip
             label.setAccessibilityLabel(end.spoken)
             append(label)
-            if layout.compactBudget {
-                append(SidebarSquadButton(.budget, label: "Over budget, choices for \(workspace.title)", frame: label.frame.insetBy(dx: -3, dy: -4)))
-            } else {
-                hover.atRest.append(label)
-            }
+            hover.atRest.append(label)
+        }
+        if let budget = layout.budget {
+            let width = ceil(budget.size().width) + Theme.Space.sm
+            let frame = NSRect(x: layout.maxX - layout.trailingWidth - width, y: midY - 11, width: width, height: 22)
+            let button = SidebarRowButton(.budget, label: "Over budget, choices for \(workspace.title)", frame: frame)
+            button.attributedTitle = budget
+            append(button)
         }
 
         let title = titleLabel(layout.title, top: top)
@@ -236,9 +239,16 @@ final class SidebarWorkspaceCardRenderer {
         if workspace.squad != nil || workspace.isResident {
             let label = workspace.squad.map { "Open \(workspace.title), shared thread, \($0.members.count) members, \($0.detail)" }
                 ?? "Open \(spokenTitle()), private terminal"
-            let button = SidebarSquadButton(.open, label: label, frame: title.frame)
+            let button = SidebarRowButton(.open, label: label, frame: title.frame)
             button.setAccessibilitySelected(isSelected)
-            button.toolTip = title.toolTip
+            if let member = workspace.squadMember, member.needsReconnect {
+                let help = SidebarSquad.reconnectHelp(member.name)
+                title.toolTip = [title.toolTip, help].compactMap(\.self).joined(separator: "\n")
+                button.toolTip = title.toolTip
+                button.setAccessibilityLabel("\(label). \(help)")
+            } else {
+                button.toolTip = title.toolTip
+            }
             title.setAccessibilityElement(false)
             append(button)
         }
@@ -591,7 +601,7 @@ final class SidebarWorkspaceCardRenderer {
             name.frame = NSRect(x: frame.minX + 41, y: frame.midY - 9, width: max(0, frame.width - 50), height: 18)
             name.setAccessibilityElement(false)
             append(name)
-            let button = SidebarSquadButton(.member(member.agentUUID), label: "Open \(member.name), private terminal", frame: frame)
+            let button = SidebarRowButton(.member(member.agentUUID), label: "Open \(member.name), private terminal", frame: frame)
             button.setAccessibilitySelected(member.isSelected)
             append(button)
         case .action(let action):

@@ -60,6 +60,9 @@ final class SidebarView: NSView {
     var onShowStartup: ((Int, Int) -> Void)?
     var onContextOffer: ((Int, Int, ContextOffer.Choice) -> Void)?
     var onBudgetChoice: ((String, BudgetChoice) -> Void)?
+    var presentOfferMenu: (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
     /// Undo clicked on a fact just kept: workspace and brick.
     var onUndoKept: ((String, String) -> Void)?
     /// Undo clicked on a yes to a merge, by its answer.

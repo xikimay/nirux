@@ -160,7 +160,8 @@ extension SidebarView {
             IconRail.Item.Character(figure: $0, state: WorkspaceInfo.railCharacterState(info.characterState(summary: summary), icon: icon))
         }
         return IconRail.Item(
-            id: info.id, title: info.title, icon: icon, detail: agreed ?? state,
+            id: info.id, title: info.squadMember?.needsReconnect == true ? "\(info.title), reconnect needed" : info.title,
+            icon: icon, detail: agreed ?? state,
             label: info.isLead ? nil : initials[info.id], character: character, isResident: info.isResident
         )
     }
