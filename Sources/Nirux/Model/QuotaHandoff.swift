@@ -143,14 +143,14 @@ struct QuotaHandoff: Hashable, Codable {
             return .init(destination: destination, status: .permissions, detail: "billing or account environment override")
         }
         if activeDestinations.contains(destination.provider) {
-            return .init(destination: destination, status: .reserved, detail: "another task is starting on \(destination.provider.shortName)")
+            return .init(destination: destination, status: .reserved, detail: "another task is starting on it")
         }
         if agent == .agy {
             guard let model = destination.model, !model.isEmpty else {
-                return .init(destination: destination, status: .unsupported, detail: "choose an Antigravity model to verify its quota group")
+                return .init(destination: destination, status: .unsupported, detail: "choose its model to verify the quota group")
             }
             guard let reading = standings.first(where: { $0.agent == .agy })?.agyQuota else {
-                return .init(destination: destination, status: .unknown, detail: "no recent Antigravity /usage reading")
+                return .init(destination: destination, status: .unknown, detail: "no recent /usage reading")
             }
             guard let group = reading.verifiedGroup(forModel: model, configuredGroup: destination.modelGroup) else {
                 return .init(destination: destination, status: .unknown, detail: "couldn’t match \(model) to a verified quota group")
@@ -169,17 +169,17 @@ struct QuotaHandoff: Hashable, Codable {
             case .stale:
                 return .init(destination: destination, status: .unknown, detail: "\(group) reading is stale")
             case .unknownGroup:
-                return .init(destination: destination, status: .unknown, detail: "Antigravity group \(group) not found")
+                return .init(destination: destination, status: .unknown, detail: "no quota group \(group)")
             }
         }
         guard let standing = standings.first(where: { $0.agent == agent }), let leading = standing.leading else {
-            return .init(destination: destination, status: .unknown, detail: "no recent \(destination.provider.shortName) reading")
+            return .init(destination: destination, status: .unknown, detail: "no recent reading")
         }
         if standing.isInTrouble || (!leading.stale && !standing.hasRoom) {
-            return .init(destination: destination, status: .out, detail: "\(destination.provider.shortName) limit is full or nearly full")
+            return .init(destination: destination, status: .out, detail: "its limit is full or nearly full")
         }
         if leading.stale {
-            return .init(destination: destination, status: .unknown, detail: "\(destination.provider.shortName) reading is stale")
+            return .init(destination: destination, status: .unknown, detail: "its reading is stale")
         }
         return standing.hasRoom
             ? .init(destination: destination, status: .ready, detail: leading.detail)

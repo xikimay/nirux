@@ -199,7 +199,7 @@ extension NiruxShellView {
                 targetModel: target.model, targetModelGroup: target.modelGroup
             )
             let clock = wait.nextCheckAt.map {
-                "Next check " + ClaudeUsageLimits.clockText($0, now: Date().timeIntervalSince1970, calendar: .current)
+                "\(QuotaHandoff.name(wait.source)) is out · next check " + ClaudeUsageLimits.clockText($0, now: Date().timeIntervalSince1970, calendar: .current)
             }
             let detail = wait.needsRecheck ? "Waiting for a fresh reading" : (clock ?? wait.reason)
             return SidebarHandoffOffer(workspaceID: workspace.id, handoff: placeholder, step: .details, detail: detail)
@@ -522,7 +522,7 @@ extension NiruxShellView {
                     continue
                 }
 
-                let skipped = evaluated.result.skipped.map { "\($0.destination.provider.shortName): \($0.reason)" }
+                let skipped = evaluated.result.skipped.map(\.line)
                 switch evaluated.result.action {
                 case .start(let dest):
                     guard let handoff = evaluated.handoff, handoff.isCertain, moment == .atRest(interrupted: true),

@@ -170,7 +170,7 @@ extension WorkspaceInfo {
             return summary
         }
         if case .broken(let broken, let sentence)? = step {
-            let end: String? = if case .stoppedOnError(_, _, _, let resume)? = broken.stuck {
+            let end: String? = if case .stoppedOnError(_, _, _, let resume)? = broken.stuck, handoff == nil || resume != .needsFix {
                 (resume.status ?? broken.cutTurnHold).map { " · " + $0 }
             } else { nil }
             var summary = row(.error, SidebarStatusLine(text: sentence + (end ?? ""), tone: .error, greyEnd: end))

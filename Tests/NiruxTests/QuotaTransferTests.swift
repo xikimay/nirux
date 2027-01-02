@@ -206,5 +206,6 @@ final class QuotaTransferTests: XCTestCase {
         XCTAssertTrue(migrated.recordWait(wait))
         let reloaded = QuotaTransferJournal(url: url)
         XCTAssertEqual(reloaded.waits["waiting-task"], wait)
+        XCTAssertEqual(wait.diagnostic, QuotaHold.capacity.description, "no code of its own in front of the user")
     }
 }

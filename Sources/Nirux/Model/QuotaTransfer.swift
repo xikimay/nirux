@@ -125,7 +125,7 @@ struct QuotaTransfer: Codable, Equatable {
 
     var diagnostic: String {
         let skipped = skippedReasons.isEmpty ? "" : " Skipped: " + skippedReasons.joined(separator: "; ") + "."
-        return "\(transition) · \(phase.rawValue) · \(automatic ? "plan limit" : "manual") · \(detail)"
+        return "\(transition) · \(automatic ? "plan limit" : "manual") · \(detail)"
             + skipped
             + (revoked ? " Permission was withdrawn. Already sent text cannot be recalled." : "")
     }
@@ -214,7 +214,7 @@ struct QuotaWait: Codable, Equatable, Sendable {
     var diagnostic: String {
         let skipped = skippedReasons.isEmpty ? "" : " Skipped: " + skippedReasons.joined(separator: "; ") + "."
         let check = needsRecheck ? " Recheck needed before resuming." : ""
-        return "\(code) · \(reason)\(skipped)\(check)"
+        return reason + skipped + check
     }
 }
 

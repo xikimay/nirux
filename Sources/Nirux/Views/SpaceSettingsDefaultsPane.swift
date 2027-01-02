@@ -341,6 +341,9 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         reloadQuotaDestinations()
     }
 
+    private static let handoffScope = "The next agent gets a filtered summary of the task and works in the same folder, "
+        + "with no more permissions and no pay-per-token API key."
+
     private func reloadQuotaDestinations() {
         let destinations = loaded.defaults.effectiveQuotaDestinations
         let writable = loaded.isWritable
@@ -386,8 +389,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         let available = QuotaProvider.allCases.filter { provider in !destinations.contains { $0.provider == provider } }
         addQuotaDestinationButton.isEnabled = writable && !available.isEmpty
         quotaDestinationsHint.stringValue = destinations.contains(where: { $0.provider == .agy })
-            ? "Each handoff sends only a filtered task summary to the chosen provider in this folder, without elevating permissions or using pay-per-token API keys."
-            : "Legacy Claude ↔ Codex order. Adding Antigravity (Google) requires explicit consent and an identified model and quota group."
+            ? Self.handoffScope : Self.handoffScope + " Antigravity (Google) also needs a model and its quota group."
         onResize?()
     }
 
@@ -443,14 +445,18 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         alert.accessoryView = box
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Allow Destination")
-        guard alert.runModal() == .alertSecondButtonReturn,
-              let raw = picker.selectedItem?.representedObject as? String,
-              let provider = QuotaProvider(rawValue: raw) else { return }
-        let model = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let group = groupField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if provider == .agy, model.isEmpty || group.isEmpty { return }
-        let added = QuotaContinuityDestination(provider: provider, model: model.isEmpty ? nil : model, modelGroup: group.isEmpty ? nil : group)
-        updateQuotaDestinations(current + [added])
+        while alert.runModal() == .alertSecondButtonReturn {
+            guard let raw = picker.selectedItem?.representedObject as? String, let provider = QuotaProvider(rawValue: raw) else { return }
+            let model = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let group = groupField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard provider != .agy || !model.isEmpty && !group.isEmpty else {
+                alert.informativeText = "Antigravity needs a model and its quota group, as /usage names them in agy."
+                continue
+            }
+            return updateQuotaDestinations(current + [
+                QuotaContinuityDestination(provider: provider, model: model.isEmpty ? nil : model, modelGroup: group.isEmpty ? nil : group)
+            ])
+        }
     }
 
     @objc func quotaLeadChanged(_ sender: NSSwitch) {
@@ -719,7 +725,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             hint: "Restarts the Lead, active tasks and tasks with pending Mission messages. "
                 + "Also continues Claude replies cut off when your Mac slept or Claude was signed out."
         )
-        let planLimit = buildQuotaContinuitySection()
+        let quotaHandoff = buildQuotaContinuitySection()
         let manageSpaces = switchRow(
             manageSpacesSwitch, action: #selector(manageSpacesChanged(_:)), title: "Tasks can manage spaces",
             hint: "Agents can list, create and edit spaces and move tasks. Deleting a space needs your approval. "
@@ -812,13 +818,14 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         environment.alignment = .leading
         environment.spacing = 8
 
-        let stack = NSStackView(views: [bannerLabel, taskHeader, form, formHint, followUp, relaunch, planLimit, manageSpaces, models, knowledge,
+        let stack = NSStackView(views: [bannerLabel, taskHeader, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, quotaHandoff,
                                           SettingsForm.header("Nirux Cloud"), cloud, profiles, lead, conversation, environment])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.setCustomSpacing(Theme.Space.lg, after: formHint)
         stack.setCustomSpacing(Theme.Space.lg, after: knowledge)
+        stack.setCustomSpacing(Theme.Space.lg, after: quotaHandoff)
         stack.edgeInsets = Self.insets
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -864,15 +871,15 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
 
         let leadOptIn = switchRow(
             quotaLeadSwitch, action: #selector(quotaLeadChanged(_:)), title: "Allow for Lead",
-            hint: "Separate consent: replaces this space’s Lead only when idle, preserving tasks, Mission questions and queues."
+            hint: "Only while it’s idle. Its tasks, questions and merge queue stay."
         )
         let keptOptIn = switchRow(
             quotaKeptSwitch, action: #selector(quotaKeptChanged(_:)), title: "Allow for kept agents",
-            hint: "Separate consent: continues resident agents in place and revalidates personal wakes onto the new conversation."
+            hint: "They continue in place, with their folder and scheduled wakes."
         )
         let squadsOptIn = switchRow(
             quotaSquadsSwitch, action: #selector(quotaSquadsChanged(_:)), title: "Allow for Squad seats",
-            hint: "Separate consent: rebinds the seat’s conversation, revokes old say access, and keeps read progress, questions and pending mail."
+            hint: "The new agent takes the seat, with its read progress, questions and pending messages. A kept agent’s seat needs both switches."
         )
 
         let section = NSStackView(views: [header, modeRow, quotaDestinationsStack, addQuotaDestinationButton, quotaDestinationsHint, leadOptIn, keptOptIn, squadsOptIn])

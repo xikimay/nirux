@@ -48,21 +48,16 @@ extension NiruxShellView {
         if let column = targetColumn,
            let evaluated = evaluateQuotaDecision(of: task, column: column, moment: Self.handoffMoment(of: column, snapshot: snapshot), snapshot: snapshot, now: now) {
             let signal = planStandings.first { $0.agent == evaluated.sourceAgent }
-            let skipped = evaluated.result.skipped.isEmpty ? nil : "Skipped: " + evaluated.result.skipped.map {
-                "\($0.destination.provider.shortName) (\($0.reason))"
-            }.joined(separator: ", ")
+            let skipped = evaluated.result.skipped.isEmpty ? nil : "Skipped: " + evaluated.result.skipped.map(\.line).joined(separator: "; ")
             let target = evaluated.handoff.map { handoff -> String in
                 let standing = planStandings.first { $0.agent == handoff.to }
-                return [standing?.line ?? QuotaHandoff.name(handoff.to), handoff.targetModel, handoff.targetModelGroup, standing?.leading?.detail]
+                return [standing?.line ?? QuotaHandoff.name(handoff.to), handoff.targetModel, handoff.targetModelGroup]
                     .compactMap { $0 }.joined(separator: " · ")
             }
             if evaluated.result.action != .stay || task.quotaPreference == .pinned || signal?.isInTrouble == true || evaluated.handoff != nil {
                 return [
-                    evaluated.result.code,
                     evaluated.result.reason,
                     signal?.line,
-                    signal?.leading?.detail,
-                    signal?.phrase(short: false, now: now, calendar: .current),
                     target,
                     skipped,
                     "Next: \(evaluated.result.nextCondition)"

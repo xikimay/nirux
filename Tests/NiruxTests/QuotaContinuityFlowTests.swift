@@ -138,7 +138,7 @@ final class QuotaContinuityFlowTests: XCTestCase {
             shell.updateSidebar()
             XCTAssertTrue(harness.terminalRestarts.isEmpty, "Discordant Opus refusal never auto-switches")
             let discordantDiag = shell.quotaDiagnostic(tWrongGroup.task, snapshot: ProcessSnapshot(), now: now) ?? ""
-            XCTAssertTrue(discordantDiag.contains("ask") && discordantDiag.contains("disagree"), discordantDiag)
+            XCTAssertTrue(discordantDiag.contains("disagree"), discordantDiag)
 
             // 2. Claude full, Codex full, Agy has DIFFERENT group open (95%) while Gemini Models is 0% -> hold:capacity
             let wrongGroupAgy = AgyQuota(
@@ -259,7 +259,7 @@ final class QuotaContinuityFlowTests: XCTestCase {
             shell.updateSidebar()
             XCTAssertEqual(harness.terminalRestarts.count, 1, "Leaving agy never auto-switches without structured turn-end proof")
             let leaveDiag = shell.quotaDiagnostic(worker.task, snapshot: ProcessSnapshot(), now: now + 10) ?? ""
-            XCTAssertTrue(leaveDiag.contains("ask") && leaveDiag.contains("structured turn-end"), leaveDiag)
+            XCTAssertTrue(leaveDiag.contains("structured turn-end"), leaveDiag)
         }
     }
 
@@ -371,6 +371,8 @@ final class QuotaContinuityFlowTests: XCTestCase {
             let wait = try XCTUnwrap(shell.transfers.waits[waiting.task.id])
             shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: now + 5)
             XCTAssertEqual(shell.transfers.waits[waiting.task.id], wait, "nothing new to save")
+            let row = try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == waiting.task.id })
+            XCTAssertEqual(row.rowSummary.status.text, "Stopped · API error", "the wait is beside it: nothing to fix")
 
             var rechecks = 0
             shell.triggerQuotaRecheck = { rechecks += 1 }

@@ -318,6 +318,8 @@ public enum QuotaDecisionEngine {
             self.destination = destination
             self.reason = reason
         }
+
+        public var line: String { "\(destination.provider.shortName): \(reason)" }
     }
 
     public struct Result: Equatable, Sendable {

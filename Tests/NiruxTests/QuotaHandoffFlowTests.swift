@@ -981,7 +981,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             XCTAssertEqual(shell.transfers.records[task.id], saved)
             XCTAssertEqual(MissionStore.shared.missions.first { $0.id == mission.id }?.childAgentKind, mission.childAgentKind)
             XCTAssertTrue(shell.leadTaskList(in: try XCTUnwrap(shell.profiles.first { $0.id == task.profileID }),
-                                             lead: worker.lead.workspace.id).contains("launching"))
+                                             lead: worker.lead.workspace.id).contains(saved.detail))
             worker.submit(saved.prompt)
             harness.waitUntil("a receipt for this handover") { !shell.workerIsReserved(task.id) }
             XCTAssertEqual(shell.transfers.records[task.id]?.phase, .committed)
@@ -1007,7 +1007,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             XCTAssertTrue(shell.workerIsReserved(task.id))
             XCTAssertEqual(shell.transfers.records[task.id]?.phase, .uncertain)
             let result = try harness.callLeadTool(LeadTools.resumeTask, ["task": task.title, "agent": "claude"], lead: worker.lead)
-            XCTAssertTrue(result.isError && result.text.contains("uncertain"), result.text)
+            XCTAssertTrue(result.isError && result.text.contains("Permission was withdrawn"), result.text)
             XCTAssertEqual(harness.terminalRestarts.count, 1)
         }
     }
