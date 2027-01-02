@@ -309,20 +309,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
 
     func selectQuotaMode(_ mode: QuotaContinuityMode) {
         var defaults = loaded.defaults
-        let isLegacyDefaultList = defaults.quotaContinuityDestinations == nil
-            || defaults.quotaContinuityDestinations == QuotaContinuityPolicy.legacyDestinations
-        switch mode {
-        case .off:
-            defaults.quotaContinuityMode = nil
-            defaults.continueAtPlanLimit = nil
-            if isLegacyDefaultList { defaults.quotaContinuityDestinations = nil }
-        case .ask:
-            defaults.quotaContinuityMode = .ask
-            defaults.continueAtPlanLimit = nil
-        case .automatic:
-            defaults.quotaContinuityMode = isLegacyDefaultList ? nil : .automatic
-            defaults.continueAtPlanLimit = true
-        }
+        defaults.selectQuotaMode(mode)
         guard defaults != loaded.defaults else { return }
         write(defaults)
         reloadQuotaDestinations()

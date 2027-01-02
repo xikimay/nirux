@@ -226,15 +226,15 @@ struct SetupReport: Sendable {
 
     private var planLimit: Feature {
         let name = "Going on with the other agent at a plan limit"
+        let mode = defaults.effectiveQuotaContinuityMode
         let steps = [
             Set(checklist.agents.found).isSuperset(of: [.claude, .codex]) ? nil : "install both Claude Code and Codex",
             settings.showClaudeUsageLimits ? nil : "Settings › Agents › Show plan usage limits in the title bar",
-            defaults.continuesAtPlanLimit ? nil : "Space Settings › Defaults › Continue with the other agent at a plan limit (their work then goes to "
-                + "the other provider)",
+            mode == .off ? "Space Settings › Defaults › Quota handoff (their work then goes to the other provider)" : nil,
         ].compactMap(\.self)
-        guard !steps.isEmpty else { return Feature(name: name, state: "on.") }
+        guard !steps.isEmpty else { return Feature(name: name, state: mode == .ask ? "asks the user first." : "on.") }
         return Feature(
-            name: name, state: defaults.continuesAtPlanLimit ? "on, to no effect yet." : "off.", step: steps.joined(separator: ", then ") + "."
+            name: name, state: mode == .off ? "off." : "on, to no effect yet.", step: steps.joined(separator: ", then ") + "."
         )
     }
 

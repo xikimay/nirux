@@ -201,8 +201,12 @@ extension SetupSetting {
             "Idle Claude tasks fix conflicts, failed checks and review comments on their pull request, up to three rounds."
         case (Key.resumeWorkOnRelaunch.rawValue, .flag(true)): "The Lead and the tasks at work go on by themselves when Nirux starts again."
         case (Key.continueAtPlanLimit.rawValue, .flag(true)):
-            "When a full Claude or Codex limit stops a task, the other one goes on with it."
+            "When a full plan limit stops a task, the next agent this space allows goes on with it."
                 + (values.app.showClaudeUsageLimits ? "" : " No effect until Settings › Agents shows plan usage limits in the title bar.")
+        case (Key.quotaContinuityLead.rawValue, .flag(true)): "At a full plan limit, an idle Lead goes on with the next agent this space allows."
+        case (Key.quotaContinuityKept.rawValue, .flag(true)): "At a full plan limit, a kept agent goes on with the next agent this space allows."
+        case (Key.quotaContinuitySquads.rawValue, .flag(true)):
+            "At a full plan limit, the next agent this space allows takes the Squad seat. A kept agent’s seat needs its own switch too."
         case (Key.tasksManageSpaces.rawValue, .flag(true)): "Tasks create and edit spaces, and move tasks between them. Deleting a space still needs you."
         case (Key.claudeModelSplit.rawValue, .flag(true)): "New Claude Leads run Fable, and every Claude subagent Opus."
         case (Key.claudeModelSplit.rawValue, _): "Claude Code chooses the model of new Leads and of subagents."
@@ -261,6 +265,8 @@ extension SetupSetting {
         case Key.claudeSandbox.rawValue: ["Claude Code may then run commands without asking you."]
         case Key.leadDailyPass.rawValue, Key.prFollowUp.rawValue, Key.resumeWorkOnRelaunch.rawValue: ["Uses your plan without a word from you."]
         case Key.continueAtPlanLimit.rawValue: ["The task’s request and progress go to the other provider, on that plan."]
+        case Key.quotaContinuityLead.rawValue, Key.quotaContinuityKept.rawValue, Key.quotaContinuitySquads.rawValue:
+            ["A summary of its work goes to the other provider, on that plan."]
         case Key.cloudJournal.rawValue: [SpaceDefaults.cloudSharing]
         case Key.cloudAgentProfiles.rawValue: ["Leaves this Mac for your Nirux Cloud server."]
         default: []

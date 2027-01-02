@@ -123,7 +123,25 @@ struct SpaceDefaults: Equatable, Sendable {
     var effectiveQuotaContinuityMode: QuotaContinuityMode {
         quotaContinuityMode ?? (continueAtPlanLimit == true ? .automatic : .off)
     }
-    var continuesAtPlanLimit: Bool { effectiveQuotaContinuityMode == .automatic }
+    var continuesAtPlanLimit: Bool {
+        get { effectiveQuotaContinuityMode == .automatic }
+        set { selectQuotaMode(newValue ? .automatic : .off) }
+    }
+    mutating func selectQuotaMode(_ mode: QuotaContinuityMode) {
+        let isLegacyDefaultList = quotaContinuityDestinations == nil || quotaContinuityDestinations == QuotaContinuityPolicy.legacyDestinations
+        switch mode {
+        case .off:
+            quotaContinuityMode = nil
+            continueAtPlanLimit = nil
+            if isLegacyDefaultList { quotaContinuityDestinations = nil }
+        case .ask:
+            quotaContinuityMode = .ask
+            continueAtPlanLimit = nil
+        case .automatic:
+            quotaContinuityMode = isLegacyDefaultList ? nil : .automatic
+            continueAtPlanLimit = true
+        }
+    }
     var effectiveQuotaDestinations: [QuotaContinuityDestination] {
         if let list = quotaContinuityDestinations, !list.isEmpty {
             return QuotaContinuityPolicy.normalized(list)

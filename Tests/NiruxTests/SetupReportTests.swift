@@ -70,6 +70,7 @@ final class SetupReportTests: XCTestCase {
         var reading = PersistedSettings()
         reading.showClaudeUsageLimits = true
         XCTAssertNil(try feature(name, in: report(agents: both, settings: reading) { $0.continueAtPlanLimit = true }).step)
+        XCTAssertEqual(try feature(name, in: report(agents: both, settings: reading) { $0.quotaContinuityMode = .ask }).state, "asks the user first.")
         let alone = try feature(name, in: report { $0.continueAtPlanLimit = true })
         XCTAssertEqual(alone.state, "on, to no effect yet.")
         XCTAssertEqual(

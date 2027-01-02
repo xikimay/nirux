@@ -67,7 +67,11 @@ final class SetupSettingTests: XCTestCase {
 
     /// Given alone, it would wait for the day the other one is on.
     func testWhatDoesNothingAloneIsAskedWithTheOther() throws {
-        for (alone, other) in [("leadStartsMergeQueueWithoutLocalReview", "leadStartsMergeQueue"), ("cloudAgentProfiles", "cloudJournal")] {
+        for (alone, other) in [
+            ("leadStartsMergeQueueWithoutLocalReview", "leadStartsMergeQueue"), ("cloudAgentProfiles", "cloudJournal"),
+            ("quotaContinuityLead", "continueAtPlanLimit"), ("quotaContinuityKept", "continueAtPlanLimit"),
+            ("quotaContinuitySquads", "continueAtPlanLimit"),
+        ] {
             let refused = try XCTUnwrap(refusal([alone: true], to: values()), alone)
             XCTAssertTrue(refused.contains("\(alone) does nothing without “"), refused)
             XCTAssertEqual(try asks([alone: true, other: true], to: values()).count, 2)
@@ -82,6 +86,20 @@ final class SetupSettingTests: XCTestCase {
         let both = values { ($0.space.leadStartsMergeQueue, $0.space.leadStartsMergeQueueWithoutLocalReview) = (true, true) }
         let off: [String: Any] = ["leadStartsMergeQueue": false, "leadStartsMergeQueueWithoutLocalReview": false]
         XCTAssertEqual(try asks(off, proposed: Set(off.keys), to: both).count, 2, "going off needs nothing")
+    }
+
+    func testTheHandoffSwitchMovesTheModeThatDecides() throws {
+        let custom = values { ($0.space.quotaContinuityMode, $0.space.quotaContinuityDestinations) = (.automatic, [.init(provider: .codex)]) }
+        XCTAssertEqual(try apply(["continueAtPlanLimit": false], to: custom).values.space.effectiveQuotaContinuityMode, .off)
+        let setting = try XCTUnwrap(SetupSetting.named(inSpace: "acme")["continueAtPlanLimit"])
+        let asking = values { $0.space.quotaContinuityMode = .ask }
+        XCTAssertEqual(setting.value(asking), .flag(false))
+        var now = asking
+        setting.set(.flag(true), &now)
+        XCTAssertEqual(now.space.effectiveQuotaContinuityMode, .automatic)
+        setting.copy(from: asking, to: &now)
+        XCTAssertEqual(now.space.effectiveQuotaContinuityMode, .ask, "Undo")
+        XCTAssertNil(refusal(["quotaContinuityLead": true], to: asking), "Ask before continuing counts too")
     }
 
     func testAModeOnlyGoesToOneThatAsksMore() throws {
