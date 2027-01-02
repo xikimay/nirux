@@ -37,7 +37,7 @@ extension NiruxShellView {
     func quotaDiagnostic(_ task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> String? {
         if transfers.unreadable { return QuotaHold.journal.description }
         let (record, wait) = handoffOnRecord(of: task)
-        if let record, record.phase.holdsMail { return record.diagnostic }
+        if let record, record.phase.holdsMail { return Self.naming(record.worker, in: task, record.diagnostic) }
         if let wait {
             let clock = wait.nextCheckAt.map { "Next check " + ClaudeUsageLimits.clockText($0, now: now, calendar: .current) }
             return [wait.diagnostic, clock].compactMap { $0 }.joined(separator: " · ")

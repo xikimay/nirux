@@ -181,9 +181,15 @@ extension NiruxShellView {
         return pty.hasPromptDraft ? .draft : .atRest(interrupted: interrupted)
     }
 
+    /// A Squad has several seats: whose words these are.
+    static func naming(_ worker: String, in workspace: WorkspaceState, _ words: String) -> String {
+        [workspace.squad?.member(worker)?.name, words].compactMap { $0 }.joined(separator: ": ")
+    }
+
     func handoffOffer(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarHandoffOffer? {
         if let record = transfers.holding(workspace.id) {
-            return SidebarHandoffOffer(workspaceID: workspace.id, handoff: record.handoff, step: .details, detail: record.detail)
+            return SidebarHandoffOffer(workspaceID: workspace.id, handoff: record.handoff, step: .details,
+                                       detail: Self.naming(record.worker, in: workspace, record.detail))
         }
         if case .queued(let handoff, let source)? = quotaHandoffs[workspace.id] {
             let column = workspace.columns.first { $0.id == source.column }

@@ -308,6 +308,15 @@ final class QuotaRolesFlowTests: XCTestCase {
             )
             XCTAssertFalse(bobToAlice.isError, bobToAlice.text)
             let pendingMailBefore = try XCTUnwrap(owner.squad?.member(alice.uuid)?.mail)
+            let draft = "@Alice publish the notes"
+            let addressee = try XCTUnwrap(owner.squad?.draftTarget(for: draft))
+            shell.updateSidebar()
+            let position = owner.squadPosition
+            @MainActor func reconnects() throws -> Bool {
+                shell.updateSidebar()
+                let member = shell.sidebar.squads.keptMember(alice.ws.id)
+                return try XCTUnwrap(member).seat.needsReconnect
+            }
 
             // Verify #1476: Alice with ONLY quotaContinuityKept (without quotaContinuitySquads) does NOT auto-handoff!
             shell.changeSpaceDefaults(spaceID: lead.space) {
@@ -330,6 +339,8 @@ final class QuotaRolesFlowTests: XCTestCase {
             harness.waitUntil("alice squad seat launching codex") { shell.transfers.records[alice.ws.id]?.process != nil }
             let record = try XCTUnwrap(shell.transfers.records[alice.ws.id])
             XCTAssertEqual(record.role, .keptSquad)
+            XCTAssertFalse(try reconnects(), "its original conversation would be a second worker")
+            XCTAssertEqual(shell.rowHandoffOffer(of: alice.ws, isActive: false, snapshot: ProcessSnapshot())?.step, .details)
 
             // While reserved/launching: old `say` MUST be refused!
             let oldSayDuringHandoff = try harness.callResidentMCPTool(
@@ -375,6 +386,12 @@ final class QuotaRolesFlowTests: XCTestCase {
             XCTAssertEqual(alice.ws.wake?.cli, .codex)
             XCTAssertEqual(alice.ws.wake?.callerThread, .session(newSession))
             XCTAssertFalse(owner.squad?.messages.contains(where: { $0.text.contains(privateWakeSecret) }) == true, "Private wake must never leak into Squad thread")
+
+            // A draft written to the Claude in her seat isn't sent to the Codex now there until the user checks it.
+            XCTAssertFalse(try reconnects())
+            XCTAssertEqual(owner.squadPosition, position)
+            XCTAssertFalse(shell.sayToSquad(draft, expecting: addressee, in: owner))
+            XCTAssertTrue(shell.sayToSquad(draft, expecting: owner.squad?.draftTarget(for: draft), in: owner))
 
             // 4. Unauthorized switch (#1476) after rebind STILL refuses say and refuses another automatic handoff!
             let rogueSay = try harness.callResidentMCPTool(
@@ -493,7 +510,9 @@ final class QuotaRolesFlowTests: XCTestCase {
             harness.waitUntil("an unconfirmed send") { shell.transfers.records[key]?.phase == .uncertain && shell.resumingTasks.isEmpty }
 
             workspace.focusedIndex = 1
-            XCTAssertEqual(shell.rowHandoffOffer(of: workspace, isActive: false, snapshot: ProcessSnapshot())?.step, .details)
+            let offer = try XCTUnwrap(shell.rowHandoffOffer(of: workspace, isActive: false, snapshot: ProcessSnapshot()))
+            XCTAssertEqual(offer.step, .details)
+            XCTAssertEqual(offer.detail?.hasPrefix("Dev: "), true, "which seat")
             harness.alertResponses = [.alertSecondButtonReturn]
             shell.showQuotaDetails(workspace)
             XCTAssertEqual(shell.transfers.records[key]?.phase, .released)
