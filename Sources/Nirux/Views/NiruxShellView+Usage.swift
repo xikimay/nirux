@@ -27,6 +27,11 @@ extension NiruxShellView {
         let defaults = workspaceStore.profiles.map { ($0.id, SpaceDefaultsStore.defaults(forSpace: $0.id)) }
         taskBudgets = Dictionary(defaults.compactMap { id, defaults in defaults.weeklyTaskBudget.map { (id, $0) } }) { first, _ in first }
         handoffSpaces = Set(defaults.filter(\.1.continuesAtPlanLimit).map(\.0))
+        for record in transfers.records.values where record.automatic && !record.revoked && !handoffSpaces.contains(record.source.space) {
+            if record.phase == .launching || record.phase == .uncertain {
+                _ = transfers.change(record, to: .uncertain) { $0.revoked = true }
+            }
+        }
         updateSidebar()
     }
 

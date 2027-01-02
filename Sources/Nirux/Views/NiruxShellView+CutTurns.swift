@@ -122,7 +122,7 @@ extension NiruxShellView {
 
     private func cutTurnHold(of column: ColumnState, in task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> CutTurnHold? {
         guard sideEffects.isScreenOn() || lostConnectionMayGoInTheDark(column) else { return .screenOff }
-        guard !resumingTasks.contains(task.id), cloudMoves[task.id] == nil else { return .taskMoves }
+        guard !workerIsReserved(task.id), cloudMoves[task.id] == nil else { return .taskMoves }
         guard mayGoOnByItself(task) else { return spaceResumesWork(task) ? .taskStays : .spaceStays }
         if let hold = budgetHold(of: task, now: now) { return hold }
         // Offline, Nirux Cloud's silence says nothing of a lost connection: `networkHold` asks last.

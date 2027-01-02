@@ -7,6 +7,7 @@ struct CodexTurnEnd: Equatable {
     let reachedUsageLimit: Bool
     /// Epoch seconds, to the millisecond.
     let at: TimeInterval
+    var unverifiedCall = false
 
     private static let tailBytes = 256 * 1024
     private static let starts: Set<String> = ["task_started", "turn_started"]
@@ -15,15 +16,35 @@ struct CodexTurnEnd: Equatable {
     /// Nil while a turn goes on, and when the file's end doesn't say.
     static func last(inRolloutAt path: String) -> CodexTurnEnd? {
         guard let tail = TranscriptLastMessage.tail(of: path, bytes: tailBytes) else { return nil }
-        for line in tail.data.split(separator: UInt8(ascii: "\n")).reversed() {
+        let lines = tail.data.split(separator: 10)
+        for index in lines.indices.reversed() {
+            let line = lines[index]
             guard let (object, payload, event) = Self.event(in: line) else { continue }
             if starts.contains(event) { return nil }
             guard ends.contains(event) else { continue }
             let cause = (payload["error"] as? [String: Any])?["codex_error_info"] as? String
             return (object["timestamp"] as? String).flatMap { ISO8601Timestamp.parse($0) }
-                .map { CodexTurnEnd(reachedUsageLimit: cause == "usage_limit_exceeded", at: $0) }
+                .map { CodexTurnEnd(reachedUsageLimit: cause == "usage_limit_exceeded", at: $0,
+                                    unverifiedCall: cause == "usage_limit_exceeded" && unverified(lines[..<index], partial: tail.startsMidLine)) }
         }
         return nil
+    }
+
+    private static func unverified(_ lines: ArraySlice<Data>, partial: Bool) -> Bool {
+        var results = Set<String>()
+        for line in lines.reversed() {
+            if boundary(in: line) != nil { return false }
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let payload = object["payload"] as? [String: Any] else { return true }
+            switch payload["type"] as? String {
+            case "function_call_output", "custom_tool_call_output":
+                if let id = payload["call_id"] as? String { results.insert(id) }
+            case "function_call", "custom_tool_call":
+                guard let id = payload["call_id"] as? String, results.contains(id) else { return true }
+            default: break
+            }
+        }
+        return partial
     }
 
     /// A turn's start or end; nil for any other line.

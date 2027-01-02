@@ -26,6 +26,8 @@ struct AgentTurnFailure: Equatable, Sendable {
     /// The `claude` that reported it: Resume types into that process only.
     let emitter: ProcessInstance?
     /// See `AgentHookEvent.reachedUsageLimit`.
+    var sessionID: String?
+    var unverifiedCall = false
     var reachedUsageLimit = false
     /// See `AgentHookEvent.cutBySleep`.
     var cutBySleep = false

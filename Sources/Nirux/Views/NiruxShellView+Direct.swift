@@ -475,7 +475,7 @@ extension NiruxShellView {
         _ task: WorkspaceState, binding: CloudJournal.Conversation, process: ProcessInstance?, snapshot: ProcessSnapshot
     ) -> (ColumnState, PtySession, ForegroundProcess)? {
         guard let journal = task.cloudJournal, journal.conversation == binding, journal.pendingPaste == nil,
-              !cloudJournalCenter.pasting.contains(journal.line.key), !resumingTasks.contains(task.id), !task.isClosing,
+              !cloudJournalCenter.pasting.contains(journal.line.key), !workerIsReserved(task.id), !task.isClosing,
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
               front.instance == process, (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === column, column.agentUUID == binding.worker,
               conversation(of: column, foreground: front) == binding.session, !column.isRestartingShell,
@@ -910,7 +910,7 @@ extension NiruxShellView {
         guard !task.isLead, directAllowed(task, journal: journal), case .stopped? = cloudAgent(in: task, snapshot: snapshot),
               let column = taskWorker(task, snapshot: snapshot), column.agentUUID == binding.worker, let pty = column.pty,
               !column.isRestartingShell, !needsCodexModeConfirmation(column, in: task), pty.taskResumeDraft == nil,
-              !resumingTasks.contains(task.id), !AgentSessionHolder.mentions(binding.session, in: Self.liveSessionIDs(in: workspaces))
+              !workerIsReserved(task.id), !AgentSessionHolder.mentions(binding.session, in: Self.liveSessionIDs(in: workspaces))
         else { return nil }
         if let launch = column.deferredAgent?.launch {
             guard launch.sessionID == binding.session, launch.agent.rawValue == journal.agent.rawValue else { return nil }
@@ -944,6 +944,6 @@ extension NiruxShellView {
             box.receipt = .init(resume.message.id, .refused, resume.reason)
             box.resuming = nil
         }
-        return resumingTasks.contains(task.id)
+        return workerIsReserved(task.id)
     }
 }

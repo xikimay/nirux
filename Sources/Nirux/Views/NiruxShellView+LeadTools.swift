@@ -482,6 +482,7 @@ extension NiruxShellView {
             }
             line += WaitingTell.listLines(waitingTells(to: task, from: leadID), now: now)
             line += taskListBudgetLine(task) + taskListStatusLine(task)
+            if let detail = quotaDiagnostic(task, snapshot: snapshot, now: now) { line += "\n  Quota handoff · " + detail }
             lines.append(line)
         }
         let repositories = space.anchors.filter(\.isKnown).map { anchor in

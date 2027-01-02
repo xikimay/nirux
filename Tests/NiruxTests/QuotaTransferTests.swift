@@ -1,0 +1,126 @@
+import Foundation
+import XCTest
+@testable import Nirux
+
+@MainActor
+final class QuotaTransferTests: XCTestCase {
+    private let now: TimeInterval = 1_800_000_000
+
+    private func attempt() throws -> QuotaTransfer {
+        let plans = PlanFixture.standings([.init(.claude, used: 100), .init(.codex, used: 5)], now: now)
+        let handoff = try XCTUnwrap(QuotaHandoff(from: .claude, standings: plans))
+        let origin = QuotaHandoffSource(column: UUID(), process: .init(pid: 31, startedAt: now - 100), space: "space", since: now)
+        return QuotaTransfer(id: UUID(), task: "task", worker: "worker", mission: "mission", source: origin,
+                             handoff: handoff, automatic: true, prompt: "[Nirux] Check the pending changes", started: now)
+    }
+
+    func testCrashAtEachWriteKeepsTheGenerationAndExcludesAnotherWorker() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("journal")
+        var journal = QuotaTransferJournal(url: url)
+        let record = try attempt()
+        XCTAssertTrue(journal.reserve(record))
+        let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        XCTAssertEqual(permissions, 0o600)
+        for phase in [QuotaTransfer.Phase.launching, .uncertain, .accepted, .committed] {
+            journal = QuotaTransferJournal(url: url)
+            XCTAssertTrue(journal.holds(record.task))
+            XCTAssertFalse(journal.reserve(try attempt()))
+            let saved = try XCTUnwrap(journal.records[record.task])
+            XCTAssertEqual(saved.id, record.id)
+            XCTAssertTrue(journal.change(saved, to: phase) {
+                if phase == .launching { $0.sentAt = now }
+                if phase == .accepted { $0.conversation = "new" }
+            })
+            XCTAssertFalse(journal.change(saved, to: .launching))
+        }
+        let restored = QuotaTransferJournal(url: url)
+        XCTAssertFalse(restored.holds(record.task))
+        XCTAssertEqual(restored.records[record.task]?.conversation, "new")
+        try Data("{".utf8).write(to: url)
+        var broken = QuotaTransferJournal(url: url)
+        XCTAssertTrue(broken.holds(record.task))
+        XCTAssertFalse(broken.reserve(record))
+        XCTAssertEqual(try Data(contentsOf: url), Data("{".utf8))
+    }
+
+    func testFailedIntentLeavesThePreviousReservation() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("journal")
+        var journal = QuotaTransferJournal(url: url)
+        let record = try attempt()
+        XCTAssertTrue(journal.reserve(record))
+        try FileManager.default.removeItem(at: folder)
+        try Data().write(to: folder)
+        XCTAssertFalse(journal.change(record, to: .launching))
+        XCTAssertEqual(journal.records[record.task], record)
+        XCTAssertFalse(journal.reserve(try attempt()))
+    }
+
+    func testOnlyTheIntendedThreadCanConfirm() throws {
+        var record = try attempt()
+        record.phase = .launching
+        record.sentAt = now
+        let front = ForegroundProcess(instance: .init(pid: 32, startedAt: now), name: "codex", arguments: ["codex", record.prompt])
+        func receipt(at time: TimeInterval, prompt: String, emitter: Bool = true) -> String? {
+            var event = AgentHookEvent(kind: .codex, name: .turnComplete, agentUUID: record.worker, workspaceID: record.task,
+                                       sessionID: "thread", emitterProcess: front.instance, timestamp: time)
+            event.soleInputDigest = CodexLaunch.promptDigest(prompt)
+            return record.receipt(event, foreground: front, ownsEmitter: emitter)
+        }
+        XCTAssertNil(receipt(at: now - 1, prompt: record.prompt))
+        XCTAssertNil(receipt(at: now, prompt: "other"))
+        XCTAssertNil(receipt(at: now, prompt: record.prompt, emitter: false))
+        XCTAssertEqual(receipt(at: now, prompt: record.prompt), "thread")
+        record.phase = .uncertain
+        XCTAssertEqual(receipt(at: now, prompt: record.prompt), "thread")
+        record.revoked = true
+        XCTAssertNil(receipt(at: now, prompt: record.prompt))
+    }
+
+    func testCodexNeedsItsOwnFirstUserItemAfterLaunch() throws {
+        var record = try attempt()
+        record.sentAt = now
+        let thread = UUID().uuidString
+        let stamp = Date(timeIntervalSince1970: now).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let start = #"{"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started"}}"#
+        let message = #"{"type":"event_msg","payload":{"thread_id":"\#(thread)","type":"item_completed","item":{"type":"UserMessage","content":[{"text":"\#(record.prompt)"}]}}}"#
+        let rollout = Data((start + "\n" + message + "\n").utf8)
+        XCTAssertFalse(record.codexReceipt(in: Data(start.utf8), thread: thread))
+        XCTAssertFalse(record.codexReceipt(in: Data(message.utf8), thread: thread))
+        XCTAssertFalse(record.codexReceipt(in: rollout, thread: UUID().uuidString))
+        XCTAssertTrue(record.codexReceipt(in: rollout, thread: thread))
+        record.sentAt = now + 30
+        XCTAssertFalse(record.codexReceipt(in: rollout, thread: thread))
+    }
+
+    func testAccountAndModeChecksFailClosed() throws {
+        for name in ["OPENAI_API_KEY", "CODEX_HOME", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_VERTEX"] {
+            XCTAssertFalse(QuotaAccess.allows([name: "other"]))
+        }
+        let claude = Data(#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}"#.utf8)
+        XCTAssertTrue(QuotaAccess.subscription(.claude, output: claude, error: Data()))
+        XCTAssertFalse(QuotaAccess.subscription(.claude, output: Data(#"{"loggedIn":true}"#.utf8), error: Data()))
+        XCTAssertTrue(QuotaAccess.subscription(.codex, output: Data(), error: Data("Logged in using ChatGPT\n".utf8)))
+        XCTAssertFalse(QuotaAccess.subscription(.codex, output: Data("Logged in using an API key".utf8), error: Data()))
+        let readOnly = ForegroundProcess(instance: .init(pid: 51, startedAt: now), name: "codex",
+                                         arguments: ["codex", "--sandbox", "read-only"])
+        XCTAssertEqual(QuotaAccess.launch(.claude(resume: nil, mode: .auto), source: readOnly), .claude(resume: nil, mode: .plan))
+        XCTAssertNil(QuotaAccess.launch(.codex(resume: nil, mode: .bypass), source: nil))
+        XCTAssertNil(QuotaAccess.launch(.claude(resume: nil, mode: .bypassPermissions), source: nil))
+    }
+
+    func testIncompleteToolCallAndItsResult() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let call = #"{"type":"response_item","payload":{"type":"function_call","call_id":"c"}}"#
+        let output = #"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c"}}"#
+        let failure = #"{"timestamp":"2026-01-01T10:00:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded"}}}"#
+        for (lines, held) in [([call, failure], true), ([call, output, failure], false)] {
+            try Data(lines.joined(separator: "\n").utf8).write(to: url)
+            XCTAssertEqual(CodexTurnEnd.last(inRolloutAt: url.path)?.unverifiedCall, held)
+        }
+    }
+}

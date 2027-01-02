@@ -56,9 +56,30 @@ final class QuotaHandoffFlowTests: XCTestCase {
         }
 
         @MainActor func waitForAgent(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
-            harness.waitUntil("\(name) in the task's terminal", file: file, line: line) {
-                !harness.shell.resumingTasks.contains(task.id) && pty.foregroundProcess(snapshot: harness.shownReading())?.name == name
+            let shell = harness.shell
+            guard harness.waitUntil("\(name) in the task's terminal", file: file, line: line, {
+                pty.foregroundProcess(snapshot: harness.shownReading())?.name == name
+            }) else { return }
+            if let record = shell.transfers.records[task.id], record.phase == .launching {
+                submit(record.prompt)
             }
+            harness.waitUntil("the launch verdict", file: file, line: line) { !shell.resumingTasks.contains(task.id) }
+        }
+
+        @MainActor func submit(_ prompt: String) {
+            let snapshot = ProcessSnapshot()
+            guard let front = pty.foregroundProcess(snapshot: snapshot), let agent = front.interactiveAgent,
+                  let worker = column.agentUUID else { return XCTFail("No agent to accept the handoff") }
+            let session = UUID().uuidString
+            let payload: [String: Any] = agent == .codex
+                ? ["type": "agent-turn-complete", "thread-id": session, "input-messages": [prompt]]
+                : ["hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": prompt]
+            let hooks = AgentHookCenter()
+            hooks.resolver = { harness.shell.resolveAgentColumn(uuid: $0) }
+            guard let event = AgentHookEvent(kind: agent, payload: payload, env: ["NIRUX_AGENT_UUID": worker, "NIRUX_WORKSPACE_ID": task.id],
+                                             now: Date().timeIntervalSince1970, emitterProcess: front.instance),
+                  let applied = hooks.dispatch(event) else { return XCTFail("Missing hook") }
+            harness.shell.applyAgentHookEvents([applied])
         }
     }
 
@@ -105,7 +126,17 @@ final class QuotaHandoffFlowTests: XCTestCase {
                 old.remove()
                 replacement.remove()
             }
-            harness.restartedAgent = replacement.command(named: agent == .claude ? "codex" : "claude")
+            harness.shell.sideEffects.quotaUsesPlan = { _, _, _, _, _ in true }
+            let target = agent == .claude ? "codex" : "claude"
+            let standIn = replacement.command(named: target, arguments: ["--"])
+            harness.restartedAgent = standIn
+            let restart = harness.shell.sideEffects.restartTaskTerminal
+            harness.shell.sideEffects.restartTaskTerminal = { [weak harness] column, command, canStop, starts in
+                if harness?.restartedAgent.hasPrefix(standIn) == true, let prompt = command.range(of: "'[Nirux] Continue this task") {
+                    harness?.restartedAgent = standIn + " " + command[prompt.lowerBound...]
+                }
+                restart(column, command, canStop, starts)
+            }
             try body(try worker("Review invoices", agent, old, lead: lead, in: harness))
         }
     }
@@ -351,11 +382,17 @@ final class QuotaHandoffFlowTests: XCTestCase {
             harness.restartedAgent = "exit 19"
             plans(.init(.codex, used: 100), .init(.claude, used: 10), in: harness)
             shell.updateSidebar()
-            harness.waitUntil("the failed launch") { !shell.resumingTasks.contains(worker.task.id) && shell.quotaHandoffs[worker.task.id] != nil }
+            harness.waitUntil("the uncertain launch") { !shell.resumingTasks.contains(worker.task.id) && shell.transfers.holds(worker.task.id) }
             XCTAssertTrue(harness.terminalRestarts.last?.contains("Codex stopped mid-turn") == true, harness.terminalRestarts.last ?? "")
             shell.updateSidebar()
             shell.updateSidebar()
             XCTAssertEqual(harness.terminalRestarts.count, 1, "no loop")
+            XCTAssertEqual(worker.step, .details)
+            try worker.press()
+            XCTAssertTrue(shell.transfers.holds(worker.task.id), "closing Details never retries")
+            harness.alertResponses = [.alertSecondButtonReturn]
+            try worker.press()
+            XCTAssertFalse(shell.transfers.holds(worker.task.id))
             XCTAssertEqual(worker.step, .retry)
 
             harness.restartedAgent = claude
@@ -768,8 +805,11 @@ final class QuotaHandoffFlowTests: XCTestCase {
             worker.hook(.stop)
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
             try worker.press()
-            harness.waitUntil("the failed launch") { !shell.resumingTasks.contains(worker.task.id) && shell.quotaHandoffs[worker.task.id] != nil }
+            harness.waitUntil("the uncertain launch") { !shell.resumingTasks.contains(worker.task.id) && shell.transfers.holds(worker.task.id) }
             shell.updateSidebar()
+            XCTAssertEqual(worker.step, .details)
+            harness.alertResponses = [.alertSecondButtonReturn]
+            try worker.press()
             XCTAssertEqual(worker.step, .retry)
             harness.restartedAgent = codex
             try worker.press()
@@ -828,6 +868,137 @@ final class QuotaHandoffFlowTests: XCTestCase {
             shell.updateSidebar()
             worker.waitForAgent("codex")
             XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    func testUnconfirmedLaunchRestoresWithoutStartingOrDeliveringAgain() throws {
+        try withWorker(.claude) { worker in
+            let (shell, harness, task) = (worker.harness.shell, worker.harness, worker.task)
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            harness.restartedAgent = "exit 19"
+            continueByItself(in: worker)
+            shell.updateSidebar()
+            harness.waitUntil("an unconfirmed send") { shell.transfers.records[task.id]?.phase == .uncertain }
+            let saved = try XCTUnwrap(shell.transfers.records[task.id])
+            shell.saveState()
+            shell.transfers = QuotaTransferJournal(url: shell.transfers.url)
+            shell.restoreState()
+            let restored = try XCTUnwrap(shell.workspaces.first { $0.id == task.id })
+            let column = try XCTUnwrap(restored.columns.first { $0.agentUUID == saved.worker })
+            XCTAssertNil(column.deferredAgent)
+            XCTAssertTrue(shell.workerIsReserved(task.id))
+            XCTAssertEqual(shell.transfers.records[task.id], saved)
+            shell.updateSidebar()
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    func testNoAccessProofKeepsSourceAlive() throws {
+        try withWorker(.claude) { worker in
+            let (shell, harness) = (worker.harness.shell, worker.harness)
+            shell.sideEffects.quotaUsesPlan = { _, _, _, _, _ in false }
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            continueByItself(in: worker)
+            shell.updateSidebar()
+            harness.waitUntil("login checked") { !shell.resumingTasks.contains(worker.task.id) }
+            XCTAssertEqual(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, worker.process)
+            XCTAssertEqual(shell.toast?.message, QuotaDecision.access.reason)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+        }
+    }
+
+    func testPreviewIsTheFilteredPromptAndCannotAuthorizeChangedWords() throws {
+        try withWorker(.claude) { worker in
+            let (shell, harness, task) = (worker.harness.shell, worker.harness, worker.task)
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stop)
+            task.nextStep = "Review the invoice dates"
+            task.blocker = "SOME_VARIABLE=do-not-export"
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            harness.alertResponses = [.alertSecondButtonReturn, .alertSecondButtonReturn]
+            harness.whileAlertIsUp = { _ in task.nextStep = "Check the invoice totals" }
+            shell.showQuotaDetails(task)
+            harness.waitUntil("the approval expired") { shell.toast?.message.contains("summary changed") == true }
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            var seen: String?
+            harness.whileAlertIsUp = { alert in
+                seen = ((alert.accessoryView as? NSScrollView)?.documentView as? NSTextView)?.string
+            }
+            shell.showQuotaDetails(task)
+            worker.waitForAgent("codex")
+            let preview = try XCTUnwrap(seen)
+            XCTAssertTrue(preview.contains("Check the invoice totals"))
+            XCTAssertFalse(preview.contains("do-not-export"))
+            XCTAssertEqual(preview, shell.transfers.records[task.id]?.prompt)
+            XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.first).contains(preview.shellQuoted))
+        }
+    }
+
+    func testProcessAloneAndAnotherPromptCannotPublishTheRoute() throws {
+        try withWorker(.claude) { worker in
+            let (shell, harness, task) = (worker.harness.shell, worker.harness, worker.task)
+            let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == task.missionID })
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            continueByItself(in: worker)
+            shell.updateSidebar()
+            harness.waitUntil("the live replacement") { shell.transfers.records[task.id]?.process != nil }
+            let saved = try XCTUnwrap(shell.transfers.records[task.id])
+            XCTAssertEqual(saved.phase, .launching)
+            XCTAssertTrue(shell.workerIsReserved(task.id))
+            worker.submit("Another prompt")
+            XCTAssertEqual(shell.transfers.records[task.id], saved)
+            XCTAssertEqual(MissionStore.shared.missions.first { $0.id == mission.id }?.childAgentKind, mission.childAgentKind)
+            XCTAssertTrue(shell.leadTaskList(in: try XCTUnwrap(shell.profiles.first { $0.id == task.profileID }),
+                                             lead: worker.lead.workspace.id).contains("launching"))
+            worker.submit(saved.prompt)
+            harness.waitUntil("a receipt for this handover") { !shell.workerIsReserved(task.id) }
+            XCTAssertEqual(shell.transfers.records[task.id]?.phase, .committed)
+            XCTAssertEqual(MissionStore.shared.missions.first { $0.id == mission.id }?.childAgentKind, "codex")
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    func testRevocationAfterLaunchHoldsEvenALateReceipt() throws {
+        try withWorker(.claude) { worker in
+            let (shell, harness, task) = (worker.harness.shell, worker.harness, worker.task)
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            continueByItself(in: worker)
+            shell.updateSidebar()
+            harness.waitUntil("a live Codex") { shell.transfers.records[task.id]?.process != nil }
+            continueByItself(false, in: worker)
+            harness.waitUntil("revocation recorded") { shell.transfers.records[task.id]?.revoked == true }
+            continueByItself(in: worker)
+            let saved = try XCTUnwrap(shell.transfers.records[task.id])
+            worker.submit(saved.prompt)
+            XCTAssertTrue(shell.workerIsReserved(task.id))
+            XCTAssertEqual(shell.transfers.records[task.id]?.phase, .uncertain)
+            let result = try harness.callLeadTool(LeadTools.resumeTask, ["task": task.title, "agent": "claude"], lead: worker.lead)
+            XCTAssertTrue(result.isError && result.text.contains("uncertain"), result.text)
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    func testUnverifiedToolBlocksAutomaticContinuationAndTheLeadCanSeeWhy() throws {
+        try withWorker(.claude) { worker in
+            let (shell, harness) = (worker.harness.shell, worker.harness)
+            worker.hook(.userPromptSubmit)
+            worker.hook(.preToolUse)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            continueByItself(in: worker)
+            shell.updateSidebar()
+            XCTAssertFalse(shell.workerIsReserved(worker.task.id))
+            let result = try harness.callLeadTool(LeadTools.listTasks, [:], lead: worker.lead)
+            XCTAssertTrue(result.text.contains(QuotaDecision.effect.reason), result.text)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
         }
     }
 

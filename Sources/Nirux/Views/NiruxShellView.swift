@@ -152,6 +152,9 @@ final class NiruxShellView: NSView {
     /// The spaces that continue at a plan limit by themselves (`refreshTaskBudgets`).
     var handoffSpaces: Set<String> = []
     var quotaHandoffLog = QuotaHandoffLog()
+    var transfers = QuotaTransferJournal(url: Persistence.stateDirectory.appendingPathComponent("quota-continuity.json"))
+    var quotaPreviews: [String: QuotaPreview] = [:]
+    var queuedCodexInputs: [UUID: (process: ProcessInstance, at: TimeInterval)] = [:]
     /// Each task's last failed turn, once read about, by task ID.
     var judgedTurnFailures: [String: JudgedTurnFailure] = [:]
     /// The title bar's limits, held forecasts included, and the folder of

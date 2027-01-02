@@ -21,6 +21,10 @@ struct ShellSideEffects {
     var validateTaskAgent: @Sendable (TaskAgentSelection, [String: String]) throws -> TaskAgentSelection = {
         try AgentModels.validate($0, environment: $1)
     }
+    var quotaUsesPlan: @Sendable (CodingAgent, String, [String: String], String, String) -> Bool = { agent, executable, overrides, cwd, home in
+        let environment = ProcessInfo.processInfo.environment.merging(overrides) { _, value in value }
+        return QuotaAccess.usesPlan(agent, executable: executable, environment: environment, cwd: cwd, home: home)
+    }
     var taskExecutable: @MainActor (CodingAgent, [String: String]) -> String? = { AgentCLILocator.executable(for: $0, environment: $1) }
     var computerName: @MainActor () -> String = { Host.current().localizedName ?? "Mac" }
     var generateTaskNames: TaskNameSuggestion.Generator = TaskNameSuggestion.generate

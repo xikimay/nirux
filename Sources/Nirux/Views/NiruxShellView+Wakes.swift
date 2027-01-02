@@ -142,7 +142,7 @@ extension NiruxShellView {
     @discardableResult
     func goOn(_ task: WorkspaceState, byUser: Bool = false, now: TimeInterval) -> Bool {
         let cut = cutColumns(of: task)
-        guard !cut.isEmpty, byUser || wakeHold(of: task, now: now) == nil, !resumingTasks.contains(task.id), !cloudHolds(task)
+        guard !cut.isEmpty, byUser || wakeHold(of: task, now: now) == nil, !workerIsReserved(task.id), !cloudHolds(task)
         else { return false }
         let liveSessions = Self.liveSessionIDs(in: workspaces)
         var went = false
@@ -281,7 +281,7 @@ extension NiruxShellView {
     /// runs on Nirux Cloud, its terminal starts, or another agent runs
     /// there. Cold as the Lead's rule reads it (`ColdLead`).
     private func wakeTarget(_ task: WorkspaceState, wake: AgentWake, snapshot: ProcessSnapshot, now: TimeInterval) -> WakeTarget? {
-        guard !snapshot.isEmpty, !task.isClosing, !task.isInactive, !resumingTasks.contains(task.id), !cloudHolds(task),
+        guard !snapshot.isEmpty, !task.isClosing, !task.isInactive, !workerIsReserved(task.id), !cloudHolds(task),
               let column = wakeColumn(task, wake: wake, snapshot: snapshot), !column.isRestartingShell, threadRefusal(wake, of: task, in: column, snapshot: snapshot) == nil, let pty = column.pty
         else { return nil }
         let hold = wakeHold(of: task, now: now)

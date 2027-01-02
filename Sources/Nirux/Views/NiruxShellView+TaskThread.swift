@@ -19,6 +19,7 @@ extension NiruxShellView {
 
     func recordThread(_ events: [TaskThread.Event], of workspace: WorkspaceState) {
         guard !events.isEmpty else { return }
+        if events.contains(where: { $0.kind == .request || $0.kind == .status }) { quotaPreviews[workspace.id] = nil }
         let (id, space, directory) = (workspace.id, workspace.profileID, Persistence.stateDirectory)
         TaskThread.Store.queue.async {
             TaskThread.Store.append(events, workspaceID: id, spaceID: space, stateDirectory: directory)

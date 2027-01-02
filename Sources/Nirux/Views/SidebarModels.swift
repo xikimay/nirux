@@ -773,7 +773,7 @@ enum WorkspaceSidebarAction {
     case moveUp, moveDown, markActive, markInactive
     /// Organize › Keep in Tasks: out of Finished until it moves again (`WorkspaceState.keptInTasksAt`).
     case keepInTasks
-    case close, rename, editContext, reviewBranch, resumeWith, promoteToLead, newSubtask, moveOutOfParent
+    case close, rename, editContext, reviewBranch, resumeWith, quotaDetails, promoteToLead, newSubtask, moveOutOfParent
     /// The task menu's Effort (see `WorkspaceState.effort`); nil is Default.
     case setEffort(AgentEffort?)
     /// Promote to Agent…, Demote to Task and What It Knows…

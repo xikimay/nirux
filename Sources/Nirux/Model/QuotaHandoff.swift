@@ -3,7 +3,7 @@ import Foundation
 /// Claude or Codex going on with the other one's task around a plan limit,
 /// judged from `PlanStanding` alone: a task budget, a heavy context or an
 /// overloaded service never makes one.
-struct QuotaHandoff: Hashable {
+struct QuotaHandoff: Hashable, Codable {
     let from: CodingAgent
     let to: CodingAgent
     /// When the limit fills at its pace; nil: it is full.
@@ -13,6 +13,7 @@ struct QuotaHandoff: Hashable {
     let sourceIsUnread: Bool
     /// No recent reading says the other has room: only the user may choose it.
     let targetIsUnread: Bool
+    let window: String?
 
     /// Both read lately: the limit is full, and the other has room.
     var isCertain: Bool { stopsAt == nil && !sourceIsUnread && !targetIsUnread }
@@ -30,6 +31,7 @@ struct QuotaHandoff: Hashable {
         }
         guard Self.isOpen(other, standings: standings) else { return nil }
         (from, to, resetsAt) = (agent, other, source.resetsAt)
+        window = source.leading?.window
         sourceIsUnread = source.leading?.stale != false
         targetIsUnread = standings.first { $0.agent == other }?.hasRoom != true
     }
@@ -63,7 +65,7 @@ struct QuotaHandoff: Hashable {
 
     /// The same full window, as each reading dates its reset.
     func isSameWindow(as other: QuotaHandoff) -> Bool {
-        guard from == other.from, let resetsAt, let otherReset = other.resetsAt else { return false }
+        guard from == other.from, to == other.to, window == other.window, let resetsAt, let otherReset = other.resetsAt else { return false }
         return abs(resetsAt - otherReset) <= QuotaPace.sameWindow
     }
 
@@ -97,12 +99,14 @@ enum QuotaHandoffMoment: Equatable {
 
 /// What a switch was chosen for: one process, in the conversation it held at
 /// `since`, in one space.
-struct QuotaHandoffSource: Equatable {
+struct QuotaHandoffSource: Equatable, Codable {
     let column: UUID
     /// Nil where no agent ran any more.
     let process: ProcessInstance?
     let space: String
     let since: TimeInterval
+    var failedAt: TimeInterval?
+    var session: String?
 }
 
 /// A task's handoff on its way: in memory only, a relaunch forgets it.
@@ -143,6 +147,7 @@ struct JudgedTurnFailure: Equatable {
     enum Finding: Equatable {
         /// The plan's limit cut it.
         case cut(at: TimeInterval)
+        case unverifiedCall, access
         /// Codex's file didn't say why, first asked at `since`.
         case unrecorded(since: TimeInterval)
         /// Nothing more comes of it.
@@ -186,7 +191,7 @@ struct QuotaHandoffLog {
 /// A row's words for a handoff, and its button.
 struct SidebarHandoffOffer: Hashable {
     enum Step: Hashable {
-        case now, background, atTurnEnd, afterDraft, queued, queuedOnDraft, retry, lead
+        case now, background, atTurnEnd, afterDraft, queued, queuedOnDraft, retry, lead, details
 
         var isQueued: Bool { self == .queued || self == .queuedOnDraft }
     }
@@ -194,6 +199,7 @@ struct SidebarHandoffOffer: Hashable {
     let workspaceID: String
     let handoff: QuotaHandoff
     let step: Step
+    var detail: String?
 
     var button: String {
         let name = QuotaHandoff.name(handoff.to)
@@ -202,6 +208,7 @@ struct SidebarHandoffOffer: Hashable {
         case .atTurnEnd: "Continue with \(name) at turn end"
         case .afterDraft: "Continue with \(name) after draft"
         case .queued, .queuedOnDraft: "Cancel"
+        case .details: "Details"
         case .lead: "Continue with \(name)…"
         }
     }
@@ -210,6 +217,7 @@ struct SidebarHandoffOffer: Hashable {
         let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
         let clock = { (time: TimeInterval) in ClaudeUsageLimits.clockText(time, now: now, calendar: calendar) }
         switch step {
+        case .details: return detail ?? "Quota handoff"
         case .queued: return "Switches to \(to) when this turn ends"
         case .queuedOnDraft: return "Waits for your unsent draft"
         case .retry: return "\(to) didn’t start"
@@ -222,6 +230,7 @@ struct SidebarHandoffOffer: Hashable {
 
     /// What the button does, and what it can't promise.
     var toolTip: String {
+        if let detail { return detail }
         let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
         let unread = (handoff.sourceIsUnread ? " Nirux hasn’t read \(from)’s limit lately." : "")
             + (handoff.targetIsUnread ? " Nirux hasn’t read \(to)’s limit lately: it may be full too." : "")
@@ -238,5 +247,41 @@ struct SidebarHandoffOffer: Hashable {
         }
         return "\(to) starts a new conversation in this terminal, with the request, progress and next step. Same branch, changes and "
             + "pull request; \(to)’s default model and this space’s \(to) permissions. \(from)’s conversation stays in Session History." + warning + unread
+    }
+}
+
+enum QuotaDecision: String, Equatable {
+    case prepare, manual, start, draft, question, effect, delivery, busy, access, journal, stale, capacity
+
+    var reason: String {
+        switch self {
+        case .prepare: "Forecast only. The current agent keeps working."
+        case .manual: "Automatic handoff is off. Choose an agent to continue once."
+        case .start: "A plan limit interrupted this turn. Ready to continue."
+        case .draft: "Send or clear the draft in the original terminal first."
+        case .question: "Answer the open question before continuing."
+        case .effect: "Verify the last tool’s effects in the original session. It may have run."
+        case .delivery: "Waiting for a message already handed to this agent. Check its queue."
+        case .busy: "Waiting for work in the original terminal to finish."
+        case .access: "Check account, billing and permissions before changing agents."
+        case .journal: "Nirux couldn’t verify the handoff record. Delivery is paused."
+        case .stale: "Waiting for a fresh plan limit and a matching failed turn."
+        case .capacity: "Waiting for a fresh reading with room on the other plan."
+        }
+    }
+
+    static func decide(
+        handoff: QuotaHandoff, moment: QuotaHandoffMoment, automated: Bool, cut: TimeInterval?, hadRoom: TimeInterval?,
+        hold: Self?, now: TimeInterval
+    ) -> Self {
+        if moment == .draft { return .draft }
+        if moment == .asked { return .question }
+        if let hold { return hold }
+        if handoff.stopsAt != nil { return .prepare }
+        guard automated else { return .manual }
+        guard moment == .atRest(interrupted: true) else { return .busy }
+        guard !handoff.sourceIsUnread, !handoff.hasReset(by: now), let cut, let hadRoom, cut > hadRoom,
+              cut <= now + 1, now - cut <= 15 * 60 else { return .stale }
+        return handoff.targetIsUnread ? .capacity : .start
     }
 }

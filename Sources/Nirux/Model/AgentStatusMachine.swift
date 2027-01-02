@@ -808,6 +808,8 @@ struct AgentStatusMachine {
             if let failed = event.promptID, failed != turnPromptID, recentPromptIDs.contains(failed) { return }
         }
         closeDialogs { $0.agentID == nil && $0.sessionID == event.sessionID }
+        let unverifiedCall = !mainCallsRunning.isEmpty
+        let matchesPrompt = event.promptID == nil || turnPromptID == event.promptID
         let sentOnAt = wentOnAfter == .lostConnection ? goingOnKey : nil
         endTurn()
         if event.stopHookActive == true {
@@ -832,7 +834,8 @@ struct AgentStatusMachine {
         turnFailure = event.name == .stopFailure
             ? AgentTurnFailure(
                 kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess,
-                reachedUsageLimit: event.reachedUsageLimit == true, cutBySleep: event.cutBySleep == true,
+                sessionID: event.sessionID, unverifiedCall: unverifiedCall,
+                reachedUsageLimit: matchesPrompt && event.reachedUsageLimit == true, cutBySleep: event.cutBySleep == true,
                 lostConnection: event.lostConnection == true, sentOnAt: sentOnAt
             )
             : nil

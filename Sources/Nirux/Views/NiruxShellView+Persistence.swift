@@ -86,6 +86,7 @@ extension NiruxShellView {
             verticalStrip.addSubview(workspace.containerView)
         }
         workspaceStore.replaceWorkspaces(restored)
+        restoreTransfers(snapshot: ProcessSnapshot())
         reconcileSquads()
         workspaceStore.drawMissingCharacters()
         if let activeWorkspaceID = state.activeWorkspaceID,
@@ -240,7 +241,8 @@ extension NiruxShellView {
         claimedSessionIDs: inout ClaimedSessionIDs
     ) {
         let holdsWorker = workspace.cloudTask.map { $0.workerID == persistedColumn.agentUUID && persistedColumn.agentUUID != nil } == true
-        switch holdsWorker ? .terminal : persistedColumn.resolvedType {
+        let held = transfers.holds(workspace.id) && transfers.records[workspace.id]?.worker == persistedColumn.agentUUID && persistedColumn.agentUUID != nil
+        switch holdsWorker || held ? .terminal : persistedColumn.resolvedType {
         case .webView:
             workspace.addColumn(webViewURL: persistedColumn.webViewURL ?? "about:blank", isIsolated: persistedColumn.isIsolatedBrowser == true)
         case .claudeCode:
