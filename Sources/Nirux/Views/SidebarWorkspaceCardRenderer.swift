@@ -80,6 +80,9 @@ final class SidebarWorkspaceCardRenderer {
     private var approvalButtons: [String: SidebarBadgeView] = [:]
 
     private var workspace: WorkspaceInfo { layout.workspace }
+    private var isSelected: Bool {
+        workspace.chosenForSquad || (workspace.squad?.selectedMember == nil ? workspace.isActive : workspace.squad?.folded == true)
+    }
 
     private let onOpenPulls: (() -> Void)?
     /// The user checks a step of theirs, by its id.
@@ -124,7 +127,7 @@ final class SidebarWorkspaceCardRenderer {
             x: layout.cardX, y: yOffset - layout.height, width: layout.cardWidth, height: layout.height
         )
         if layout.isAsking { append(ground(frame, Theme.Color.waitingGlass, id: Self.askingID)) }
-        if workspace.isActive {
+        if isSelected {
             append(ground(frame, layout.isAsking ? Theme.Color.selectionGlassOnAmber : Theme.Color.selectionGlass, id: Self.selectionID))
         }
         let cardHover = ground(frame, nil)
@@ -183,7 +186,17 @@ final class SidebarWorkspaceCardRenderer {
 
     private func buildTitle(top: CGFloat) {
         let midY = top - Metrics.titleRowHeight / 2
-        if let figure = layout.figure {
+        if let squad = workspace.squad {
+            let disclosure = SidebarRowButton(.fold, label: "\(squad.folded ? "Expand" : "Collapse") \(workspace.title)",
+                                                 frame: NSRect(x: layout.cardX, y: midY - 13, width: 24, height: 26))
+            disclosure.setAccessibilityExpanded(!squad.folded)
+            disclosure.image = SidebarRenderer.symbol(squad.folded ? "chevron.right" : "chevron.down", color: Theme.SidebarColor.textSecondary, pointSize: 11)
+            append(disclosure)
+            let crest = SidebarImageView(image: SidebarRenderer.symbol("person.3.fill", color: Theme.SidebarColor.accent, pointSize: 14))
+            crest.frame = NSRect(x: layout.cardX + 23, y: midY - 10, width: 23, height: 20)
+            crest.setAccessibilityElement(false)
+            append(crest)
+        } else if let figure = layout.figure {
             buildCharacter(figure, centerY: midY)
         } else if workspace.isLead {
             let icon = SidebarImageView(image: SidebarRenderer.symbol(Theme.Symbol.lead, color: Theme.SidebarColor.accent, pointSize: 13))
@@ -210,11 +223,34 @@ final class SidebarWorkspaceCardRenderer {
             append(label)
             hover.atRest.append(label)
         }
+        if let budget = layout.budget {
+            let width = ceil(budget.size().width) + Theme.Space.sm
+            let frame = NSRect(x: layout.maxX - layout.trailingWidth - width, y: midY - 11, width: width, height: 22)
+            let button = SidebarRowButton(.budget, label: "Over budget, choices for \(workspace.title)", frame: frame)
+            button.attributedTitle = budget
+            append(button)
+        }
 
         let title = titleLabel(layout.title, top: top)
         if let hovered = layout.hoveredTitle {
             showUnderPointer(titleLabel(hovered.lines, top: top), insteadOf: title)
             buildCorner(hovered.corner, maxX: layout.maxX - Metrics.menuButtonWidth, top: midY + Metrics.buttonHeight / 2)
+        }
+        if workspace.squad != nil || workspace.isResident {
+            let label = workspace.squad.map { "Open \(workspace.title), shared thread, \($0.members.count) members, \($0.detail)" }
+                ?? "Open \(spokenTitle()), private terminal"
+            let button = SidebarRowButton(.open, label: label, frame: title.frame)
+            button.setAccessibilitySelected(isSelected)
+            if let member = workspace.squadMember, member.needsReconnect {
+                let help = SidebarSquad.reconnectHelp(member.name)
+                title.toolTip = [title.toolTip, help].compactMap(\.self).joined(separator: "\n")
+                button.toolTip = title.toolTip
+                button.setAccessibilityLabel("\(label). \(help)")
+            } else {
+                button.toolTip = title.toolTip
+            }
+            title.setAccessibilityElement(false)
+            append(button)
         }
         guard layout.showsNewDot else { return }
         let dot = NSImageView(image: SidebarRenderer.dot(Theme.SidebarColor.accent, diameter: Metrics.newDotSide))
@@ -346,7 +382,7 @@ final class SidebarWorkspaceCardRenderer {
     private func buildCharacter(_ figure: GlassFigure, centerY: CGFloat) {
         let side = Metrics.glassCharacterSize
         let view = AgentCharacterView(figure, state: layout.characterState, side: side, showsZ: true, moves: animates)
-        view.frame.origin = NSPoint(x: Metrics.glassCharacterCenterX - side / 2, y: centerY - side / 2)
+        view.frame.origin = NSPoint(x: Metrics.glassCharacterCenterX + layout.nestIndent - side / 2, y: centerY - side / 2)
         if let characterChange { view.play(from: characterChange.from, since: characterChange.at) }
         switch arrival {
         case .grows(let since)?: view.arrive(since: since)
@@ -551,6 +587,23 @@ final class SidebarWorkspaceCardRenderer {
             buildSentence(sentence, top: top)
             if let corner = sentence.corner { buildCorner(corner, maxX: layout.maxX, top: top - sentence.cornerTop) }
         case .words(let lines): append(label(lines, top: top))
+        case .squadColumn(let member):
+            let frame = NSRect(x: layout.cardX + Metrics.nestIndent, y: top - piece.height,
+                               width: layout.cardWidth - Metrics.nestIndent, height: piece.height)
+            if member.isSelected { append(ground(frame, Theme.Color.selectionGlass, id: Self.selectionID)) }
+            let face = AgentCharacterView(.agent(member.character), state: member.isWorking ? .working : .idle, side: 24, moves: animates)
+            face.frame.origin = NSPoint(x: frame.minX + 8, y: frame.midY - 12)
+            append(face)
+            let name = NSTextField(labelWithString: member.name)
+            name.font = Theme.Font.title
+            name.textColor = Theme.Color.textPrimary
+            name.lineBreakMode = .byTruncatingTail
+            name.frame = NSRect(x: frame.minX + 41, y: frame.midY - 9, width: max(0, frame.width - 50), height: 18)
+            name.setAccessibilityElement(false)
+            append(name)
+            let button = SidebarRowButton(.member(member.agentUUID), label: "Open \(member.name), private terminal", frame: frame)
+            button.setAccessibilitySelected(member.isSelected)
+            append(button)
         case .action(let action):
             let before = views.count
             buildAction(action, top: top)

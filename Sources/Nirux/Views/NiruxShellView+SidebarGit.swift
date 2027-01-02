@@ -39,11 +39,9 @@ extension NiruxShellView {
         let askQuestions = askQuestions
         let mergeReceipts = mergeReceipts
         let ruleOffers = ruleOffers(inSpaces: Set(visibleIndices.map { workspaces[$0].profileID }))
-        let built = visibleIndices.map { index in
+        var built = visibleIndices.map { index in
             let workspace = workspaces[index]
             let isActive = index == activeWSIndex
-            // What its last wake found, read on screen: its row open, the user there.
-            if isActive, isSidebarExpanded, userIsThere, workspace.last?.read() == true { readALast = true }
             let leadTerminal = workspace.leadTerminal
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
                 let isInFront = place == nil && colIndex == workspace.keyboardIndex && isActive
@@ -84,6 +82,10 @@ extension NiruxShellView {
             var info = sidebarWorkspaceInfo(
                 at: index, columns: colInfos, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }, snapshot: snapshot
             )
+            let read = workspace.squadPosition.readThrough
+            info.squad = sidebarSquad(workspace, foregrounds: foregroundProcesses,
+                                      reading: isActive && workspace.isThreadFocused && place == nil && userIsThere && window?.isKeyWindow == true)
+            if workspace.squadPosition.readThrough != read { readALast = true }
             info.ask = askQuestions[workspace.id]
             info.mergeReceipts = mergeReceipts[workspace.id] ?? []
             info.ruleOffer = ruleOffers[workspace.id]
@@ -100,6 +102,13 @@ extension NiruxShellView {
                 info.offersAntigravityRelaunch = leadTerminal?.offersAntigravityRelaunch(foreground: foreground) == true
             }
             return info
+        }
+        // Opening a terminal from a folded group doesn't show its private result.
+        if isSidebarExpanded, activeWorkspace?.last?.state == .unread, userIsThere,
+           let index = built.firstIndex(where: \.isActive), SidebarSquadListing(built).foldedSelection == nil,
+           workspaces[built[index].index].last?.read() == true {
+            built[index].last?.isNew = false
+            readALast = true
         }
         // Kept: a relaunch doesn't bring its dot back.
         if readALast { saveState(snapshot: snapshot) }
@@ -137,7 +146,7 @@ extension NiruxShellView {
             info.planSteps = steps[info.id] ?? []
             return info
         }
-        updateColumnHeaders(infos: infos, blockedWaits: blockedWaits, foregrounds: foregroundProcesses, now: now)
+        updateColumnHeaders(infos: infos, blockedWaits: blockedWaits, now: now)
         let profileInfos = workspaceStore.navigableProfiles.map { profile in
             let profileWorkspaces = workspaces.filter { $0.profileID == profile.id }
             return ProfileInfo(
@@ -168,6 +177,7 @@ extension NiruxShellView {
         requestsState.requests = requests.filter { $0.columnID != columnOnScreen?.id } + asked
         sidebar.header.show(requests + asked)
         sidebar.update(profiles: profileInfos, workspaces: infos)
+        showSquadArrival()
         updateCommandBar(task: infos.first { $0.index == activeWSIndex }, waitingCount: requestsState.requests.count)
         refreshRequestPanels()
         // A rename or a repository added changes what an empty space says.
@@ -424,13 +434,19 @@ extension NiruxShellView {
     /// The terminal headers show their agent as the sidebar reads it, and
     /// what blocks it on the user as ⌘J does.
     private func updateColumnHeaders(
-        infos: [WorkspaceInfo], blockedWaits: [ObjectIdentifier: AgentWait], foregrounds: [ObjectIdentifier: ForegroundProcess], now: TimeInterval
+        infos: [WorkspaceInfo], blockedWaits: [ObjectIdentifier: AgentWait], now: TimeInterval
     ) {
+        var returns: [UUID: ColumnState.SquadReturn] = [:]
+        for info in infos {
+            for member in info.squad?.members ?? [] {
+                returns[member.columnID] = .init(thread: info.title, member: member.name, needsReconnect: member.needsReconnect)
+            }
+        }
         for info in infos {
             guard let workspace = workspaces[safe: info.index] else { continue }
-            showSquadAtWork(in: workspace, foregrounds: foregrounds)
             for column in info.columns {
                 guard let state = workspace.columns[safe: column.index], state.pty != nil else { continue }
+                state.showSquadReturn(returns[state.id], target: self)
                 state.updateHeaderAgentState(column, wait: blockedWaits[ObjectIdentifier(state)], now: now, station: info.station)
             }
         }

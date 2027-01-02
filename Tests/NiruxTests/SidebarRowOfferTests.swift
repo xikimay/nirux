@@ -88,8 +88,15 @@ final class SidebarRowOfferTests: XCTestCase {
     /// What the button is for is said, once.
     func testTheSentenceSaysWhyTheRowOffersAChoice() {
         func sentence(_ info: WorkspaceInfo) -> String? { layout(info).sentence?.whole }
-        XCTAssertEqual(sentence(task([column()], overBudget: true)), "Over budget")
-        XCTAssertEqual(sentence(task([column(0, .working)], overBudget: true)), "Working · over budget")
+        let idle = layout(task([column()], overBudget: true))
+        XCTAssertNil(idle.sentence)
+        XCTAssertNil(idle.corner)
+        XCTAssertNotNil(idle.budget)
+        XCTAssertEqual(idle.end?.text.string, "12m")
+        let working = layout(task([column(0, .working)], overBudget: true))
+        XCTAssertEqual(working.sentence?.whole, "Working")
+        XCTAssertNotNil(working.budget)
+        XCTAssertNil(working.corner)
         XCTAssertEqual(sentence(task([column()], pr: pullRequest(.merged), overBudget: true)), "Merged · over budget")
         XCTAssertEqual(sentence(task([column()], pr: pullRequest(.merged), cleanup: .available)), "Merged · #39", "Clean up can wait")
         XCTAssertEqual(sentence(task([column(stuck: .waitsOnStartup(agent: .claude))])), "Needs you · waits on your shell's startup")
@@ -97,6 +104,21 @@ final class SidebarRowOfferTests: XCTestCase {
         heavy.contextOffer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 1)
         XCTAssertNil(sentence(task([heavy])), "it can wait too")
         XCTAssertEqual(sentence(task([heavy], isOpen: true)), "Each message rereads 312k")
+    }
+
+    func testBudgetKeepsPullRequestLinksAndYieldsToOtherDecisions() {
+        let open = task([column()], pr: pullRequest(.open), isOpen: true, overBudget: true)
+        let card = layout(open, width: 240)
+        XCTAssertNotNil(card.budget)
+        XCTAssertTrue(card.pieces.contains { piece in
+            guard case .strip(_, let links) = piece.content else { return false }
+            return links.contains { $0.text.string.contains("#39") && $0.url != nil }
+        })
+        XCTAssertNil(layout(task([silent], overBudget: true)).budget)
+        let failed = layout(task([column()], pr: pullRequest(.open, ci: "FAILURE"), overBudget: true))
+        XCTAssertNil(failed.budget)
+        XCTAssertTrue(failed.sentence?.whole.contains("Checks failed") == true)
+        XCTAssertEqual(failed.corner?.title, "Choose…")
     }
 
     /// Said on any row, with Undo at its corner, unless something there waits for the user.
@@ -265,13 +287,33 @@ final class SidebarRowOfferTests: XCTestCase {
         let sidebar = sidebar(over)
         var chosen: [String] = []
         sidebar.onBudgetChoice = { chosen.append("\($0) \($1.rawValue)") }
-        let menu = sidebar.offersMenu(of: over)
+        var menus: [NSMenu] = []
+        sidebar.presentOfferMenu = { menu, _, _ in menus.append(menu) }
+        func budgetButton() throws -> SidebarRowButton {
+            try XCTUnwrap(sidebar.expandedViews.compactMap { $0 as? SidebarRowButton }.first { $0.purpose == .budget })
+        }
+        let button = try budgetButton()
+        XCTAssertTrue(button.accessibilityLabel()?.contains("Over budget") == true)
+        XCTAssertTrue(button.accessibilityPerformPress())
+        let menu = try XCTUnwrap(menus.first)
         let freshStart = menu.indexOfItem(withTitle: "Fresh start")
+        guard freshStart >= 0 else { return XCTFail("Missing fresh start") }
         menu.performActionForItem(at: freshStart)
         XCTAssertEqual(chosen, ["ws freshStart"])
         sidebar.update(profiles: [], workspaces: [task([column(0, .working)], overBudget: true)])
         menu.performActionForItem(at: freshStart)
         XCTAssertEqual(chosen, ["ws freshStart"], "it works again: a fresh start would end its turn")
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                                   isARepeat: false, keyCode: 36))
+        try budgetButton().keyDown(with: enter)
+        XCTAssertEqual(menus.count, 2)
+        let working = try XCTUnwrap(menus.last)
+        XCTAssertNil(working.item(withTitle: "Fresh start"))
+        let keep = working.indexOfItem(withTitle: BudgetChoice.keepGoing.title)
+        guard keep >= 0 else { return XCTFail("Missing Keep going") }
+        working.performActionForItem(at: keep)
+        XCTAssertEqual(chosen, ["ws freshStart", "ws keepGoing"])
     }
 
     /// Many hand their callback the same kinds of values: each reaches its own, with the column it was read in.
@@ -346,7 +388,8 @@ final class SidebarRowOfferTests: XCTestCase {
         for (index, row) in rows.enumerated() {
             for width in stride(from: 240, through: 360, by: 20) as StrideThrough<CGFloat> {
                 let result = SidebarWorkspaceCardRenderer(workspace: row, sidebarWidth: width, yOffset: 500).render()
-                let button = try XCTUnwrap(result.approvalButtons.values.first)
+                let budget = result.views.compactMap { $0 as? SidebarRowButton }.first { $0.purpose == .budget }
+                let button = try XCTUnwrap(budget as NSView? ?? result.approvalButtons.values.first)
                 let sentence = try XCTUnwrap(layout(row, width: width).sentence)
                 XCTAssertFalse(sentence.isCut, "row \(index), \(width)")
                 let label = try XCTUnwrap(result.views.lazy.compactMap { $0 as? NSTextField }.first { $0.stringValue == sentence.text.string })

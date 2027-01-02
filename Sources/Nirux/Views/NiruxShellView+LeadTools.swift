@@ -306,7 +306,7 @@ extension NiruxShellView {
             }
             if let squad = request.squad {
                 return answer("The squad “\(title)” is open \(place): \(squad.map(\.name).joined(separator: ", ")) have started. They talk in "
-                    + "its thread, which the user opens from the sidebar. Tell the user in one line who is in it, and end your turn.", false)
+                    + "its shared thread, which the user opens above Tasks in the sidebar. Tell the user in one line who is in it, and end your turn.", false)
             }
             let reports = MissionStore.shared.missions.contains { mission in
                 mission.parentWorkspaceID == request.reportsTo?.workspaceID && mission.childWorkspaceID == workspaceID

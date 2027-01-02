@@ -6,7 +6,9 @@ A squad is a few agents around one thing they share: an online shop, a trip, a r
 
 ## Start one
 
-In **New Squad…** choose **Existing agents** to bring together two to eight [kept agents](kept-agents.md) in this space. Pick their terminals and give each a name and a role for this thread. The short ID beside each CLI distinguishes terminals with the same title. Nirux needs to identify the conversation. If an agent is missing, finish a turn or resume the original conversation here on this Mac. For Codex, start with a prompt or use `codex resume <thread-id>`. Starting bare `codex` gives Nirux no thread it can safely reach.
+In **New Squad…** choose **Existing agents** to bring together two to eight [kept agents](kept-agents.md) in this space. Pick their terminals and give each a name and a role for this thread. The short ID beside each CLI distinguishes terminals with the same title. Use **Unavailable** to see why a terminal can’t join and how to reconnect. For an existing Codex thread, use `codex resume <thread-id>`. A bare `codex` leaves the thread unidentified.
+
+You can also ⌘-click kept agents in the sidebar, then click **New Squad** beside Tasks. Each agent’s menu has **Select for Squad** and **New Squad with …**. If an agent has several eligible terminals, choose the conversation you want. To invite one to an existing squad, drag its row onto the group or choose **Add to Squad** from its menu. Review the name and role before you confirm. Dropping the row sends nothing.
 
 Write a brief that all of them may read. Each gets the brief and the other members’ names and roles in its own prompt. This can start a paid turn. Their folders, branches, conversations, permissions and personal wakes stay separate. **All members can read the entire thread**, including a reply addressed to just one person. Addressing someone controls who wakes up. Use a private terminal for private replies. The agent’s own chats, wake prompts and personal questions stay outside the thread.
 
@@ -15,7 +17,7 @@ To start from scratch, choose **New agents**.
 - **New Squad…**, in the Workspaces menu or ⌘P. Say what they share and what they do, choose where they work, then who is in it. Nirux suggests three roles. Choose two to eight agents. Each can be Claude Code, Codex or [Antigravity](#antigravity), in any order. They can all use the same CLI.
 - Or ask an agent: “open a squad on the cart page, one who builds and one who checks”. The space's Lead and any task's agent have a `create_squad` tool. When a space has **Starts tasks without asking** off, it fills in the New Squad sheet and you start it.
 
-Each squad has its own row in the sidebar. New agents share one worktree or new folder. A squad of existing agents has only a thread. It creates no folder and runs no setup script.
+Each squad has its own group above Tasks. New agents share one worktree or new folder. A squad of existing agents has only a thread. It creates no folder and runs no setup script.
 
 You can also ask the Lead to bring your kept agents together. It gets their full IDs from `list_squad_agents`, then calls `create_squad` with `shares`, `brief` and an `agents` list. Give every entry a `kept_id`, `name` and `role`. Leave out `repo`, `agent` and `model`. To combine new and existing agents, start the new ones first and add the others from the thread.
 
@@ -46,21 +48,33 @@ For `create_squad`, set an entry’s `agent` to `"agy"`. Omit `agent` for the sp
 }
 ```
 
-**Existing agents** keep their running sessions. Reconnect nirux before joining if you just added the server or the tool list is stale. If the shared server lacks the right terminal identity, resume that conversation with `agy --no-server --conversation <id>`.
+**Existing agents** keep their running sessions. Reconnect nirux before joining if you just added the server or the tool list is stale. If the shared server lacks the right terminal identity, resume that conversation with `agy --no-server --conversation <id>`. When the agent has exited and Nirux knows which conversation to resume, choose **Unavailable → Copy Resume Command**. Run it at the shell in the original terminal, then reopen the picker. Copying leaves the terminal alone. You don’t need to send a message just to join.
+
+## Find a squad
+
+Look below the Lead, above the other kept agents and Tasks. A space without a Lead starts with its squads. When the Lead creates one in the background, **Open** takes you there. You can keep typing where you were.
+
+- Click the group name to open the shared thread. Its chevron hides or reveals the members. The group still shows activity, unread messages, a question or a pause when folded.
+- Click a member or its face to open the original **Private** terminal. Use the return arrow in the terminal header to go back to the shared draft. Closing the squad or removing a kept member puts the agent back in its previous place.
+- On the narrow icon rail, the group of people opens the thread. Hover for its name and status.
 
 ## The thread
 
-What they say to each other is in the thread, at the left, with who says it to whom. It stays there while the row of terminals scrolls. Write to all of them, or start with `@` and a name to write to one. Your message reaches them as soon as their prompt is free. While one asks you something, what you write answers it: start with `@everyone` to tell them all. **Dismiss** on its row puts the question aside: what you write goes to all of them again. Until one of them asks you something else, you can still answer it, with its button in the thread or from its row.
+Everyone can read the thread. Check the recipient above the message field. Start with `@Robin` to wake only Robin or `@everyone` to wake the group. For similar names, use a colon after the full name, as in `@Robin: Draft ready` or `@Robin Lee: Draft ready`.
+
+While a question is open, a message without a name answers the person asking. **Dismiss** puts the question aside and new messages go to everyone again. You can still answer the question with its button or by naming the asker.
+
+If a recipient leaves or the question changes while you’re writing, Nirux keeps the draft. Check the warning above the field and start the message with the right name or `@everyone`. Pressing Return on an unresolved draft leaves the question, pause and pending messages alone.
 
 - **A question for you** turns amber in the thread, on the squad's row and in ⌘J. Answer in any of them. A squad has one open at a time.
 - **After 20 messages without you**, they stop and wait: **Go On** lets them continue, and so does anything you write, in the thread or in one of their terminals. **Dismiss** pauses them instead.
 - **Pause**, in the thread's header, holds what they say until **Go On**. An agent already at work finishes its turn.
 
-The squad's row in the sidebar tells the last thing said, unless its pull request or its plan has more to say.
+The unread count follows messages from agents since you last viewed the end of the thread. It has no effect on delivery.
 
 ## Their terminals
 
-For a kept agent, membership follows one conversation in one terminal. If you switch CLI, start fresh or use `/resume` to change conversations, messages wait. Return to the original conversation to receive them. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
+For a kept agent, membership follows one conversation in one terminal. If you switch CLI, start fresh or use `/resume` to change conversations, the row and private terminal show **Reconnect needed**. Resume the original conversation in that terminal to receive the waiting messages. The return arrow still takes you back to the shared thread. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
 
 Click a face in the thread to go straight to that agent’s terminal. Use **⋯ → Add Existing Agent…** in either kind of squad. **Remove … from Squad** ends that agent’s access and cancels pending mail. Its earlier messages keep their name. Closing the squad leaves the kept agents and their conversations open.
 

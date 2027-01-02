@@ -210,7 +210,7 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertTrue(capped.toolTip(now: now).components(separatedBy: "\n")
             .contains("5 subagents in its latest session: from the 5th, separate work costs less as a task"))
 
-        func labels(_ usage: SidebarTaskUsage) -> [NSTextField] {
+        func row(_ usage: SidebarTaskUsage) -> [NSView] {
             var info = WorkspaceInfo(
                 id: "task", index: 0, title: "check-video", profileID: WorkspaceProfile.defaultID, isInactive: false,
                 columnCount: 0, focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false,
@@ -219,15 +219,30 @@ final class UsageDisplayTests: XCTestCase {
             )
             info.usage = usage
             return SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 240, yOffset: 800).render().views
-                .compactMap { $0 as? NSTextField }
         }
-        let title = try XCTUnwrap(labels(capped).first { $0.stringValue == "check-video" })
-        XCTAssertTrue(title.toolTip?.contains("5 subagents") == true)
-        XCTAssertEqual(title.frame.width, labels(under).first { $0.stringValue == "check-video" }?.frame.width)
+        func title(_ views: [NSView]) throws -> NSTextField {
+            try XCTUnwrap(views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "check-video" })
+        }
+        func budgetButtons(_ views: [NSView]) -> [SidebarRowButton] {
+            views.compactMap { $0 as? SidebarRowButton }.filter { $0.purpose == .budget }
+        }
+        let unbudgeted = row(capped)
+        XCTAssertTrue(try title(unbudgeted).toolTip?.contains("5 subagents") == true)
+        XCTAssertEqual(try title(unbudgeted).frame.width, try title(row(under)).frame.width)
+        XCTAssertTrue(budgetButtons(unbudgeted).isEmpty)
+        var within = capped
+        within.budget = 1_000_000
+        XCTAssertTrue(budgetButtons(row(within)).isEmpty)
         var blocked = capped
         blocked.budget = 1
-        XCTAssertTrue(labels(blocked).contains { $0.stringValue == "Over budget" })
-        XCTAssertFalse(labels(capped).contains { $0.stringValue == "Over budget" })
+        let spent = row(blocked)
+        let buttons = budgetButtons(spent)
+        XCTAssertEqual(buttons.count, 1)
+        let button = try XCTUnwrap(buttons.first)
+        XCTAssertTrue(button.attributedTitle.string.contains("Budget"))
+        XCTAssertTrue(button.accessibilityLabel()?.contains("Over budget") == true)
+        XCTAssertFalse(try title(spent).frame.intersects(button.frame))
+        XCTAssertFalse(spent.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "Over budget" })
     }
 
     func testARowSaysWhyItSpendsAndKeepsItsSharesInTheTooltip() throws {

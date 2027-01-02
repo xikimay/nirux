@@ -49,13 +49,13 @@ final class WorkspaceState {
     var wordsToGive: [LeadWords] = []
     /// The squad its columns' agents are (docs/design/squads.md).
     var squad: Squad? { didSet { if squad != oldValue { showSquad() } } }
+    var squadPosition = SquadPosition()
     /// Its thread, at the left of the row, which scrolls beside it.
     private(set) var thread: SquadThreadView?
     var isThreadOnly: Bool { squad?.sharedBrief != nil }
-    private var threadSelected = false
     var isThreadFocused: Bool {
-        get { isThreadOnly || threadSelected }
-        set { threadSelected = newValue }
+        get { isThreadOnly || squadPosition.threadSelected }
+        set { squadPosition.threadSelected = newValue }
     }
     /// The column the keyboard is in.
     var keyboardIndex: Int? { isThreadFocused ? nil : focusedIndex }

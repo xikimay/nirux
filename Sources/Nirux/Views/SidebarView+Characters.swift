@@ -65,7 +65,7 @@ extension SidebarView {
         let agents = residentInfos
         guard agents.count >= SidebarExpandedMetrics.sleepersFrom else { return [] }
         let sleepers = agents.filter { info in
-            guard info.character != nil else { return false }
+            guard info.character != nil, !squadSelection.contains(info.id) else { return false }
             let summary = info.rowSummary
             return info.characterState(summary: summary) == .asleep && SidebarCardLayout.isQuiet(info, summary: summary, now: wallClock())
         }
@@ -132,6 +132,7 @@ extension SidebarView {
             button.setAccessibilityLabel("\(info.title), agent, \(words)")
             let index = info.index
             button.onPress = { [weak self] in self?.clickRow(index) }
+            button.setAccessibilityCustomActions(squadActions(for: info.id))
             addExpandedView(button)
             hitAreas.append(SidebarHitArea(frame: area, region: .workspace(info.index)))
         }

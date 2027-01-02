@@ -49,6 +49,12 @@ Folded, the rail shows each agent as its character, with its ring, and a line be
 
 <img src="images/kept-agents-rail.png" width="52" alt="The folded rail: the Lead's star, a line, six characters with their rings, a line, two tasks">
 
+## Working together
+
+A [squad](squads.md#find-a-squad) groups kept agents under one shared thread. ⌘-click several agents and choose **New Squad** beside Tasks, or use **Select for Squad** on their menus. Drag an agent onto a group or choose **Add to Squad** to review an invitation. The agent keeps its terminal, folder and wakes. Click its row for a private conversation. A reply in the thread is visible to everyone, even with `@name`.
+
+A sleeping member stays under its group. **Budget** on a member’s row opens its budget choices. Folding a group leaves wakes and budget limits in effect. Opening a private terminal while its row is folded keeps the last wake result unread. Expand the group with that agent selected to read it.
+
 ## Wakes
 
 A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and time at least 15 minutes away, and a few words saying why. Its character then falls asleep and its line ends with the day; selected, it reads `Next: Dec 12 · prescription renewal`. At that time Nirux delivers the reason to its conversation. The agent reads its notes, then asks you something, or notes its next wake and rests again. For something to look at again and again, see [Keep an Eye On…](#keep-an-eye-on).
@@ -61,7 +67,7 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - An agent that had asked you a question, or waited on a dialog (`permission · Bash` for a tool to allow), keeps it on its row, `Needs you · ` then the question, ahead of its other Claudes' work as a live question is, until you open it or choose **Dismiss Question** in its row's menu: its conversation resumes where the question is (a dialog's tool call shows as interrupted: tell it to go on). Until then its wake waits, as behind a question it asks while running, **All at once** leaves it at rest, and the Lead's `list_tasks` says the question.
 - The wake goes to the terminal that noted it. Once its agent leaves, the task’s worker can take it if it runs the same CLI. If the worker runs another CLI, the row names it and the wake waits. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
 - If Nirux was closed or the Mac asleep at that time, or its prompt busy, the wake goes once, as soon as it can, and tells the agent it waited when that was more than 5 minutes.
-- Past the space's task budget, no wake goes. The row reads `Needs you · over budget`, in amber, until you press **Continue**, behind **Choose…** at its right, or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
+- Past the space's task budget, no wake goes. Open **Budget** or **Choose…** on the row and choose **Continue**, or wait for the week’s spend to fall under budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
 - While its pull request rides a running merge train (here, or in another Nirux), its wakes, its looks and other agents' messages wait for the train to end, and so does a turn the quit cut: a turn now could stop the train. The row reads `Waits for the merge train`, with no amber; the wake goes at the first minute after the train ends. **Wake Now** still sends it.
 - Once its pull request has merged, its next wake or look tells it so, once, and that its next change starts on a new branch from the freshly fetched base, not on the merged branch.
 - A kept agent wakes by itself at most 30 times a day, counted from midnight where you are. Past that, the row reads `Needs you · 30 wakes today`, in amber, with **Continue** at its right, which lets that wake go as Wake Now does; neither counts. Left alone, it goes after midnight and counts on that day. When the budget is passed too, the row says `over budget`: that hold is the wider one and outlasts midnight.

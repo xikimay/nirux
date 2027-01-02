@@ -121,6 +121,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         var repository: NewTaskPanel.Repository?
     }
 
+    let recovery: SquadRecoveryMenu
     var onCreate: (Choice) -> Void = { _ in }
 
     let shares = NSTextField()
@@ -146,7 +147,9 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
 
     let proposed = NSTextField(labelWithString: "")
 
-    init(_ choice: Choice, repositories: [NewTaskPanel.Repository], defaultAgent: CodingAgent, candidates: [SquadCandidate] = [], requestedBy: String? = nil) {
+    init(_ choice: Choice, repositories: [NewTaskPanel.Repository], defaultAgent: CodingAgent, candidates: [SquadCandidate] = [], requestedBy: String? = nil,
+         unavailable: [SquadChoices.Unavailable] = [], selectingExisting: Bool = false) {
+        recovery = SquadRecoveryMenu(unavailable)
         self.candidates = candidates
         (self.repositories, self.defaultAgent) = (repositories, defaultAgent)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 540, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
@@ -175,7 +178,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = Theme.Space.xs
-        source.selectedSegment = choice.seats.first?.keptID == nil ? 0 : 1
+        source.selectedSegment = selectingExisting || choice.seats.first?.keptID != nil ? 1 : 0
         contentView = makeContent()
         choice.seats.forEach(insert)
         check()
@@ -215,12 +218,13 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
 
     private func check() {
         problem.tell(nil)
+        recovery.isHidden = !existing || recovery.numberOfItems < 2
         whereLabel.isHidden = existing
         place.isHidden = existing
         more.title = existing ? "Add Existing Agent" : "Add an Agent"
         if existing {
             note.stringValue = candidates.isEmpty ? "No available kept agents. " + SquadTools.unavailable
-                : "Every member sees all squad messages. Private chats stay separate. Missing an agent? " + SquadTools.unavailable
+                : "Every member can read the brief and all messages. Joining can start paid turns. Private chats stay separate."
             let picked = rows.compactMap { $0.candidate?.kept.workspaceID }
             if Set(picked).count < picked.count {
                 problem.tell("Choose each kept agent once.")
@@ -298,7 +302,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         let foot = NSStackView(views: [NSView(), cancel, create])
         let stack = NSStackView(views: [
             proposed, heading("What do they share?"), shares, heading("What do they do?"), scroll, source, whereLabel, place,
-            heading("Who is in it?"), list, more, note, problem, foot,
+            heading("Who is in it?"), list, NSStackView(views: [more, recovery]), note, problem, foot,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -317,6 +321,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
 /// Add an Agent…, to a squad at work.
 @MainActor
 final class SquadAgentSheet: NSPanel {
+    let recovery: SquadRecoveryMenu
     var onAdd: (SquadSeat) -> Void = { _ in }
 
     let row: SquadSeatRow
@@ -325,9 +330,11 @@ final class SquadAgentSheet: NSPanel {
     private lazy var add = NSButton.sheetButton("Add", target: self, action: #selector(addPressed), key: "\r")
     private let problem = NSTextField.problem()
 
-    init(squad: Squad, defaultAgent: CodingAgent, existing: [SquadCandidate]? = nil) {
+    init(squad: Squad, defaultAgent: CodingAgent, existing: [SquadCandidate]? = nil,
+         unavailable: [SquadChoices.Unavailable] = [], selecting: SquadSeat? = nil) {
+        recovery = SquadRecoveryMenu(unavailable)
         self.squad = squad
-        row = SquadSeatRow(SquadSeat(name: "", role: ""), defaultAgent: defaultAgent, existing: existing)
+        row = SquadSeatRow(selecting ?? SquadSeat(name: "", role: ""), defaultAgent: defaultAgent, existing: existing)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 540, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         appearance = Theme.appearance
@@ -339,7 +346,7 @@ final class SquadAgentSheet: NSPanel {
         ])
         note.font = Theme.Font.caption
         note.isSelectable = true
-        let stack = NSStackView(views: [title, row, note, problem, foot])
+        let stack = NSStackView(views: [title, row, recovery, note, problem, foot])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Theme.Space.lg
@@ -364,7 +371,9 @@ final class SquadAgentSheet: NSPanel {
 
     private func check() {
         problem.tell(nil)
-        note.isHidden = row.selectedAgent != .agy
+        note.isHidden = row.selectedAgent != .agy && row.candidate == nil
+        note.stringValue = (row.candidate == nil ? "" : "The shared brief can start a paid turn. All members can read the thread.")
+            + (row.selectedAgent == .agy ? SquadTools.agySetup : "")
         _ = row.showFace(apartFrom: squad.members.map(\.character))
         add.isEnabled = seat != nil
     }
@@ -384,4 +393,32 @@ final class SquadAgentSheet: NSPanel {
 
     @objc private func cancelPressed() { closeSheet() }
     override func cancelOperation(_ sender: Any?) { closeSheet() }
+}
+
+final class SquadRecoveryMenu: NSPopUpButton {
+    var onCopy: ((SquadChoices.Unavailable) -> Void)?
+
+    init(_ entries: [SquadChoices.Unavailable]) {
+        super.init(frame: .zero, pullsDown: true)
+        controlSize = .small
+        let label = "Unavailable (\(entries.count))"
+        addItem(withTitle: label)
+        setAccessibilityLabel(label)
+        isHidden = entries.isEmpty
+        menu?.autoenablesItems = false
+        for entry in entries {
+            let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            if #available(macOS 14.4, *) { item.subtitle = entry.reason }
+            else { item.title += " · " + entry.reason }
+            item.setAccessibilityLabel("\(entry.title), \(entry.reason)")
+            menu?.addItem(item)
+            if entry.resumeAgy != nil {
+                menu?.addClosureItem(title: "Copy Resume Command for \(entry.title)") { [weak self] in self?.onCopy?(entry) }
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }

@@ -64,6 +64,6 @@ extension SidebarView {
 
     private func pop(_ menu: NSMenu, under button: NSView?) {
         guard let frame = button?.frame ?? anchorAtPointer()?.rect else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: frame.minX, y: frame.minY - Theme.Space.xs), in: contentDocumentView)
+        presentOfferMenu(menu, NSPoint(x: frame.minX, y: frame.minY - Theme.Space.xs), contentDocumentView)
     }
 }
