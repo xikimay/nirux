@@ -668,9 +668,10 @@ final class QuotaHandoffFlowTests: XCTestCase {
             worker.hook(.stopFailure, errorKind: "rate_limit")
             let losses: [(String, @MainActor () -> Void)] = [
                 ("consent", { self.continueByItself(false, in: worker) }),
+                // Before Codex's: the wait that leaves keeps what Claude's proved.
+                ("Claude's reading", { self.plans(.init(.claude, used: 100, age: 3600), open, in: harness) }),
                 ("Codex's reading", { self.plans(full, .init(.codex, used: 10, age: 3600), in: harness) }),
                 ("Codex's only reading", { self.plans(full, in: harness) }),
-                ("Claude's reading", { self.plans(.init(.claude, used: 100, age: 3600), open, in: harness) }),
                 ("the space", { shell.moveWorkspaceToSpace(workspaceID: worker.task.id, profileID: other, refocusing: false) })
             ]
             for (what, lose) in losses {
@@ -931,7 +932,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             shell.updateSidebar()
             harness.waitUntil("login checked") { !shell.resumingTasks.contains(worker.task.id) }
             XCTAssertEqual(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, worker.process)
-            XCTAssertEqual(shell.toast?.message, QuotaDecision.access.reason)
+            XCTAssertEqual(shell.toast?.message, QuotaHold.access.description)
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
         }
     }
@@ -1022,7 +1023,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             shell.updateSidebar()
             XCTAssertFalse(shell.workerIsReserved(worker.task.id))
             let result = try harness.callLeadTool(LeadTools.listTasks, [:], lead: worker.lead)
-            XCTAssertTrue(result.text.contains(QuotaDecision.effect.reason), result.text)
+            XCTAssertTrue(result.text.contains(QuotaHold.effect.description), result.text)
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
         }
     }

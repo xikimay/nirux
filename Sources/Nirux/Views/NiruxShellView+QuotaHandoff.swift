@@ -125,10 +125,7 @@ extension NiruxShellView {
         if let fallback { return fallback }
         // Discordant model refusal (e.g. Opus refused while aggregate account gauge isn't out)
         // or Antigravity out: surface a manual choice without inventing a gauge.
-        let isDiscordantRefusal = agent == .claude && moment == .atRest(interrupted: true)
-            && column.pty?.foregroundProcess(snapshot: snapshot).map {
-                column.pty?.turnFailureCause(of: $0, snapshot: snapshot)
-            }.map({ if case .usageLimit? = $0 { true } else { false } }) == true
+        let isDiscordantRefusal = agent == .claude && moment == .atRest(interrupted: true) && refusesModelAlone(workspace, in: column, snapshot: snapshot)
         let isAgyOut = agent == .agy && planStandings.first(where: { $0.agent == .agy })?.outlook == .out
         if isDiscordantRefusal || isAgyOut {
             for destination in destinations {
@@ -185,7 +182,7 @@ extension NiruxShellView {
     }
 
     func handoffOffer(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarHandoffOffer? {
-        if let record = transfers.records[workspace.id], record.phase.holdsMail {
+        if let record = transfers.holding(workspace.id) {
             return SidebarHandoffOffer(workspaceID: workspace.id, handoff: record.handoff, step: .details, detail: record.detail)
         }
         if case .queued(let handoff, let source)? = quotaHandoffs[workspace.id] {
@@ -193,7 +190,7 @@ extension NiruxShellView {
             let hasDraft = column.map { Self.handoffMoment(of: $0, snapshot: snapshot) } == .draft
             return SidebarHandoffOffer(workspaceID: workspace.id, handoff: handoff, step: hasDraft ? .queuedOnDraft : .queued)
         }
-        if let wait = transfers.waits[workspace.id] {
+        if let wait = transfers.wait(forTask: workspace.id) {
             let target = quotaPolicy(forSpace: workspace.profileID).destinations.first { CodingAgent($0.provider) != wait.source }
                 ?? QuotaContinuityDestination(provider: wait.source == .claude ? .codex : .claude)
             let placeholder = QuotaHandoff(
@@ -213,8 +210,8 @@ extension NiruxShellView {
               let (handoff, column, moment) = quotaHandoff(of: workspace, snapshot: snapshot)
         else { return nil }
         if !workspace.isLead, moment != .gone, moment != .draft, moment != .busy,
-           let hold = moment == .asked ? QuotaDecision.question : transferHold(workspace, column: column, snapshot: snapshot) {
-            return SidebarHandoffOffer(workspaceID: workspace.id, handoff: handoff, step: .details, detail: hold.reason)
+           let hold = moment == .asked ? QuotaHold.question : transferHold(workspace, column: column, snapshot: snapshot) {
+            return SidebarHandoffOffer(workspaceID: workspace.id, handoff: handoff, step: .details, detail: hold.description)
         }
         let step: SidebarHandoffOffer.Step
         switch moment {
@@ -232,7 +229,7 @@ extension NiruxShellView {
     /// The row's: on the task on screen, one the limit cut short, or one
     /// whose handoff is on its way.
     func rowHandoffOffer(of workspace: WorkspaceState, isActive: Bool, snapshot: ProcessSnapshot) -> SidebarHandoffOffer? {
-        guard isActive || transfers.holds(workspace.id) || transfers.waits[workspace.id] != nil
+        guard isActive || transfers.holds(workspace.id) || transfers.wait(forTask: workspace.id) != nil
             || quotaHandoffs[workspace.id] != nil
             || workspace.columns.contains(where: { $0.pty?.agentTurnFailure?.isRateLimit == true })
         else { return nil }
@@ -289,7 +286,7 @@ extension NiruxShellView {
         of task: WorkspaceState, column: ColumnState, moment: QuotaHandoffMoment,
         snapshot: ProcessSnapshot, now: TimeInterval, activeDestinations: Set<QuotaProvider>? = nil,
         role explicitRole: QuotaContinuityRole? = nil
-    ) -> (result: QuotaDecisionEngine.Result, handoff: QuotaHandoff?, sourceAgent: CodingAgent)? {
+    ) -> (result: QuotaDecisionEngine.Result, handoff: QuotaHandoff?, sourceAgent: CodingAgent, awaitsReading: Bool)? {
         guard let agent = column.pty?.runningAgent(snapshot: snapshot), let sourceProvider = agent.quotaProvider else { return nil }
         let policy = quotaPolicy(forSpace: task.profileID)
         let role = explicitRole ?? quotaRole(of: task)
@@ -318,9 +315,14 @@ extension NiruxShellView {
             }
         } else if moment == .busy { safety = .busy }
         else { safety = .ready }
+        let failure = judgedFailure(key, in: column, snapshot: snapshot)
+        let fullUntil = front.flatMap { front in
+            transfers.waits[key]?.fullUntil(for: front.instance, failedAt: column.pty?.turnFailedAt(of: front), now: now)
+        }
 
         let incident = classifyIncident(
-            of: task, key: key, in: column, agent: agent, moment: moment, otherAccount: otherAccount, snapshot: snapshot, now: now
+            of: task, key: key, in: column, agent: agent, moment: moment, fullUntil: fullUntil, otherAccount: otherAccount,
+            snapshot: snapshot, now: now
         )
         let candidates = policy.destinations.map { dest in
             var candidate = QuotaHandoff.candidateStatus(
@@ -329,10 +331,8 @@ extension NiruxShellView {
             if otherAccount, dest.provider == .claude {
                 candidate = .init(destination: dest, status: .permissions, detail: "worker uses another account")
             }
-            if let failure = judgedTurnFailures[key] ?? judgedTurnFailures[task.id], let front, front.instance == failure.process,
-               column.pty?.turnFailedAt(of: front) == failure.failedAt, failure.finding == .access,
-               candidate.status == .ready {
-                candidate = .init(destination: dest, status: .permissions, detail: QuotaDecision.access.reason)
+            if failure == .access, candidate.status == .ready {
+                candidate = .init(destination: dest, status: .permissions, detail: QuotaHold.access.description)
             }
             return candidate
         }
@@ -361,46 +361,60 @@ extension NiruxShellView {
         let result = QuotaDecisionEngine.decide(input)
         let handoff: QuotaHandoff?
         if case .start(let dest) = result.action {
-            handoff = QuotaHandoff(from: agent, to: dest, standings: planStandings, now: now)
+            handoff = QuotaHandoff(from: agent, to: dest, standings: planStandings, now: now, fullUntil: fullUntil)
         } else {
             handoff = bestHandoff(from: agent, in: task, column: column, moment: moment, policy: policy, snapshot: snapshot, now: now)
         }
-        return (result, handoff, agent)
+        let awaitsReading = candidates.contains { $0.status == .unknown && !attempted.contains($0.destination.provider) }
+        return (result, handoff, agent, awaitsReading)
+    }
+
+    /// What Nirux read about the turn `column`'s agent last failed.
+    func judgedFailure(_ key: String, in column: ColumnState, snapshot: ProcessSnapshot) -> JudgedTurnFailure.Finding? {
+        guard let judged = judgedTurnFailures[key], let front = column.pty?.foregroundProcess(snapshot: snapshot),
+              front.instance == judged.process, column.pty?.turnFailedAt(of: front) == judged.failedAt else { return nil }
+        return judged.finding
+    }
+
+    /// Claude stopped on a usage limit that isn't its plan's: one model's.
+    private func refusesModelAlone(_ task: WorkspaceState, in column: ColumnState, snapshot: ProcessSnapshot) -> Bool {
+        guard let pty = column.pty, let front = pty.foregroundProcess(snapshot: snapshot),
+              case .usageLimit = pty.turnFailureCause(of: front, snapshot: snapshot) else { return false }
+        let key = QuotaTransfer.journalKey(task: task.id, worker: column.agentUUID ?? "", role: quotaRole(of: task))
+        return switch judgedFailure(key, in: column, snapshot: snapshot) {
+        case .cut?, .access?: false
+        case .unverifiedCall?, .unrecorded?, .settled?, nil: true
+        }
     }
 
     private func classifyIncident(
         of task: WorkspaceState, key: String, in column: ColumnState, agent: CodingAgent, moment: QuotaHandoffMoment,
-        otherAccount: Bool, snapshot: ProcessSnapshot, now: TimeInterval
+        fullUntil: TimeInterval?, otherAccount: Bool, snapshot: ProcessSnapshot, now: TimeInterval
     ) -> QuotaDecisionEngine.Incident {
         if otherAccount { return .ambiguous }
+        let standing = planStandings.first { $0.agent == agent }
         if agent == .agy {
             // Antigravity does not currently report structured turn-end quota failure causes.
-            let standing = planStandings.first { $0.agent == .agy }
             if standing?.outlook == .out { return .unsupported }
-            if standing?.hasRoom == true { return .reset }
-            return .stale
+            return standing?.hasRoom == true ? .reset : .stale
         }
-        let standing = planStandings.first { $0.agent == agent }
         if case .stops? = standing?.outlook {
             return standing?.leading?.stale == false ? .forecast : .stale
         }
-        // Check if Claude reported an explicit usage limit while aggregate account gauge is NOT out (e.g. Opus refusal).
-        if agent == .claude, standing?.outlook != .out, moment == .atRest(interrupted: true),
-           let front = column.pty?.foregroundProcess(snapshot: snapshot),
-           case .usageLimit? = column.pty?.turnFailureCause(of: front, snapshot: snapshot) {
-            return .ambiguous
-        }
         guard let standing, standing.outlook == .out else {
-            return standing?.hasRoom == true ? .reset : .network
+            // No invented gauge: an Opus refusal while the account has room asks.
+            if agent == .claude, moment == .atRest(interrupted: true), refusesModelAlone(task, in: column, snapshot: snapshot) { return .ambiguous }
+            if standing?.hasRoom == true { return .reset }
+            // A window past its reset has no reading: a wait goes on until one comes.
+            return transfers.waits[key] == nil ? .network : .stale
         }
-        if standing.leading?.stale != false { return .stale }
-        if standing.resetsAt.map({ $0 <= now }) == true { return .reset }
-        guard moment == .atRest(interrupted: true) else { return .stale }
+        let isProven = fullUntil != nil
+        guard moment == .atRest(interrupted: true), standing.resetsAt.map({ $0 <= now }) != true,
+              isProven || standing.leading?.stale == false else { return .stale }
         guard let cut = planLimitCut(of: task, key: key, in: column, source: agent, standing: standing, snapshot: snapshot, now: now) else {
-            if let judged = judgedTurnFailures[key] ?? judgedTurnFailures[task.id], judged.finding == .settled { return .network }
-            return .stale
+            return judgedFailure(key, in: column, snapshot: snapshot) == .settled ? .network : .stale
         }
-        guard let hadRoom = standing.hadRoomAt, cut > hadRoom, cut <= now + 1, now - cut <= 15 * 60 else { return .stale }
+        guard let hadRoom = standing.hadRoomAt, cut > hadRoom, cut <= now + 1, isProven || now - cut <= 15 * 60 else { return .stale }
         return .quota
     }
 
@@ -449,18 +463,17 @@ extension NiruxShellView {
                 }
                 continue
             }
-            if let next = wait.nextCheckAt, now >= next, !wait.needsRecheck {
+            if wait.isDue(at: now) {
                 transfers.markRecheckNeeded(for: wait.journalKey, at: now)
                 if !triggeredRecheck {
                     triggeredRecheck = true
                     triggerQuotaRecheck?()
                 }
             }
-            // If fresh proof shows source has room again and the original session is still alive or awaiting resume, clear the wait and stay.
-            if let standing = planStandings.first(where: { $0.agent == wait.source }),
-               standing.hasRoom, standing.leading?.stale == false,
-               let column = task.columns.first(where: { $0.agentUUID == wait.worker && !$0.isClosing }),
-               column.runningOrDeferredAgent(snapshot: snapshot) == wait.source {
+            guard let column = task.columns.first(where: { $0.agentUUID == wait.worker && !$0.isClosing }) else { continue }
+            let sourceHasRoom = planStandings.first { $0.agent == wait.source }?.hasRoom == true
+            if wentOn(since: wait, in: column, snapshot: snapshot)
+                || sourceHasRoom && column.runningOrDeferredAgent(snapshot: snapshot) == wait.source {
                 transfers.clearWait(for: wait.journalKey)
             }
         }
@@ -523,27 +536,11 @@ extension NiruxShellView {
                 case .hold(let hold) where [.capacity, .queue, .access, .unsupported].contains(hold):
                     guard moment == .atRest(interrupted: true),
                           let front = column.pty?.foregroundProcess(snapshot: snapshot) else { continue }
-                    let nextCheck = QuotaHandoff.nextResetTime(
-                        source: evaluated.sourceAgent, destinations: policy.destinations, standings: planStandings, now: now
+                    let attempted = attemptedProviders(of: task, worker: worker, source: evaluated.sourceAgent, now: now).map(CodingAgent.init)
+                    recordWait(
+                        hold, of: task, column: column, worker: worker, role: role, front: front, source: evaluated.sourceAgent,
+                        attempted: attempted, skipped: skipped, awaitsReading: evaluated.awaitsReading, now: now
                     )
-                    let existing = transfers.waits[key]
-                    let wait = QuotaWait(
-                        id: existing?.id ?? UUID(),
-                        task: task.id, space: task.profileID, worker: worker,
-                        source: evaluated.sourceAgent, sourceProcess: front.instance,
-                        sourceSession: sourceSession(column, front: front),
-                        sourceFailedAt: column.pty?.turnFailedAt(of: front),
-                        attempted: attemptedProviders(of: task, worker: worker, source: evaluated.sourceAgent, now: now).map(CodingAgent.init),
-                        waitingSince: existing?.waitingSince ?? now,
-                        nextCheckAt: nextCheck,
-                        lastCheckedAt: now,
-                        needsRecheck: existing?.needsRecheck ?? false,
-                        code: evaluated.result.code,
-                        reason: evaluated.result.reason,
-                        skippedReasons: skipped,
-                        role: role
-                    )
-                    transfers.recordWait(wait)
                 case .stay:
                     transfers.clearWait(for: key)
                 default:
@@ -571,27 +568,10 @@ extension NiruxShellView {
         // Record durable queue wait for ready tasks that yielded to another task on the same destination.
         for candidate in readyToStart where !chosenKeys.contains(candidate.key) {
             guard let worker = candidate.column.agentUUID else { continue }
-            let existing = transfers.waits[candidate.key]
-            let wait = QuotaWait(
-                id: existing?.id ?? UUID(),
-                task: candidate.task.id, space: candidate.task.profileID, worker: worker,
-                source: candidate.handoff.from, sourceProcess: candidate.front.instance,
-                sourceSession: sourceSession(candidate.column, front: candidate.front),
-                sourceFailedAt: candidate.column.pty?.turnFailedAt(of: candidate.front),
-                attempted: candidate.attempted,
-                waitingSince: existing?.waitingSince ?? now,
-                nextCheckAt: QuotaHandoff.nextResetTime(
-                    source: candidate.handoff.from, destinations: quotaPolicy(forSpace: candidate.task.profileID).destinations,
-                    standings: planStandings, now: now
-                ),
-                lastCheckedAt: now,
-                needsRecheck: false,
-                code: "hold:queue",
-                reason: QuotaDecision.queue.reason,
-                skippedReasons: candidate.skipped,
-                role: candidate.role
+            recordWait(
+                .queue, of: candidate.task, column: candidate.column, worker: worker, role: candidate.role, front: candidate.front,
+                source: candidate.handoff.from, attempted: candidate.attempted, skipped: candidate.skipped, awaitsReading: false, now: now
             )
-            transfers.recordWait(wait)
         }
 
         for picked in chosen {
@@ -612,6 +592,34 @@ extension NiruxShellView {
         }
     }
 
+    /// Its first reading, its attempts and since when it waits stay from one pass to the next.
+    private func recordWait(
+        _ hold: QuotaHold, of task: WorkspaceState, column: ColumnState, worker: String, role: QuotaContinuityRole, front: ForegroundProcess,
+        source: CodingAgent, attempted: [CodingAgent], skipped: [String], awaitsReading: Bool, now: TimeInterval
+    ) {
+        let existing = transfers.waits[QuotaTransfer.journalKey(task: task.id, worker: worker, role: role)]
+        transfers.recordWait(QuotaWait(
+            id: existing?.id ?? UUID(), task: task.id, space: task.profileID, worker: worker,
+            source: source, sourceProcess: front.instance, sourceSession: sourceSession(column, front: front),
+            sourceFailedAt: column.pty?.turnFailedAt(of: front),
+            sourceResetsAt: planStandings.first { $0.agent == source }?.resetsAt,
+            attempted: attempted, waitingSince: existing?.waitingSince ?? now,
+            nextCheckAt: QuotaHandoff.nextResetTime(
+                source: source, destinations: quotaPolicy(forSpace: task.profileID).destinations, standings: planStandings, now: now
+            ),
+            lastCheckedAt: existing?.lastCheckedAt, needsRecheck: existing?.needsRecheck == true && awaitsReading,
+            code: "hold:\(hold.rawValue)", reason: hold.description, skippedReasons: skipped, role: role
+        ))
+    }
+
+    /// The user left nothing to hand over: the agent goes on, or another one took its place.
+    private func wentOn(since wait: QuotaWait, in column: ColumnState, snapshot: ProcessSnapshot) -> Bool {
+        guard let pty = column.pty, let front = pty.foregroundProcess(snapshot: snapshot), let agent = front.interactiveAgent else { return false }
+        if agent != wait.source { return true }
+        if front.instance == wait.sourceProcess { return pty.turnFailedAt(of: front) != wait.sourceFailedAt }
+        return pty.startedTurn(since: wait.waitingSince, by: front.instance) || (pty.agentLastUserPromptAt ?? 0) > wait.waitingSince
+    }
+
     func sourceSession(_ column: ColumnState, front: ForegroundProcess) -> String? {
         switch front.interactiveAgent {
         case .claude: column.claudeSessionID(of: front) ?? column.pty?.agentTurnFailure?.sessionID
@@ -621,35 +629,16 @@ extension NiruxShellView {
         }
     }
 
-    func decision(
-        _ handoff: QuotaHandoff, task: WorkspaceState, column: ColumnState, moment: QuotaHandoffMoment,
-        snapshot: ProcessSnapshot, now: TimeInterval
-    ) -> QuotaDecision {
-        if let evaluated = evaluateQuotaDecision(of: task, column: column, moment: moment, snapshot: snapshot, now: now) {
-            return QuotaDecision(evaluated.result)
-        }
-        let automatic = quotaPolicy(forSpace: task.profileID).mode == .automatic && task.quotaPreference != .pinned
-        let standing = planStandings.first { $0.agent == handoff.from }
-        let cut = moment == .atRest(interrupted: true) && handoff.isCertain
-            ? standing.flatMap { planLimitCut(of: task, in: column, source: handoff.from, standing: $0, snapshot: snapshot, now: now) } : nil
-        let hadRoom = standing?.hadRoomAt
-        var hold = transferHold(task, column: column, snapshot: snapshot)
-        if let failure = judgedTurnFailures[task.id], let front = column.pty?.foregroundProcess(snapshot: snapshot),
-           front.instance == failure.process, column.pty?.turnFailedAt(of: front) == failure.failedAt, failure.finding == .access { hold = .access }
-        return QuotaDecision.decide(handoff: handoff, moment: moment, automated: automatic, cut: cut, hadRoom: hadRoom, hold: hold, now: now)
-    }
-
     /// When the plan's limit cut the turn `task`'s agent just failed, unless
     /// this window had its switch: read once per failure.
     private func planLimitCut(
-        of task: WorkspaceState, key: String? = nil, in column: ColumnState, source: CodingAgent, standing: PlanStanding,
+        of task: WorkspaceState, key: String, in column: ColumnState, source: CodingAgent, standing: PlanStanding,
         snapshot: ProcessSnapshot, now: TimeInterval
     ) -> TimeInterval? {
         guard let pty = column.pty, let foreground = pty.foregroundProcess(snapshot: snapshot), let failedAt = pty.turnFailedAt(of: foreground)
         else { return nil }
-        let failureKey = key ?? QuotaTransfer.journalKey(task: task.id, worker: column.agentUUID ?? "", role: quotaRole(of: task))
         var judged = JudgedTurnFailure(process: foreground.instance, failedAt: failedAt, finding: .unrecorded(since: now))
-        if let last = judgedTurnFailures[failureKey], last.process == judged.process, last.failedAt == failedAt { judged = last }
+        if let last = judgedTurnFailures[key], last.process == judged.process, last.failedAt == failedAt { judged = last }
         switch judged.finding {
         case .cut(let at): return at
         case .settled, .unverifiedCall, .access: return nil
@@ -663,7 +652,7 @@ extension NiruxShellView {
                     sourceIsUnread: false, targetIsUnread: false, window: standing.leading?.window,
                     targetModel: dest.model, targetModelGroup: dest.modelGroup
                 )
-                return !quotaHandoffLog.hasMade(synthetic, taskID: failureKey)
+                return !quotaHandoffLog.hasMade(synthetic, taskID: key)
             }
             if !anyOpenUnmade {
                 judged.finding = .settled
@@ -681,7 +670,7 @@ extension NiruxShellView {
             let wsID = id.split(separator: ":", maxSplits: 1).first.map(String.init) ?? id
             return openIDs.contains(wsID)
         }
-        judgedTurnFailures[failureKey] = judged
+        judgedTurnFailures[key] = judged
         return if case .cut(let at) = judged.finding { at } else { nil }
     }
 
@@ -770,13 +759,13 @@ extension NiruxShellView {
         guard role != .cloud, !cloudHolds(task) else {
             return showToast("This task runs on Nirux Cloud. Resume Here first.", tone: .error)
         }
-        if moment == .asked { return showToast(QuotaDecision.question.reason) }
+        if moment == .asked { return showToast(QuotaHold.question.description) }
         if byUser, moment == .atRest(interrupted: true), let pty = column.pty,
            let front = pty.foregroundProcess(snapshot: snapshot), pty.turnFailureCause(of: front, snapshot: snapshot) == .unverifiedCall {
-            return showToast(QuotaDecision.effect.reason, tone: .error)
+            return showToast(QuotaHold.effect.description, tone: .error)
         }
         if let hold = transferHold(task, column: column, snapshot: snapshot) {
-            return showToast(hold.reason, tone: .error)
+            return showToast(hold.description, tone: .error)
         }
         var origin = source
         if let front = column.pty?.foregroundProcess(snapshot: snapshot) {
@@ -797,7 +786,7 @@ extension NiruxShellView {
         }) { [weak self, weak task, weak column] message, failed in
             guard let self, let task else { return }
             if failed, let column {
-                if message == QuotaDecision.access.reason { judgedTurnFailures[key]?.finding = .access }
+                if message == QuotaHold.access.description { judgedTurnFailures[key]?.finding = .access }
                 if let saved = transfers.record(forTask: task.id, worker: transfer.worker), saved.id == transfer.id {
                     if saved.phase == .stopping {
                         _ = transfers.change(saved, to: .stopped)
@@ -813,7 +802,7 @@ extension NiruxShellView {
                     // Clean failure before anything was sent: if automatic and another allowed destination
                     // exists, offer recovery or let the next pass inspect without ever replaying an uncertain send.
                     quotaHandoffs[task.id] = .failed(handoff, column: column.id)
-                } else if !byUser, message == QuotaDecision.access.reason,
+                } else if !byUser, message == QuotaHold.access.description,
                           self.hasNextAutomaticDestination(after: transfer, for: task, snapshot: snapshot) {
                     // This destination failed access/permissions before stopping the source: mark it attempted
                     // and leave the turn open so the next allowed destination (e.g. agy) can be evaluated.
@@ -823,7 +812,7 @@ extension NiruxShellView {
                     let wait = QuotaWait(
                         id: transfer.incidentID, task: task.id, space: task.profileID, worker: transfer.worker,
                         source: handoff.from, sourceProcess: transfer.source.process, sourceSession: transfer.source.session,
-                        sourceFailedAt: transfer.source.failedAt, attempted: updatedAttempted,
+                        sourceFailedAt: transfer.source.failedAt, sourceResetsAt: handoff.resetsAt, attempted: updatedAttempted,
                         waitingSince: now, nextCheckAt: nil, lastCheckedAt: now, needsRecheck: false,
                         code: "hold:access", reason: message,
                         skippedReasons: transfer.skippedReasons + ["\(to): \(message)"], role: transfer.role

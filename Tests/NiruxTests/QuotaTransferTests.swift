@@ -8,7 +8,7 @@ final class QuotaTransferTests: XCTestCase {
 
     private func attempt() throws -> QuotaTransfer {
         let plans = PlanFixture.standings([.init(.claude, used: 100), .init(.codex, used: 5)], now: now)
-        let handoff = try XCTUnwrap(QuotaHandoff(from: .claude, standings: plans))
+        let handoff = try XCTUnwrap(QuotaHandoff(from: .claude, standings: plans, now: now))
         let origin = QuotaHandoffSource(column: UUID(), process: .init(pid: 31, startedAt: now - 100), space: "space", since: now)
         return QuotaTransfer(id: UUID(), task: "task", worker: "worker", mission: "mission", source: origin,
                              handoff: handoff, automatic: true, prompt: "[Nirux] Check the pending changes", started: now)
@@ -201,7 +201,7 @@ final class QuotaTransferTests: XCTestCase {
             id: UUID(), task: "waiting-task", space: "space", worker: "w2", source: .claude,
             sourceProcess: nil, sourceSession: nil, sourceFailedAt: now, attempted: [.claude],
             waitingSince: now, nextCheckAt: now + 600, lastCheckedAt: now, needsRecheck: false,
-            code: "hold:capacity", reason: QuotaDecision.capacity.reason, skippedReasons: [], role: .local
+            code: "hold:capacity", reason: QuotaHold.capacity.description, skippedReasons: [], role: .local
         )
         XCTAssertTrue(migrated.recordWait(wait))
         let reloaded = QuotaTransferJournal(url: url)

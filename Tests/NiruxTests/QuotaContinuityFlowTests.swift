@@ -363,6 +363,92 @@ final class QuotaContinuityFlowTests: XCTestCase {
         }
     }
 
+    /// Claude's limit isn't read again while its task waits: the reading that
+    /// proved it full holds until its reset.
+    func testALongWaitStartsOnceCodexHasRoom() throws {
+        try withWaitingTask(codexResetsIn: 1800) { harness, waiting, now in
+            let shell = harness.shell
+            let wait = try XCTUnwrap(shell.transfers.waits[waiting.task.id])
+            shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: now + 5)
+            XCTAssertEqual(shell.transfers.waits[waiting.task.id], wait, "nothing new to save")
+
+            var rechecks = 0
+            shell.triggerQuotaRecheck = { rechecks += 1 }
+            let claude = PlanFixture(.claude, used: 100, age: 2400, resetsIn: 4 * 3600)
+            setStandings([claude], in: harness, now: now)
+            shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: now + 2000)
+            shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: now + 2005)
+            XCTAssertEqual(rechecks, 1)
+            XCTAssertEqual(shell.transfers.waits[waiting.task.id]?.needsRecheck, true)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty, "a reset is no reading")
+
+            setStandings([claude, .init(.codex, used: 10)], in: harness, now: now)
+            shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: now + 2010)
+            harness.waitUntil("Codex starts") { shell.transfers.records[waiting.task.id]?.process != nil }
+            XCTAssertNil(shell.transfers.waits[waiting.task.id])
+            waiting.submitReceipt(try XCTUnwrap(shell.transfers.records[waiting.task.id]).prompt, agent: .codex)
+            harness.waitUntil("Codex has it") { shell.transfers.records[waiting.task.id]?.phase == .committed && shell.resumingTasks.isEmpty }
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    /// Claude's window ended and nothing read the next one: the wait stays in
+    /// sight until the user goes on.
+    func testAWaitOutlivesItsResetUntilTheUserGoesOn() throws {
+        try withWaitingTask(codexResetsIn: 5 * 3600) { harness, waiting, now in
+            let shell = harness.shell
+            setStandings([.init(.codex, used: 100, resetsIn: 5 * 3600)], in: harness, now: now)
+            shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: now + 4 * 3600 + 5)
+            XCTAssertEqual(shell.transfers.waits[waiting.task.id]?.needsRecheck, true)
+            XCTAssertEqual(shell.handoffOffer(of: waiting.task, snapshot: ProcessSnapshot())?.detail, "Waiting for a fresh reading")
+            waiting.claudeHook(.userPromptSubmit)
+            shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: now + 4 * 3600 + 10)
+            XCTAssertNil(shell.transfers.waits[waiting.task.id])
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+        }
+    }
+
+    /// The plan's limit cut the turn: once it resets, the room it shows
+    /// doesn't make that one model's refusal.
+    func testAProvenCutIsNoModelRefusalOnceThePlanHasRoom() throws {
+        try withWaitingTask(codexResetsIn: 1800) { harness, waiting, now in
+            let shell = harness.shell
+            setStandings([.init(.claude, used: 5), .init(.codex, used: 10)], in: harness, now: now)
+            shell.updateSidebar()
+            XCTAssertNil(shell.quotaDiagnostic(waiting.task, snapshot: ProcessSnapshot(), now: now))
+            XCTAssertNil(shell.handoffOffer(of: waiting.task, snapshot: ProcessSnapshot()))
+        }
+    }
+
+    /// Claude's plan cut `waiting`'s turn, and Codex's is full.
+    private func withWaitingTask(
+        codexResetsIn: TimeInterval, _ body: @MainActor (UIFlowHarness, TaskFixture, TimeInterval) throws -> Void
+    ) throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            shell.sideEffects.quotaUsesPlan = { _, _, _, _, _ in true }
+            shell.sideEffects.taskExecutable = { _, _ in "/usr/bin/true" }
+            let old = AgentStandIn(), replacement = AgentStandIn()
+            defer {
+                old.remove()
+                replacement.remove()
+            }
+            wireStandInRestart(for: .codex, replacement: replacement, in: harness)
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.quotaContinuityMode = .automatic }
+            shell.refreshTaskBudgets()
+            let waiting = try makeTask("Waiting on Codex", standIn: old, lead: lead, in: harness)
+            waiting.claudeHook(.sessionStart)
+            waiting.claudeHook(.userPromptSubmit)
+            waiting.claudeHook(.stopFailure, errorKind: "rate_limit")
+            let now = Date().timeIntervalSince1970
+            setStandings([.init(.claude, used: 100, resetsIn: 4 * 3600), .init(.codex, used: 100, resetsIn: codexResetsIn)], in: harness, now: now)
+            shell.updateSidebar()
+            XCTAssertEqual(shell.transfers.waits[waiting.task.id]?.code, "hold:capacity")
+            try body(harness, waiting, now)
+        }
+    }
+
     /// Durable wait survives restart, triggers recheck on reset without assuming capacity,
     /// resumes original session when Claude returns fresh, and never switches an already-moved Codex task back.
     func testDurableWaitSurvivesRestartRechecksAtResetAndNeverForcesSwitchBack() throws {

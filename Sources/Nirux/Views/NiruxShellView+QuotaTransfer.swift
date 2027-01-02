@@ -64,7 +64,7 @@ extension NiruxShellView {
                 transfers.clearWait(for: wait.journalKey)
                 continue
             }
-            if let next = wait.nextCheckAt, now >= next {
+            if wait.isDue(at: now) {
                 transfers.markRecheckNeeded(for: wait.journalKey, at: now)
             }
         }
@@ -231,7 +231,7 @@ extension NiruxShellView {
         }
     }
 
-    func transferHold(_ task: WorkspaceState, column: ColumnState, snapshot: ProcessSnapshot) -> QuotaDecision? {
+    func transferHold(_ task: WorkspaceState, column: ColumnState, snapshot: ProcessSnapshot) -> QuotaHold? {
         guard !transfers.unreadable else { return .journal }
         guard !task.isTypingMessage, !missionWaits.codexQueuing.contains(column.id), column.pty?.isPasting != true else { return .delivery }
         if let queued = queuedCodexInputs[column.id], let pty = column.pty,
@@ -247,10 +247,7 @@ extension NiruxShellView {
         }
         if column.pty?.agentTurnFailure?.unverifiedCall == true { return .effect }
         let failureKey = QuotaTransfer.journalKey(task: task.id, worker: column.agentUUID ?? "", role: quotaRole(of: task))
-        let judged = judgedTurnFailures[failureKey] ?? judgedTurnFailures[task.id]
-        if let judged, judged.finding == .unverifiedCall,
-           let front = column.pty?.foregroundProcess(snapshot: snapshot), front.instance == judged.process,
-           column.pty?.turnFailedAt(of: front) == judged.failedAt { return .effect }
+        if judgedFailure(failureKey, in: column, snapshot: snapshot) == .unverifiedCall { return .effect }
 
         let front = column.pty?.foregroundProcess(snapshot: snapshot)
 

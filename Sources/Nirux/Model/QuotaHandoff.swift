@@ -1,4 +1,9 @@
 import Foundation
+import NiruxCore
+
+/// Why nothing starts yet, in the same words on a row, for the Lead and in
+/// a tool's answer.
+typealias QuotaHold = QuotaDecisionEngine.HoldReason
 
 /// An agent going on with a task around a plan limit, judged from `PlanStanding`
 /// and exact destination rules: a task budget, a heavy context or an overloaded
@@ -18,6 +23,8 @@ struct QuotaHandoff: Hashable, Codable {
     var targetModel: String? = nil
     /// Verified Antigravity model group when targeting `.agy`.
     var targetModelGroup: String? = nil
+    /// A wait read the limit full until then (`QuotaWait.fullUntil`).
+    var fullUntil: TimeInterval? = nil
 
     init(
         from: CodingAgent, to: CodingAgent, stopsAt: TimeInterval?, resetsAt: TimeInterval?,
@@ -38,18 +45,11 @@ struct QuotaHandoff: Hashable, Codable {
     /// Both read lately: the limit is full, and the destination has verified room.
     var isCertain: Bool { stopsAt == nil && !sourceIsUnread && !targetIsUnread }
 
-    /// Nil while `agent` has nothing to fear, or the other one is stopped,
+    /// Nil while `agent` has nothing to fear, or `destination` is stopped,
     /// about to stop, or nearly full too.
-    init?(from agent: CodingAgent, standings: [PlanStanding]) {
-        guard let other = Self.other(agent),
-              let handoff = Self(from: agent, to: QuotaContinuityDestination(provider: other == .claude ? .claude : .codex), standings: standings, now: Date().timeIntervalSince1970)
-        else { return nil }
-        self = handoff
-    }
-
-    /// Evaluates a handoff from `agent` toward a specific `destination`.
     init?(
-        from agent: CodingAgent, to destination: QuotaContinuityDestination, standings: [PlanStanding], now: TimeInterval
+        from agent: CodingAgent, to destination: QuotaContinuityDestination, standings: [PlanStanding], now: TimeInterval,
+        fullUntil: TimeInterval? = nil
     ) {
         let target = CodingAgent(destination.provider)
         guard target != agent, let source = standings.first(where: { $0.agent == agent }) else { return nil }
@@ -88,7 +88,8 @@ struct QuotaHandoff: Hashable, Codable {
         }
         (from, to, resetsAt) = (agent, target, source.resetsAt)
         window = source.leading?.window
-        sourceIsUnread = source.leading?.stale != false
+        self.fullUntil = fullUntil
+        sourceIsUnread = source.leading?.stale != false && fullUntil.map { $0 > now } != true
     }
 
     /// Manual offer when source is at a model-specific refusal or unsupported CLI (e.g. Opus refusal with
@@ -238,7 +239,7 @@ struct QuotaHandoff: Hashable, Codable {
         guard !hasReset(by: now), let provider = to.quotaProvider,
               let latest = QuotaHandoff(
                   from: from, to: QuotaContinuityDestination(provider: provider, model: targetModel, modelGroup: targetModelGroup),
-                  standings: standings, now: now
+                  standings: standings, now: now, fullUntil: fullUntil
               )
         else { return false }
         return latest.isCertain && latest.isSameWindow(as: self)
@@ -252,14 +253,6 @@ struct QuotaHandoff: Hashable, Codable {
               targetModel == other.targetModel, targetModelGroup == other.targetModelGroup,
               let resetsAt, let otherReset = other.resetsAt else { return false }
         return abs(resetsAt - otherReset) <= QuotaPace.sameWindow
-    }
-
-    static func other(_ agent: CodingAgent) -> CodingAgent? {
-        switch agent {
-        case .claude: .codex
-        case .codex: .claude
-        default: nil
-        }
     }
 
     static func name(_ agent: CodingAgent) -> String { agent.name }
@@ -435,78 +428,5 @@ struct SidebarHandoffOffer: Hashable {
         }
         return "\(to) starts a new conversation in this terminal, with the request, progress and next step. Same branch, changes and "
             + "pull request; \(to)’s default model and this space’s \(to) permissions. \(from)’s conversation stays in Session History." + warning + unread
-    }
-}
-
-enum QuotaDecision: String, Equatable {
-    case prepare, manual, ask, pinned, start, draft, question, effect, delivery, busy, access, journal, stale, capacity, queue, unsupported, ambiguous, reconcile, recover
-
-    var reason: String {
-        switch self {
-        case .prepare: "Forecast only. The current agent keeps working."
-        case .manual: "Automatic handoff is off. Choose an agent to continue once."
-        case .ask: "Space policy asks for confirmation before continuing with another agent."
-        case .pinned: "This task is pinned to its current agent or model."
-        case .start: "A plan limit interrupted this turn. Ready to continue."
-        case .draft: "Send or clear the draft in the original terminal first."
-        case .question: "Answer the open question before continuing."
-        case .effect: "Verify the last tool’s effects in the original session. It may have run."
-        case .delivery: "Waiting for a message already handed to this agent. Check its queue."
-        case .busy: "Waiting for work in the original terminal to finish."
-        case .access: "Check account, billing and permissions before changing agents."
-        case .journal: "Nirux couldn’t verify the handoff record. Delivery is paused."
-        case .stale: "Waiting for a fresh plan limit and a matching failed turn."
-        case .capacity: "Waiting for a fresh reading with room on an allowed destination."
-        case .queue: "Another task is starting on the preferred destination. Waiting for confirmation."
-        case .unsupported: "This CLI doesn’t report enough evidence for automatic handoff. Choose manually."
-        case .ambiguous: "The turn error and aggregate plan meter disagree. Choose manually whether to continue once."
-        case .reconcile: "Delivery could not be confirmed and may already have been received. Check the session first."
-        case .recover: "Conditions changed after stopping the previous worker. No prompt was sent."
-        }
-    }
-
-    init(_ result: QuotaDecisionEngine.Result) {
-        switch result.action {
-        case .prepare: self = .prepare
-        case .stay: self = result.reason.contains("pinned") ? .pinned : .manual
-        case .ask:
-            if result.reason.contains("disagree") { self = .ambiguous }
-            else if result.reason.contains("structured turn-end") { self = .unsupported }
-            else if result.reason.contains("stale") { self = .stale }
-            else { self = .ask }
-        case .start, .launch, .retry, .commit: self = .start
-        case .verify: self = .effect
-        case .reconcile, .confirm: self = .reconcile
-        case .recover: self = .recover
-        case .ignore, .drop: self = .busy
-        case .hold(let hold):
-            switch hold {
-            case .draft: self = .draft
-            case .busy, .stop, .unknown: self = .busy
-            case .question: self = .question
-            case .effect: self = .effect
-            case .delivery: self = .delivery
-            case .access: self = .access
-            case .journal: self = .journal
-            case .capacity: self = .capacity
-            case .queue: self = .queue
-            case .unsupported: self = .unsupported
-            }
-        }
-    }
-
-    static func decide(
-        handoff: QuotaHandoff, moment: QuotaHandoffMoment, automated: Bool, cut: TimeInterval?, hadRoom: TimeInterval?,
-        hold: Self?, now: TimeInterval
-    ) -> Self {
-        if moment == .draft { return .draft }
-        if moment == .asked { return .question }
-        if let hold { return hold }
-        if handoff.stopsAt != nil { return .prepare }
-        guard automated else { return .manual }
-        guard moment == .atRest(interrupted: true) else { return .busy }
-        guard !handoff.sourceIsUnread, !handoff.hasReset(by: now), let cut, let hadRoom, cut > hadRoom,
-              cut <= now + 1, now - cut <= 15 * 60 else { return .stale }
-        return handoff.targetIsUnread ? .capacity : .start
     }
 }

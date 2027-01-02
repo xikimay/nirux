@@ -183,10 +183,14 @@ struct QuotaWait: Codable, Equatable, Sendable {
     let sourceProcess: ProcessInstance?
     let sourceSession: String?
     let sourceFailedAt: TimeInterval?
+    /// When the limit its fresh reading proved full resets.
+    var sourceResetsAt: TimeInterval? = nil
     var attempted: [CodingAgent]
     let waitingSince: TimeInterval
     var nextCheckAt: TimeInterval?
+    /// When Nirux last asked for a reading.
     var lastCheckedAt: TimeInterval?
+    /// No destination has answered that with a reading yet.
     var needsRecheck: Bool
     var code: String
     var reason: String
@@ -194,6 +198,18 @@ struct QuotaWait: Codable, Equatable, Sendable {
     var role: QuotaContinuityRole
 
     var journalKey: String { QuotaTransfer.journalKey(task: task, worker: worker, role: role) }
+
+    /// When the limit behind the turn `process` failed at `failedAt` resets,
+    /// while that is ahead: a full window stays full until then, however old
+    /// its reading.
+    func fullUntil(for process: ProcessInstance, failedAt: TimeInterval?, now: TimeInterval) -> TimeInterval? {
+        guard process == sourceProcess, failedAt == sourceFailedAt else { return nil }
+        return sourceResetsAt.flatMap { $0 > now ? $0 : nil }
+    }
+
+    func isDue(at now: TimeInterval) -> Bool {
+        nextCheckAt.map { $0 <= now && (lastCheckedAt ?? waitingSince) < $0 } ?? false
+    }
 
     var diagnostic: String {
         let skipped = skippedReasons.isEmpty ? "" : " Skipped: " + skippedReasons.joined(separator: "; ") + "."
@@ -253,13 +269,18 @@ struct QuotaTransferJournal {
         return unreadable || records.values.contains { $0.task == task && $0.worker == worker && $0.phase.holdsMail }
     }
 
+    /// The one that holds `task`'s mail: in a Squad, whichever seat's it is.
+    func holding(_ task: String) -> QuotaTransfer? {
+        records.values.filter { $0.task == task && $0.phase.holdsMail }.min { $0.started < $1.started }
+    }
+
     func record(forTask task: String, worker: String? = nil) -> QuotaTransfer? {
         if let worker {
             if let seat = records["\(task):\(worker)"], seat.task == task, seat.worker == worker { return seat }
             if let plain = records[task], plain.worker == worker { return plain }
             return records.values.first { $0.task == task && $0.worker == worker }
         }
-        return records[task] ?? records.values.first { $0.task == task && $0.phase.holdsMail } ?? records.values.first { $0.task == task }
+        return holding(task) ?? records[task] ?? records.values.filter { $0.task == task }.max { $0.started < $1.started }
     }
 
     func wait(forTask task: String, worker: String? = nil) -> QuotaWait? {
@@ -268,7 +289,7 @@ struct QuotaTransferJournal {
             if let plain = waits[task], plain.worker == worker { return plain }
             return waits.values.first { $0.task == task && $0.worker == worker }
         }
-        return waits[task] ?? waits.values.first { $0.task == task }
+        return waits.values.filter { $0.task == task }.min { $0.waitingSince < $1.waitingSince }
     }
 
     /// Providers that currently have a transfer reserving or launching a replacement.
@@ -331,7 +352,7 @@ struct QuotaTransferJournal {
 
     @discardableResult
     mutating func markRecheckNeeded(for key: String, at now: TimeInterval) -> Bool {
-        guard !unreadable, var wait = waits[key], !wait.needsRecheck else { return false }
+        guard !unreadable, var wait = waits[key] else { return false }
         wait.needsRecheck = true
         wait.lastCheckedAt = now
         var nextWaits = waits

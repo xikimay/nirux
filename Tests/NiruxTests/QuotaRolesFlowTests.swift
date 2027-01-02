@@ -434,6 +434,74 @@ final class QuotaRolesFlowTests: XCTestCase {
         }
     }
 
+    private typealias ClassicSquad = (workspace: WorkspaceState, seats: [(column: ColumnState, worker: String, pty: PtySession, process: ProcessInstance)])
+
+    /// Dev on Claude and QA on Codex, in the columns of one task.
+    private func makeClassicSquad(_ dev: AgentStandIn, _ qa: AgentStandIn, lead: UIFlowHarness.Lead, in harness: UIFlowHarness) throws -> ClassicSquad {
+        let shell = harness.shell
+        let folder = harness.home + "/classic-squad"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        shell.addWorkspace(title: "Audit Squad", cwd: folder, profileID: lead.space, workspaceID: id, initialAgentUUID: UUID().uuidString, taskFolder: folder)
+        let workspace = try XCTUnwrap(shell.workspaces.first { $0.id == id })
+        workspace.addColumn(cwd: folder)
+        let workers = workspace.columns.compactMap(\.agentUUID)
+        workspace.squad = Squad(shares: "Audit Squad", seats: [
+            (name: "Dev", role: "Implements", agentUUID: workers[0]),
+            (name: "QA", role: "Verifies", agentUUID: workers[1])
+        ])
+        dev.launch(in: workspace.columns[0], as: .claude)
+        qa.launch(in: workspace.columns[1], as: .codex)
+        let seats = try zip(workspace.columns, ["claude", "codex"]).map { column, name in
+            let pty = try XCTUnwrap(column.pty)
+            harness.waitUntil("\(name)'s seat") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == name }
+            return (column: column, worker: try XCTUnwrap(column.agentUUID), pty: pty,
+                    process: try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance)
+        }
+        return (workspace, seats)
+    }
+
+    /// Its record is its own, not the task's: the task still says so, from
+    /// any seat, and lets the user release it.
+    func testASeatsUnconfirmedHandoffShowsOnItsTaskAndCanBeReleased() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            shell.sideEffects.quotaUsesPlan = { _, _, _, _, _ in true }
+            shell.sideEffects.taskExecutable = { _, _ in "/usr/bin/true" }
+            let dev = AgentStandIn(), qa = AgentStandIn()
+            defer {
+                dev.remove()
+                qa.remove()
+            }
+            harness.restartedAgent = "exit 19"
+            let (workspace, seats) = try makeClassicSquad(dev, qa, lead: lead, in: harness)
+            let seat = seats[0]
+            shell.changeSpaceDefaults(spaceID: lead.space) {
+                $0.quotaContinuityMode = .automatic
+                $0.quotaContinuitySquads = true
+            }
+            shell.refreshTaskBudgets()
+            let session = UUID().uuidString
+            for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit] {
+                claudeHook(name, on: seat.column, pty: seat.pty, process: seat.process, sessionID: session, cwd: workspace.cwd)
+            }
+            claudeHook(.stopFailure, on: seat.column, pty: seat.pty, process: seat.process, sessionID: session, cwd: workspace.cwd, errorKind: "rate_limit")
+            setStandings([.init(.claude, used: 100), .init(.codex, used: 10)], in: harness)
+            shell.updateSidebar()
+            let key = QuotaTransfer.journalKey(task: workspace.id, worker: seat.worker, role: .squad)
+            harness.waitUntil("an unconfirmed send") { shell.transfers.records[key]?.phase == .uncertain && shell.resumingTasks.isEmpty }
+
+            workspace.focusedIndex = 1
+            XCTAssertEqual(shell.rowHandoffOffer(of: workspace, isActive: false, snapshot: ProcessSnapshot())?.step, .details)
+            harness.alertResponses = [.alertSecondButtonReturn]
+            shell.showQuotaDetails(workspace)
+            XCTAssertEqual(shell.transfers.records[key]?.phase, .released)
+            XCTAssertNil(shell.transfers.holding(workspace.id))
+            XCTAssertEqual(harness.terminalRestarts.count, 1, "nothing is sent again")
+        }
+    }
+
     /// Classic multi-seat Squad: hands off Seat 1 using per-seat key (`workspace:worker`),
     /// leaves Seat 2 untouched, rebinds `seatConversation`, revokes old `say` authority,
     /// preserves 20-message pause state, and blocks Squad -> Agy when `AgySquad.check` fails.
@@ -448,29 +516,10 @@ final class QuotaRolesFlowTests: XCTestCase {
             defer { seat1StandIn.remove(); seat2StandIn.remove(); replacement.remove() }
             wireStandInRestart(for: .codex, replacement: replacement, in: harness)
 
-            let folder = harness.home + "/classic-squad"
-            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-            let wsID = UUID().uuidString, seat1UUID = UUID().uuidString
-            shell.addWorkspace(title: "Audit Squad", cwd: folder, profileID: lead.space, workspaceID: wsID, initialAgentUUID: seat1UUID, taskFolder: folder)
-            let ws = try XCTUnwrap(shell.workspaces.first { $0.id == wsID })
-            ws.addColumn(cwd: folder)
-            let seat1Col = try XCTUnwrap(ws.columns[safe: 0])
-            let seat2Col = try XCTUnwrap(ws.columns[safe: 1])
-            let seat2UUID = try XCTUnwrap(seat2Col.agentUUID)
-            ws.squad = Squad(shares: "Audit Squad", seats: [
-                (name: "Dev", role: "Implements", agentUUID: seat1UUID),
-                (name: "QA", role: "Verifies", agentUUID: seat2UUID)
-            ])
-
-            let seat1Pty = try XCTUnwrap(seat1Col.pty), seat2Pty = try XCTUnwrap(seat2Col.pty)
-            seat1StandIn.launch(in: seat1Col, as: .claude)
-            seat2StandIn.launch(in: seat2Col, as: .codex)
-            harness.waitUntil("classic seats running") {
-                seat1Pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude"
-                    && seat2Pty.foregroundProcess(snapshot: harness.shownReading())?.name == "codex"
-            }
-            let seat1Proc = try XCTUnwrap(seat1Pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
-            let seat2Proc = try XCTUnwrap(seat2Pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+            let squad = try makeClassicSquad(seat1StandIn, seat2StandIn, lead: lead, in: harness)
+            let (ws, folder) = (squad.workspace, squad.workspace.cwd)
+            let (seat1Col, seat1UUID, seat1Pty, seat1Proc) = squad.seats[0]
+            let (_, seat2UUID, seat2Pty, seat2Proc) = squad.seats[1]
             let seat1Session = UUID().uuidString
 
             // Advance the squad to the 20-message limit so `hasTalkedLong` is true before handoff.

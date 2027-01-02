@@ -35,11 +35,10 @@ extension NiruxShellView {
     }
 
     func quotaDiagnostic(_ task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> String? {
-        if transfers.unreadable { return QuotaDecision.journal.reason }
-        let seatWorker = task.squad != nil && !task.isThreadOnly ? task.columns[safe: task.focusedIndex]?.agentUUID : nil
-        let record = transfers.record(forTask: task.id, worker: seatWorker)
+        if transfers.unreadable { return QuotaHold.journal.description }
+        let (record, wait) = handoffOnRecord(of: task)
         if let record, record.phase.holdsMail { return record.diagnostic }
-        if let wait = transfers.wait(forTask: task.id, worker: seatWorker) {
+        if let wait {
             let clock = wait.nextCheckAt.map { "Next check " + ClaudeUsageLimits.clockText($0, now: now, calendar: .current) }
             return [wait.diagnostic, clock].compactMap { $0 }.joined(separator: " · ")
         }
@@ -57,7 +56,7 @@ extension NiruxShellView {
                 return [standing?.line ?? QuotaHandoff.name(handoff.to), handoff.targetModel, handoff.targetModelGroup, standing?.leading?.detail]
                     .compactMap { $0 }.joined(separator: " · ")
             }
-            if evaluated.result.action != .stay || task.quotaPreference == .pinned || signal?.isInTrouble == true {
+            if evaluated.result.action != .stay || task.quotaPreference == .pinned || signal?.isInTrouble == true || evaluated.handoff != nil {
                 return [
                     evaluated.result.code,
                     evaluated.result.reason,
@@ -70,29 +69,31 @@ extension NiruxShellView {
                 ].compactMap { $0 }.joined(separator: " · ")
             }
         }
-        guard let (handoff, column, moment) = quotaHandoff(of: task, snapshot: snapshot) else {
-            if let record { return record.diagnostic }
+        let failed = quotaHandoff(of: task, snapshot: snapshot)?.handoff
+        if let record, failed == nil || record.phase != .committed { return record.diagnostic }
+        guard let failed else {
             if let worker = taskWorker(task, snapshot: snapshot), let agent = worker.pty?.runningAgent(snapshot: snapshot),
                let plan = planStandings.first(where: { $0.agent == agent && $0.isInTrouble }) {
                 let others = quotaPolicy(forSpace: task.profileID).destinations.filter { CodingAgent($0.provider) != agent }
                     .map(\.displayLabel).joined(separator: ", ")
-                return [plan.line, others.isEmpty ? nil : others, QuotaDecision.capacity.reason].compactMap { $0 }.joined(separator: " · ")
+                return [plan.line, others.isEmpty ? nil : others, QuotaHold.capacity.description].compactMap { $0 }.joined(separator: " · ")
             }
             return nil
         }
-        let result = decision(handoff, task: task, column: column, moment: moment, snapshot: snapshot, now: now)
-        let signal = planStandings.first { $0.agent == handoff.from }
-        let destination = planStandings.first { $0.agent == handoff.to }
-        return [result.rawValue, result.reason, signal?.line, signal?.leading?.detail, signal?.phrase(short: false, now: now, calendar: .current),
-                destination?.line ?? QuotaHandoff.name(handoff.to), destination?.leading?.detail]
-            .compactMap { $0 }.joined(separator: " · ")
+        return "\(QuotaHandoff.name(failed.to)) didn’t start. Check the terminal before continuing."
+    }
+
+    /// The seat that holds or waits comes before the one in front: a Squad has one record per seat.
+    private func handoffOnRecord(of task: WorkspaceState) -> (record: QuotaTransfer?, wait: QuotaWait?) {
+        let seat = task.squad != nil && !task.isThreadOnly ? task.columns[safe: task.focusedIndex]?.agentUUID : nil
+        return (transfers.holding(task.id) ?? transfers.record(forTask: task.id, worker: seat),
+                transfers.wait(forTask: task.id, worker: seat) ?? transfers.wait(forTask: task.id))
     }
 
     func showQuotaDetails(_ task: WorkspaceState) {
         let snapshot = ProcessSnapshot()
         let now = Date().timeIntervalSince1970
-        let seatWorker = task.squad != nil && !task.isThreadOnly ? task.columns[safe: task.focusedIndex]?.agentUUID : nil
-        let record = transfers.record(forTask: task.id, worker: seatWorker)
+        let (record, wait) = handoffOnRecord(of: task)
         if record?.phase.holdsMail != true, let (handoff, column, moment) = quotaHandoff(of: task, snapshot: snapshot),
            case .atRest = moment, transferHold(task, column: column, snapshot: snapshot) == nil,
            let worker = column.agentUUID, let front = column.pty?.foregroundProcess(snapshot: snapshot) {
@@ -130,7 +131,7 @@ extension NiruxShellView {
             updateSidebar()
             return
         }
-        if transfers.waits[task.id] != nil {
+        if wait != nil {
             alert.addButton(withTitle: "Recheck Quotas")
             if runModal(alert) == .alertSecondButtonReturn {
                 recheckWaitingQuotaHandoffs()
@@ -180,7 +181,7 @@ extension NiruxShellView {
     }
 
     private func canRelease(_ record: QuotaTransfer, in task: WorkspaceState, snapshot: ProcessSnapshot) -> Bool {
-        guard !snapshot.isEmpty, !resumingTasks.contains(task.id), !cloudHolds(task),
+        guard !snapshot.isEmpty, !resumingTasks.contains(task.id), !resumingTasks.contains(record.journalKey), !cloudHolds(task),
               let column = task.columns.first(where: { $0.agentUUID == record.worker }),
               Self.handoffMoment(of: column, snapshot: snapshot) == .gone else { return false }
         return [record.process, record.source.process].compactMap { $0 }.allSatisfy { !snapshot.contains($0) }

@@ -17,7 +17,7 @@ final class QuotaHandoffTests: XCTestCase {
     }
 
     private func handoff(_ from: CodingAgent = .claude, _ plans: PlanFixture...) -> QuotaHandoff? {
-        QuotaHandoff(from: from, standings: PlanFixture.standings(plans, now: now))
+        QuotaHandoff(from: from, standings: PlanFixture.standings(plans, now: now), now: now)
     }
 
     func testOnlyAPlanLimitNearOrFullOffersTheOtherAgent() throws {
@@ -39,7 +39,7 @@ final class QuotaHandoffTests: XCTestCase {
     func testAnOldReadingPromisesNothing() throws {
         XCTAssertNil(handoff(.claude, .init(.claude, used: 80, step: 5, age: 3600), .init(.codex, used: 10)), "an old pace")
         for target in [[PlanFixture(.codex, used: 10, age: 3600)], []] {
-            let offer = try XCTUnwrap(QuotaHandoff(from: .claude, standings: PlanFixture.standings([.init(.claude, used: 100)] + target, now: now)))
+            let offer = try XCTUnwrap(QuotaHandoff(from: .claude, standings: PlanFixture.standings([.init(.claude, used: 100)] + target, now: now), now: now))
             XCTAssertTrue(offer.targetIsUnread)
             XCTAssertFalse(offer.isCertain, "only the user may choose it")
             let row = SidebarHandoffOffer(workspaceID: "task", handoff: offer, step: .now)
@@ -188,6 +188,14 @@ final class QuotaHandoffTests: XCTestCase {
         XCTAssertTrue(machine.hasBackgroundWork)
         stop([], at: 2)
         XCTAssertFalse(machine.hasBackgroundWork)
+    }
+}
+
+extension QuotaHandoff {
+    /// Between Claude and Codex.
+    init?(from agent: CodingAgent, standings: [PlanStanding], now: TimeInterval) {
+        guard [.claude, .codex].contains(agent) else { return nil }
+        self.init(from: agent, to: .init(provider: agent == .claude ? .codex : .claude), standings: standings, now: now)
     }
 }
 

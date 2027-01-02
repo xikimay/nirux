@@ -61,7 +61,7 @@ extension NiruxShellView {
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
         let reserveKey = transfer?.journalKey ?? task.id
         if transfers.holds(task.id, worker: transfer?.worker ?? targetColumn?.agentUUID) {
-            return answer(transfers.record(forTask: task.id, worker: transfer?.worker ?? targetColumn?.agentUUID)?.diagnostic ?? QuotaDecision.journal.reason, true)
+            return answer(transfers.record(forTask: task.id, worker: transfer?.worker ?? targetColumn?.agentUUID)?.diagnostic ?? QuotaHold.journal.description, true)
         }
         guard !resumingTasks.contains(reserveKey), !resumingTasks.contains(task.id) else { return answer("This task is already switching CLI.", true) }
         guard !cloudHolds(task) else { return answer("This task runs on Nirux Cloud. Resume Here first.", true) }
@@ -148,7 +148,7 @@ extension NiruxShellView {
             return (TaskResumeHandover.wholeRequest(in: cwd)
                 + TaskResumeHandover.localContext(workspaceID: id, spaceID: spaceID, previous: previous), .unknown)
         }) { [self] reading in
-            guard let (context, access) = reading else { return finish(QuotaDecision.access.reason, true) }
+            guard let (context, access) = reading else { return finish(QuotaHold.access.description, true) }
             let latest = ProcessSnapshot()
             let currentColumn = targetColumn ?? (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: latest))
             guard stillAllowed(), task.cwd == cwd, !task.isClosing, !task.isInactive, task.profileID == spaceID, workspaces.contains(where: { $0 === task }),
@@ -186,7 +186,7 @@ extension NiruxShellView {
                 return transfer == nil ? configured : QuotaAccess.launch(configured, prior: access)
             }
             guard let agentLaunch = launch() else {
-                if transfer != nil { return finish(QuotaDecision.access.reason, true) }
+                if transfer != nil { return finish(QuotaHold.access.description, true) }
                 return finish("Choose a CLI Nirux can launch.", true)
             }
             if session != nil, agentLaunch.openingElsewhere(Self.liveSessionIDs(in: workspaces)) != agentLaunch {
@@ -227,7 +227,7 @@ extension NiruxShellView {
                     attempt.prompt = prompt
                     attempt.access = access
                     guard transfers.reserve(attempt) else {
-                        finish(QuotaDecision.journal.reason, true)
+                        finish(QuotaHold.journal.description, true)
                         return false
                     }
                 }
@@ -304,11 +304,11 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         if let attempt {
             checkQuotaLaunch(task, column: column, snapshot: snapshot)
-            guard let saved = transfers.record(forTask: task.id, worker: column.agentUUID), saved.id == attempt else { return answer(QuotaDecision.journal.reason, true) }
+            guard let saved = transfers.record(forTask: task.id, worker: column.agentUUID), saved.id == attempt else { return answer(QuotaHold.journal.description, true) }
             if saved.phase == .committed { return answer(saved.diagnostic, false) }
             if saved.phase != .launching || column.pty?.hasExited == true || DispatchTime.now() >= deadline {
                 if saved.phase == .launching { _ = transfers.change(saved, to: .uncertain) }
-                return answer(transfers.record(forTask: task.id, worker: column.agentUUID)?.diagnostic ?? QuotaDecision.journal.reason, true)
+                return answer(transfers.record(forTask: task.id, worker: column.agentUUID)?.diagnostic ?? QuotaHold.journal.description, true)
             }
         } else if column.runningOrDeferredAgent(snapshot: snapshot) == choice.agent {
             saveState(snapshot: snapshot)
