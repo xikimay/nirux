@@ -39,6 +39,13 @@ struct QuotaTransfer: Codable, Equatable {
     var role: QuotaContinuityRole
     var skippedReasons: [String]
 
+    /// Stable journal key: workspace ID for single-worker roles, workspace:worker for multi-seat classic Squads.
+    static func journalKey(task: String, worker: String, role: QuotaContinuityRole) -> String {
+        role == .squad ? "\(task):\(worker)" : task
+    }
+
+    var journalKey: String { Self.journalKey(task: task, worker: worker, role: role) }
+
     init(
         id: UUID, incidentID: UUID? = nil, task: String, worker: String, mission: String?, source: QuotaHandoffSource,
         handoff: QuotaHandoff, automatic: Bool, prompt: String = "", started: TimeInterval, phase: Phase = .stopping,
@@ -183,6 +190,8 @@ struct QuotaWait: Codable, Equatable, Sendable {
     var skippedReasons: [String]
     var role: QuotaContinuityRole
 
+    var journalKey: String { QuotaTransfer.journalKey(task: task, worker: worker, role: role) }
+
     var diagnostic: String {
         let skipped = skippedReasons.isEmpty ? "" : " Skipped: " + skippedReasons.joined(separator: "; ") + "."
         let check = needsRecheck ? " Recheck needed before resuming." : ""
@@ -220,10 +229,11 @@ struct QuotaTransferJournal {
                 lastServedSpace = Dictionary(uniqueKeysWithValues: file.lastServedSpace.compactMap { key, space in
                     QuotaProvider(rawValue: key).map { ($0, space) }
                 })
-                unreadable = records.contains { $0.key != $0.value.task } || waits.contains { $0.key != $0.value.task }
+                unreadable = records.contains { $0.key != $0.value.journalKey && $0.key != $0.value.task }
+                    || waits.contains { $0.key != $0.value.journalKey && $0.key != $0.value.task }
             } else {
                 records = try JSONDecoder().decode([String: QuotaTransfer].self, from: data)
-                unreadable = records.contains { $0.key != $0.value.task }
+                unreadable = records.contains { $0.key != $0.value.journalKey && $0.key != $0.value.task }
             }
         } catch CocoaError.fileReadNoSuchFile {
         } catch {
@@ -231,7 +241,32 @@ struct QuotaTransferJournal {
         }
     }
 
-    func holds(_ task: String) -> Bool { unreadable || records[task]?.phase.holdsMail == true }
+    func holds(_ task: String) -> Bool {
+        unreadable || records.values.contains { $0.task == task && $0.phase.holdsMail }
+    }
+
+    func holds(_ task: String, worker: String?) -> Bool {
+        guard let worker else { return holds(task) }
+        return unreadable || records.values.contains { $0.task == task && $0.worker == worker && $0.phase.holdsMail }
+    }
+
+    func record(forTask task: String, worker: String? = nil) -> QuotaTransfer? {
+        if let worker {
+            if let seat = records["\(task):\(worker)"], seat.task == task, seat.worker == worker { return seat }
+            if let plain = records[task], plain.worker == worker { return plain }
+            return records.values.first { $0.task == task && $0.worker == worker }
+        }
+        return records[task] ?? records.values.first { $0.task == task && $0.phase.holdsMail } ?? records.values.first { $0.task == task }
+    }
+
+    func wait(forTask task: String, worker: String? = nil) -> QuotaWait? {
+        if let worker {
+            if let seat = waits["\(task):\(worker)"], seat.task == task, seat.worker == worker { return seat }
+            if let plain = waits[task], plain.worker == worker { return plain }
+            return waits.values.first { $0.task == task && $0.worker == worker }
+        }
+        return waits[task] ?? waits.values.first { $0.task == task }
+    }
 
     /// Providers that currently have a transfer reserving or launching a replacement.
     var activeDestinations: Set<QuotaProvider> {
@@ -241,16 +276,18 @@ struct QuotaTransferJournal {
     }
 
     mutating func reserve(_ transfer: QuotaTransfer) -> Bool {
-        guard !holds(transfer.task), transfer.phase == .stopping else { return false }
+        let key = transfer.journalKey
+        guard !holds(transfer.task, worker: transfer.worker), transfer.phase == .stopping else { return false }
         var nextRecords = records
-        nextRecords[transfer.task] = transfer
+        nextRecords[key] = transfer
         var nextWaits = waits
-        nextWaits[transfer.task] = nil
+        nextWaits[key] = nil
         return persist(records: nextRecords, waits: nextWaits, lastServed: lastServedSpace)
     }
 
     mutating func change(_ old: QuotaTransfer, to phase: QuotaTransfer.Phase, update: (inout QuotaTransfer) -> Void = { _ in }) -> Bool {
-        guard records[old.task] == old, !unreadable else { return false }
+        let key = records[old.journalKey] == old ? old.journalKey : old.task
+        guard records[key] == old, !unreadable else { return false }
         switch (old.phase, phase) {
         case (.stopping, .launching), (.stopping, .stopped),
              (.launching, .launching), (.launching, .uncertain), (.launching, .accepted),
@@ -263,7 +300,7 @@ struct QuotaTransferJournal {
         update(&next)
         guard !next.revoked || phase == .uncertain || phase == .released else { return false }
         var nextRecords = records
-        nextRecords[next.task] = next
+        nextRecords[key] = next
         var nextServed = lastServedSpace
         if phase == .committed, let provider = next.handoff.to.quotaProvider {
             nextServed[provider] = next.source.space
@@ -274,27 +311,28 @@ struct QuotaTransferJournal {
     @discardableResult
     mutating func recordWait(_ wait: QuotaWait) -> Bool {
         guard !unreadable else { return false }
-        if waits[wait.task] == wait { return true }
+        let key = wait.journalKey
+        if waits[key] == wait { return true }
         var nextWaits = waits
-        nextWaits[wait.task] = wait
+        nextWaits[key] = wait
         return persist(records: records, waits: nextWaits, lastServed: lastServedSpace)
     }
 
     @discardableResult
-    mutating func clearWait(for task: String) -> Bool {
-        guard !unreadable, waits[task] != nil else { return false }
+    mutating func clearWait(for key: String) -> Bool {
+        guard !unreadable, waits[key] != nil else { return false }
         var nextWaits = waits
-        nextWaits[task] = nil
+        nextWaits[key] = nil
         return persist(records: records, waits: nextWaits, lastServed: lastServedSpace)
     }
 
     @discardableResult
-    mutating func markRecheckNeeded(for task: String, at now: TimeInterval) -> Bool {
-        guard !unreadable, var wait = waits[task], !wait.needsRecheck else { return false }
+    mutating func markRecheckNeeded(for key: String, at now: TimeInterval) -> Bool {
+        guard !unreadable, var wait = waits[key], !wait.needsRecheck else { return false }
         wait.needsRecheck = true
         wait.lastCheckedAt = now
         var nextWaits = waits
-        nextWaits[task] = wait
+        nextWaits[key] = wait
         return persist(records: records, waits: nextWaits, lastServed: lastServedSpace)
     }
 

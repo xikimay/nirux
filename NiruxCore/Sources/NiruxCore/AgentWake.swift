@@ -19,8 +19,16 @@ public struct AgentWake: Codable, Hashable, Sendable {
     }
 
     /// Wakes saved before Codex delivery belong to Claude.
-    private let recordedCLI: CLI?
+    private var recordedCLI: CLI?
     public var cli: CLI { recordedCLI ?? .claude }
+
+    /// Revalidates this wake onto a verified replacement CLI and conversation thread
+    /// after an authorized quota handoff.
+    public mutating func rebind(to cli: CLI, thread: CallerThread?) {
+        recordedCLI = cli
+        callerThread = thread
+        failure = nil
+    }
 
     public enum CallerThread: Codable, Hashable, Sendable {
         case unknown

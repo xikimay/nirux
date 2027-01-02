@@ -118,6 +118,7 @@ enum Persistence {
                     struct Member: Decodable {
                         let name, role, agentUUID: String
                         let kept: NiruxCore.Squad.Kept?
+                        let seatConversation: NiruxCore.Squad.Conversation?
                         let hasLeft: Bool?
                     }
                     let shares: String
@@ -159,7 +160,12 @@ enum Persistence {
                           kept.workspaceID == workspaceID, kept.spaceID == spaceID, workspace.isResident == true,
                           workspace.isLead != true, workspace.isInactive != true, workspace.startedOutsideNirux != true,
                           workspace.squad == nil else { continue }
-                } else if owner.id != workspaceID { continue }
+                } else {
+                    guard owner.id == workspaceID else { continue }
+                    if let expected = member.seatConversation {
+                        guard conversation.map({ $0 == expected }) ?? column.matches(expected) else { continue }
+                    }
+                }
                 roles[member.agentUUID] = SquadTools.instructions(name: member.name, role: member.role, shares: squad.shares)
             }
         }

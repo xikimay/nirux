@@ -31,6 +31,7 @@ extension NiruxShellView {
         for record in transfers.records.values where record.automatic && !record.revoked {
             let policy = quotaPolicies[record.source.space] ?? .legacy(continueAtPlanLimit: false)
             let stillAllowed = policy.mode == .automatic
+                && policy.isRoleAuthorized(record.role)
                 && record.handoff.to.quotaProvider.map { target in
                     policy.destinations.contains { $0.provider == target && $0.model == record.handoff.targetModel }
                 } ?? false

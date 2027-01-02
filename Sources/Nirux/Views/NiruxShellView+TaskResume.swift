@@ -53,18 +53,24 @@ extension NiruxShellView {
     /// `notes`: what the replacement must know of the switch.
     func resumeTask(
         _ task: WorkspaceState, with choice: TaskAgentChoice, interactive: Bool = false, freshStart: Bool = false,
-        wakeWorker: ColumnState? = nil, session: String? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil,
+        wakeWorker: ColumnState? = nil, targetColumn: ColumnState? = nil, session: String? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil,
         notes: [String] = [], transfer: QuotaTransfer? = nil, stillAllowed: @escaping @MainActor () -> Bool = { true }, answer: @escaping LeadAnswer
     ) {
-        guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
+        let allowsRole = Self.isTask(task) || (transfer != nil && (task.isLead || task.isResident || task.squad != nil))
+        guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), allowsRole,
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
-        if transfers.holds(task.id) { return answer(transfers.records[task.id]?.diagnostic ?? QuotaDecision.journal.reason, true) }
-        guard !resumingTasks.contains(task.id) else { return answer("This task is already switching CLI.", true) }
+        let reserveKey = transfer?.journalKey ?? task.id
+        if transfers.holds(task.id, worker: transfer?.worker ?? targetColumn?.agentUUID) {
+            return answer(transfers.record(forTask: task.id, worker: transfer?.worker ?? targetColumn?.agentUUID)?.diagnostic ?? QuotaDecision.journal.reason, true)
+        }
+        guard !resumingTasks.contains(reserveKey), !resumingTasks.contains(task.id) else { return answer("This task is already switching CLI.", true) }
         guard !cloudHolds(task) else { return answer("This task runs on Nirux Cloud. Resume Here first.", true) }
         let store = MissionStore.shared
         let snapshot = ProcessSnapshot()
+        let resolvedColumn = targetColumn ?? (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot))
         guard store.ensureLoaded(),
-              let column = taskWorker(task, snapshot: snapshot), let uuid = column.agentUUID, let pty = column.pty
+              let column = resolvedColumn, task.columns.contains(where: { $0 === column && !$0.isClosing }),
+              let uuid = column.agentUUID, let pty = column.pty
         else { return answer("Nirux couldn’t identify the task’s worker terminal and Mission.", true) }
         guard !column.isRestartingShell, pty.shellPID != nil || pty.hasExited || column.isAwaitingResume else {
             return answer("The terminal is starting. Try again once it opens.", true)
@@ -91,13 +97,13 @@ extension NiruxShellView {
         guard let executable = sideEffects.taskExecutable(choice.agent, environment) else { return answer(missingCLI, true) }
 
         let (id, spaceID, cwd) = (task.id, task.profileID, task.cwd)
-        resumingTasks.insert(id)
+        resumingTasks.insert(reserveKey)
         if let destination = transfer?.handoff.to.quotaProvider {
-            reservingQuotaDestinations[id] = destination
+            reservingQuotaDestinations[reserveKey] = destination
         }
         let finish: LeadAnswer = { [self] message, failed in
-            resumingTasks.remove(id)
-            reservingQuotaDestinations.removeValue(forKey: id)
+            resumingTasks.remove(reserveKey)
+            reservingQuotaDestinations.removeValue(forKey: reserveKey)
             typeMissionMessages()
             answer(message, failed)
         }
@@ -116,6 +122,8 @@ extension NiruxShellView {
         }
         let previous = previousSession(of: task, agentUUID: uuid)
         let usesPlan = sideEffects.quotaUsesPlan
+        let allowsAgySquad = sideEffects.quotaAllowsAgySquad
+        let needsAgySquadCheck = transfer.map { ($0.role == .squad || $0.role == .keptSquad) && choice.agent == .agy } == true
         let home = sideEffects.homeDirectory()
         if transfer != nil { preparePreview(of: task) }
         let preview = quotaPreviews[id]
@@ -128,19 +136,33 @@ extension NiruxShellView {
                 }
                 let checkout = TaskResumeHandover.checkout(cwd)
                 guard usesPlan(choice.agent, executable, environment, cwd, home) else { return nil }
+                if needsAgySquadCheck, !allowsAgySquad(executable, home, environment) { return nil }
                 return [checkout] + thread
             }
             return TaskResumeHandover.localContext(workspaceID: id, spaceID: spaceID, previous: previous)
         }) { [self] context in
             guard let context else { return finish(QuotaDecision.access.reason, true) }
             let latest = ProcessSnapshot()
+            let currentColumn = targetColumn ?? (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: latest))
             guard stillAllowed(), task.cwd == cwd, !task.isClosing, !task.isInactive, task.profileID == spaceID, workspaces.contains(where: { $0 === task }),
-                  taskWorker(task, snapshot: latest) === column, column.pty === pty, !column.isRestartingShell,
+                  currentColumn === column, task.columns.contains(where: { $0 === column && !$0.isClosing }),
+                  column.pty === pty, !column.isRestartingShell,
                   pty.foregroundProcess(snapshot: latest)?.instance == foreground?.instance,
                   Self.existingDirectory(task.cwd) != nil else { return finish("The task changed before the switch. Try again.", true) }
+            let leadSpaceTasks = task.isLead ? workspaces.filter { $0.profileID == spaceID } : []
+            let mergeQueueRunning = task.isLead && mergeQueues.contains { key, queue in key.projectID == spaceID && queue.isRunning }
+            let roleSquadOwner: WorkspaceState? = transfer.flatMap { t in
+                guard t.role == .squad || t.role == .keptSquad else { return nil }
+                return task.squad != nil ? task : squadOwner(of: task, agentUUID: uuid)
+            }
+            let handoverFile = roleSquadOwner.flatMap { $0.squad != nil && !$0.isThreadOnly ? squadHandover(in: $0) : nil }
             let prompt: String?
             if let transfer {
-                let words = TaskResumeHandover.quotaPrompt(transfer, task: task, previous: previous, missions: store.missions, context: context)
+                let words = TaskResumeHandover.quotaPrompt(
+                    transfer, task: task, previous: previous, missions: store.missions, context: context,
+                    leadTasks: leadSpaceTasks, mergeQueueRunning: mergeQueueRunning,
+                    squadOwner: roleSquadOwner, squadHandoverFile: handoverFile
+                )
                 guard transfer.prompt.isEmpty || words == transfer.prompt else {
                     return finish("The summary changed. Review it again in Quota Handoff.", true)
                 }
@@ -151,7 +173,8 @@ extension NiruxShellView {
                 ) : nil
             }
             @MainActor func launch() -> AgentLaunch? {
-                guard let configured = Self.launch(of: choice.agent, resume: session.map(AgentResumeTarget.session), model: choice.model, in: task)
+                let targetModel = choice.model ?? (task.isLead ? SpaceDefaultsStore.defaults(forSpace: spaceID).leadModel(for: choice.agent) : nil)
+                guard let configured = Self.launch(of: choice.agent, resume: session.map(AgentResumeTarget.session), model: targetModel, in: task)
                 else { return nil }
                 return transfer == nil ? configured : QuotaAccess.launch(configured, source: foreground)
             }
@@ -165,11 +188,19 @@ extension NiruxShellView {
             @MainActor func unchanged() -> Bool {
                 guard let transfer else { return true }
                 return quotaPreviews[id]?.id == preview?.id && task.terminalEnvironment(agentUUID: uuid) == environment && launch() == agentLaunch
-                    && TaskResumeHandover.quotaPrompt(transfer, task: task, previous: previous, missions: store.missions, context: context) == prompt
+                    && TaskResumeHandover.quotaPrompt(
+                        transfer, task: task, previous: previous, missions: store.missions, context: context,
+                        leadTasks: leadSpaceTasks, mergeQueueRunning: mergeQueueRunning,
+                        squadOwner: roleSquadOwner, squadHandoverFile: handoverFile
+                    ) == prompt
             }
+            let leadSafetyFile = task.isLead && choice.agent == .claude ? claudeSpaceSettingsFile(for: task) : nil
             let command = freshAgentCommand(
                 agentLaunch, in: task, column: column, launchDirectory: task.cwd,
-                worktreeBranch: task.gitBranch, handoverPrompt: prompt, executablePath: executable
+                worktreeBranch: task.isLead ? Self.leadTitle : task.gitBranch,
+                handoverPrompt: prompt,
+                settingsFiles: leadSafetyFile.map { [spaceID: $0] } ?? [:],
+                executablePath: executable
             )
             let checked = transfer == nil ? command : QuotaAccess.guarded(command, for: choice.agent)
             sideEffects.restartTaskTerminal(column, checked + " || exit 1", {
@@ -220,13 +251,14 @@ extension NiruxShellView {
                 let savedState = saveState()
                 let now = Date().timeIntervalSince1970
                 if let transfer {
-                    guard savedState, let saved = transfers.records[id], saved.id == transfer.id,
+                    guard savedState, let saved = transfers.record(forTask: id, worker: uuid), saved.id == transfer.id,
                           saved.phase == .stopping, saved.worker == column.agentUUID, saved.mission == task.missionID,
                           saved.source.process.map({ ProcessInstance.running(pid: $0.pid) != $0 }) ?? true,
                           transfers.change(saved, to: .launching, update: { $0.sentAt = now }) else {
                         finish("Couldn’t verify the stop or record the handoff. No new prompt sent.", true)
                         return false
                     }
+                    if task.isLead { column.recordLeadSafety(file: leadSafetyFile) }
                 } else if !store.resumeWorker(workspaceID: id, agentUUID: uuid, missionID: task.missionID, as: choice.agent) {
                     finish("Nirux couldn’t save the new Mission route. Retry the switch.", true)
                     return false
@@ -264,11 +296,11 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         if let attempt {
             checkQuotaLaunch(task, column: column, snapshot: snapshot)
-            guard let saved = transfers.records[task.id], saved.id == attempt else { return answer(QuotaDecision.journal.reason, true) }
+            guard let saved = transfers.record(forTask: task.id, worker: column.agentUUID), saved.id == attempt else { return answer(QuotaDecision.journal.reason, true) }
             if saved.phase == .committed { return answer(saved.diagnostic, false) }
             if saved.phase != .launching || column.pty?.hasExited == true || DispatchTime.now() >= deadline {
                 if saved.phase == .launching { _ = transfers.change(saved, to: .uncertain) }
-                return answer(transfers.records[task.id]?.diagnostic ?? QuotaDecision.journal.reason, true)
+                return answer(transfers.record(forTask: task.id, worker: column.agentUUID)?.diagnostic ?? QuotaDecision.journal.reason, true)
             }
         } else if column.runningOrDeferredAgent(snapshot: snapshot) == choice.agent {
             saveState(snapshot: snapshot)

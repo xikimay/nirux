@@ -117,7 +117,10 @@ extension NiruxShellView {
         spaceDefaultsSaved(defaults, replacing: old, spaceID: spaceID)
         if defaults.taskBudget != old.taskBudget || defaults.continueAtPlanLimit != old.continueAtPlanLimit
             || defaults.quotaContinuityMode != old.quotaContinuityMode
-            || defaults.quotaContinuityDestinations != old.quotaContinuityDestinations { refreshTaskBudgets() }
+            || defaults.quotaContinuityDestinations != old.quotaContinuityDestinations
+            || defaults.quotaContinuityLead != old.quotaContinuityLead
+            || defaults.quotaContinuityKept != old.quotaContinuityKept
+            || defaults.quotaContinuitySquads != old.quotaContinuitySquads { refreshTaskBudgets() }
         if defaults.servesKnowledge != old.servesKnowledge { recheckKnowledge(spaceIDs: [spaceID]) }
     }
 

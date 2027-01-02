@@ -812,6 +812,11 @@ extension NiruxShellView {
                 withdrawLetter(notice.waitID, at: places[notice.waitID])
                 continue
             }
+            if workerIsReserved(workspace.id, worker: notice.agentUUID) {
+                withdrawLetter(notice.waitID, at: places[notice.waitID])
+                pendingLeadNotices.append(notice)
+                continue
+            }
             guard let pty = column.pty, let process = pty.foregroundProcess(snapshot: snapshot),
                   let agent = process.interactiveAgent, agent.receivesMissionMessages else {
                 pendingLeadNotices.append(notice)

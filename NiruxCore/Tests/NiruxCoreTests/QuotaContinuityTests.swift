@@ -273,4 +273,90 @@ struct QuotaContinuityTests {
         let busyPick = QuotaArbiter.selectNext(waiting: waiting, activeDestinations: [.codex], activeTaskID: "a1", lastServedSpace: [:])
         #expect(busyPick.map(\.taskID) == ["c1"])
     }
+
+    @Test("Squad.rebindConversation preserves read progress, pending mail, open questions and 20-message rule while rejecting mismatches")
+    func squadRebindPreservesStateAndEnforcesBinding() throws {
+        let oldConv = Squad.Conversation(cli: .claude, id: "11111111-1111-1111-1111-111111111111")
+        let wrongConv = Squad.Conversation(cli: .claude, id: "99999999-9999-9999-9999-999999999999")
+        let newConv = Squad.Conversation(cli: .codex, id: "22222222-2222-2222-2222-222222222222")
+
+        // Kept-agent squad member
+        var keptSquad = Squad(shares: "Release", seats: [], sharedBrief: "Ship safely.")
+        let keptRef = Squad.Kept(spaceID: "space-1", workspaceID: "ws-a", conversation: oldConv)
+        let keptRef2 = Squad.Kept(spaceID: "space-1", workspaceID: "ws-b", conversation: wrongConv)
+        let joinedA = keptSquad.join(keptRef, agentUUID: "u-a", name: "Alice", role: "Builder", character: .drawn(from: "Alice", apartFrom: []))
+        let joinedB = keptSquad.join(keptRef2, agentUUID: "u-b", name: "Bob", role: "Reviewer", character: .drawn(from: "Bob", apartFrom: []))
+        #expect(joinedA)
+        #expect(joinedB)
+
+        // Deliver introduction, exchange messages up to the 20-message limit + open question + pending mail
+        var seq = 0
+        let intros = keptSquad.send(at: 100) { seq += 1; return "intro-\(seq)" }
+        keptSquad.noteTaken { id in intros.contains { $0.mail.id == id } }
+        try keptSquad.say("Should we ship now?", from: "u-b", to: "user", isYesNo: true, at: 101)
+        for i in 1...19 {
+            let from = i % 2 == 1 ? "u-a" : "u-b"
+            let to = i % 2 == 1 ? "Bob" : "Alice"
+            try keptSquad.say("Note \(i)", from: from, to: to, at: 101 + Double(i))
+        }
+        #expect(keptSquad.hasTalkedLong)
+        let openBefore = keptSquad.openQuestion
+        #expect(openBefore?.text == "Should we ship now?")
+        keptSquad.goOn()
+        try keptSquad.say("Check the diff", from: "u-b", to: "Alice", at: 200)
+        var mailSeq = 0
+        let sent = keptSquad.send(at: 201) { mailSeq += 1; return "mail-\(mailSeq)" }
+        #expect(sent.contains { $0.agentUUID == "u-a" })
+        let aliceBefore = try #require(keptSquad.member("u-a"))
+        #expect(aliceBefore.mail != nil)
+
+        // Mismatched expected conversation fails
+        let badRebind = keptSquad.rebindConversation(agentUUID: "u-a", from: wrongConv, to: newConv)
+        #expect(!badRebind)
+        #expect(keptSquad.member("u-a")?.boundConversation == oldConv)
+
+        // Authorized rebind succeeds and preserves read cursor, mail, open question and talking counter
+        let goodRebind = keptSquad.rebindConversation(agentUUID: "u-a", from: oldConv, to: newConv)
+        #expect(goodRebind)
+        let aliceAfter = try #require(keptSquad.member("u-a"))
+        #expect(aliceAfter.boundConversation == newConv)
+        #expect(aliceAfter.kept?.conversation == newConv)
+        #expect(aliceAfter.read == aliceBefore.read)
+        #expect(aliceAfter.mail == aliceBefore.mail)
+        #expect(keptSquad.openQuestion == openBefore)
+
+        // Old conversation can no longer rebind again; departed member cannot rebind
+        let staleRebind = keptSquad.rebindConversation(agentUUID: "u-a", from: oldConv, to: wrongConv)
+        #expect(!staleRebind)
+        keptSquad.leave(agentUUID: "u-a")
+        let departedRebind = keptSquad.rebindConversation(agentUUID: "u-a", from: newConv, to: wrongConv)
+        #expect(!departedRebind)
+
+        // Classic squad seat binds on first handoff, then enforces exact conversation match on subsequent handoffs
+        var classic = Squad(shares: "Audit", seats: [(name: "Dev", role: "Writes", agentUUID: "c-1"), (name: "QA", role: "Tests", agentUUID: "c-2")])
+        #expect(classic.member("c-1")?.boundConversation == nil)
+        let classicFirst = classic.rebindConversation(agentUUID: "c-1", from: oldConv, to: newConv)
+        #expect(classicFirst)
+        #expect(classic.member("c-1")?.boundConversation == newConv)
+        let classicBad = classic.rebindConversation(agentUUID: "c-1", from: oldConv, to: wrongConv)
+        #expect(!classicBad)
+        let classicSecond = classic.rebindConversation(agentUUID: "c-1", from: newConv, to: wrongConv)
+        #expect(classicSecond)
+        #expect(classic.member("c-1")?.boundConversation == wrongConv)
+    }
+
+    @Test("AgentWake.rebind updates CLI and thread while clearing prior failure")
+    func wakeRebind() {
+        var wake = AgentWake(at: 1000, reason: "Check nightly build", agentUUID: "w-1", cli: .claude)
+        wake.failure = AgentWake.Failure(at: 990, why: "old error")
+        wake.rebind(to: .codex, thread: .session("33333333-3333-3333-3333-333333333333"))
+        #expect(wake.cli == .codex)
+        #expect(wake.callerThread == .session("33333333-3333-3333-3333-333333333333"))
+        #expect(wake.failure == nil)
+        #expect(wake.reason == "Check nightly build")
+
+        wake.rebind(to: .claude, thread: nil)
+        #expect(wake.cli == .claude)
+        #expect(wake.callerThread == nil)
+    }
 }

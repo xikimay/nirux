@@ -184,6 +184,9 @@ struct SpaceDefaultsStore: Sendable {
             defaults.quotaContinuityMode = .off
             defaults.continueAtPlanLimit = false
             defaults.quotaContinuityDestinations = nil
+            defaults.quotaContinuityLead = false
+            defaults.quotaContinuityKept = false
+            defaults.quotaContinuitySquads = false
         }
         let readOnly: ReadOnlyReason
         if let version = top["schemaVersion"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),

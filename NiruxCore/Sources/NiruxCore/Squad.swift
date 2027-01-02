@@ -26,7 +26,7 @@ public struct Squad: Codable, Equatable, Sendable {
         public let workspaceID: String
 
         /// Older references without a conversation must be rejoined explicitly.
-        public let conversation: Conversation?
+        public fileprivate(set) var conversation: Conversation?
 
         public init(spaceID: String, workspaceID: String, conversation: Conversation) {
             self.spaceID = spaceID
@@ -41,11 +41,16 @@ public struct Squad: Codable, Equatable, Sendable {
         /// Its column's (`ColumnState.agentUUID`).
         public let agentUUID: String
         public let character: AgentCharacter
-        public let kept: Kept?
+        public fileprivate(set) var kept: Kept?
+        /// Bound conversation for a classic squad seat after an authorized handoff.
+        public fileprivate(set) var seatConversation: Conversation?
         fileprivate var needsIntroduction: Bool?
         public fileprivate(set) var read = 0
         public fileprivate(set) var mail: Mail?
         public fileprivate(set) var hasLeft = false
+
+        /// Current conversation identity bound to this member, if any.
+        public var boundConversation: Conversation? { kept?.conversation ?? seatConversation }
     }
 
     /// What is on its way to a member's prompt: the messages up to `upTo`.
@@ -143,6 +148,27 @@ public struct Squad: Codable, Equatable, Sendable {
         if let question = openQuestion, question.from == .member(members[index].name) { answeredElsewhere = question.number }
         members[index].hasLeft = true
         members[index].mail = nil
+    }
+
+    /// Rebinds a present member's conversation after an authorized quota handoff.
+    /// Strictly preserves read progress (`read`), pending mail (`mail`), introduction state,
+    /// open/dismissed questions, and the 20-message counter (`talkingSince`/`isPaused`).
+    @discardableResult
+    public mutating func rebindConversation(
+        agentUUID: String, from expected: Conversation?, to next: Conversation
+    ) -> Bool {
+        guard let index = members.firstIndex(where: { !$0.hasLeft && $0.agentUUID == agentUUID }) else { return false }
+        if var kept = members[index].kept {
+            guard let current = kept.conversation, current == expected else { return false }
+            kept.conversation = next
+            members[index].kept = kept
+            return true
+        }
+        if let current = members[index].seatConversation {
+            guard current == expected else { return false }
+        }
+        members[index].seatConversation = next
+        return true
     }
 
     public var present: [Member] { members.filter { !$0.hasLeft } }

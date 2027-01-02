@@ -242,7 +242,7 @@ extension NiruxShellView {
         claimedSessionIDs: inout ClaimedSessionIDs
     ) {
         let holdsWorker = workspace.cloudTask.map { $0.workerID == persistedColumn.agentUUID && persistedColumn.agentUUID != nil } == true
-        let held = transfers.holds(workspace.id) && transfers.records[workspace.id]?.worker == persistedColumn.agentUUID && persistedColumn.agentUUID != nil
+        let held = transfers.holds(workspace.id, worker: persistedColumn.agentUUID) && persistedColumn.agentUUID != nil
         switch holdsWorker || held ? .terminal : persistedColumn.resolvedType {
         case .webView:
             workspace.addColumn(webViewURL: persistedColumn.webViewURL ?? "about:blank", isIsolated: persistedColumn.isIsolatedBrowser == true)

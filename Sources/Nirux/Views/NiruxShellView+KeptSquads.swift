@@ -28,20 +28,30 @@ extension NiruxShellView {
 
     /// Keep a mismatched member and its mail until the user resumes the original conversation.
     func matchesSquadConversation(_ member: Squad.Member, column: ColumnState, foreground: ForegroundProcess?) -> Bool {
-        guard let kept = member.kept else { return true }
-        guard let expected = kept.conversation else { return false }
-        return expected == squadConversation(of: column, foreground: foreground)
+        if let kept = member.kept {
+            guard let expected = kept.conversation else { return false }
+            return expected == squadConversation(of: column, foreground: foreground)
+        }
+        if let expected = member.seatConversation {
+            return expected == squadConversation(of: column, foreground: foreground)
+        }
+        return true
     }
 
     func squadCaller(_ request: LeadChannel.Request, in owner: WorkspaceState) -> Bool {
         guard let member = owner.squad?.member(request.agentUUID), let target = squadRecipient(member, in: owner),
               target.workspace.id == request.workspaceID else { return false }
+        guard !cloudHolds(target.workspace), !workerIsReserved(target.workspace.id, worker: member.agentUUID) else { return false }
         let snapshot = ProcessSnapshot()
         let foreground = target.column.pty?.foregroundProcess(snapshot: snapshot)
         if let kept = member.kept {
-            guard !cloudHolds(target.workspace), target.column.deferredAgent == nil,
+            guard target.column.deferredAgent == nil,
                   matchesSquadConversation(member, column: target.column, foreground: foreground) else { return false }
             if let thread = request.callerThreadID { return kept.conversation?.matches(thread) == true }
+        } else if let seat = member.seatConversation {
+            guard target.column.deferredAgent == nil,
+                  matchesSquadConversation(member, column: target.column, foreground: foreground) else { return false }
+            if let thread = request.callerThreadID { return seat.matches(thread) }
         } else {
             guard foreground?.interactiveAgent == .agy else { return true }
             // The first call can precede SessionStart. Once known, the root must agree with this terminal.

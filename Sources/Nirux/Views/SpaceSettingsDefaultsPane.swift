@@ -50,6 +50,9 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let quotaDestinationsStack = NSStackView()
     let addQuotaDestinationButton = NSButton(title: "Add Destination…", target: nil, action: nil)
     private let quotaDestinationsHint = NSTextField(wrappingLabelWithString: "")
+    let quotaLeadSwitch = NSSwitch()
+    let quotaKeptSwitch = NSSwitch()
+    let quotaSquadsSwitch = NSSwitch()
     let manageSpacesSwitch = NSSwitch()
     let modelsSwitch = NSSwitch()
     let knowledgeSwitch = NSSwitch()
@@ -96,13 +99,16 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         fillPopups()
         reloadVariables()
         let writable = loaded.isWritable
-        for control in [agentPopup, claudePopup, codexPopup, agyPopup, budgetPopup, quotaModePopup, addQuotaDestinationButton, followUpSwitch, relaunchSwitch, manageSpacesSwitch, modelsSwitch, knowledgeSwitch, cloudSwitch, addButton, tableView]
+        for control in [agentPopup, claudePopup, codexPopup, agyPopup, budgetPopup, quotaModePopup, addQuotaDestinationButton, quotaLeadSwitch, quotaKeptSwitch, quotaSquadsSwitch, followUpSwitch, relaunchSwitch, manageSpacesSwitch, modelsSwitch, knowledgeSwitch, cloudSwitch, addButton, tableView]
             as [NSControl] {
             control.isEnabled = writable
         }
         followUpSwitch.state = loaded.defaults.followsUpPullRequests ? .on : .off
         relaunchSwitch.state = loaded.defaults.resumesWorkOnRelaunch ? .on : .off
         SettingsForm.select(loaded.defaults.effectiveQuotaContinuityMode.rawValue, in: quotaModePopup)
+        quotaLeadSwitch.state = loaded.defaults.allowsLeadQuotaContinuity ? .on : .off
+        quotaKeptSwitch.state = loaded.defaults.allowsKeptQuotaContinuity ? .on : .off
+        quotaSquadsSwitch.state = loaded.defaults.allowsSquadQuotaContinuity ? .on : .off
         reloadQuotaDestinations()
         manageSpacesSwitch.state = loaded.defaults.tasksCanManageSpaces(inSpace: spaceID) ? .on : .off
         modelsSwitch.state = loaded.defaults.splitsClaudeModels ? .on : .off
@@ -445,6 +451,27 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         if provider == .agy, model.isEmpty || group.isEmpty { return }
         let added = QuotaContinuityDestination(provider: provider, model: model.isEmpty ? nil : model, modelGroup: group.isEmpty ? nil : group)
         updateQuotaDestinations(current + [added])
+    }
+
+    @objc func quotaLeadChanged(_ sender: NSSwitch) {
+        var defaults = loaded.defaults
+        defaults.quotaContinuityLead = sender.state == .on ? true : nil
+        guard defaults != loaded.defaults else { return }
+        write(defaults)
+    }
+
+    @objc func quotaKeptChanged(_ sender: NSSwitch) {
+        var defaults = loaded.defaults
+        defaults.quotaContinuityKept = sender.state == .on ? true : nil
+        guard defaults != loaded.defaults else { return }
+        write(defaults)
+    }
+
+    @objc func quotaSquadsChanged(_ sender: NSSwitch) {
+        var defaults = loaded.defaults
+        defaults.quotaContinuitySquads = sender.state == .on ? true : nil
+        guard defaults != loaded.defaults else { return }
+        write(defaults)
     }
 
     @objc func followUpChanged(_ sender: NSSwitch) {
@@ -835,7 +862,20 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         quotaDestinationsHint.isSelectable = false
         quotaDestinationsHint.preferredMaxLayoutWidth = Self.contentWidth
 
-        let section = NSStackView(views: [header, modeRow, quotaDestinationsStack, addQuotaDestinationButton, quotaDestinationsHint])
+        let leadOptIn = switchRow(
+            quotaLeadSwitch, action: #selector(quotaLeadChanged(_:)), title: "Allow for Lead",
+            hint: "Separate consent: replaces this space’s Lead only when idle, preserving tasks, Mission questions and queues."
+        )
+        let keptOptIn = switchRow(
+            quotaKeptSwitch, action: #selector(quotaKeptChanged(_:)), title: "Allow for kept agents",
+            hint: "Separate consent: continues resident agents in place and revalidates personal wakes onto the new conversation."
+        )
+        let squadsOptIn = switchRow(
+            quotaSquadsSwitch, action: #selector(quotaSquadsChanged(_:)), title: "Allow for Squad seats",
+            hint: "Separate consent: rebinds the seat’s conversation, revokes old say access, and keeps read progress, questions and pending mail."
+        )
+
+        let section = NSStackView(views: [header, modeRow, quotaDestinationsStack, addQuotaDestinationButton, quotaDestinationsHint, leadOptIn, keptOptIn, squadsOptIn])
         section.orientation = .vertical
         section.alignment = .leading
         section.spacing = 6

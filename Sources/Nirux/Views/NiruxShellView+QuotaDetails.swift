@@ -36,13 +36,17 @@ extension NiruxShellView {
 
     func quotaDiagnostic(_ task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> String? {
         if transfers.unreadable { return QuotaDecision.journal.reason }
-        let record = transfers.records[task.id]
+        let seatWorker = task.squad != nil && !task.isThreadOnly ? task.columns[safe: task.focusedIndex]?.agentUUID : nil
+        let record = transfers.record(forTask: task.id, worker: seatWorker)
         if let record, record.phase.holdsMail { return record.diagnostic }
-        if let wait = transfers.waits[task.id] {
+        if let wait = transfers.wait(forTask: task.id, worker: seatWorker) {
             let clock = wait.nextCheckAt.map { "Next check " + ClaudeUsageLimits.clockText($0, now: now, calendar: .current) }
             return [wait.diagnostic, clock].compactMap { $0 }.joined(separator: " · ")
         }
-        if let column = taskWorker(task, snapshot: snapshot),
+        let targetColumn: ColumnState? = if task.isLead { task.leadTerminal }
+            else if task.squad != nil, !task.isThreadOnly { task.columns[safe: task.focusedIndex] ?? task.columns.first }
+            else { taskWorker(task, snapshot: snapshot) }
+        if let column = targetColumn,
            let evaluated = evaluateQuotaDecision(of: task, column: column, moment: Self.handoffMoment(of: column, snapshot: snapshot), snapshot: snapshot, now: now) {
             let signal = planStandings.first { $0.agent == evaluated.sourceAgent }
             let skipped = evaluated.result.skipped.isEmpty ? nil : "Skipped: " + evaluated.result.skipped.map {
@@ -87,7 +91,8 @@ extension NiruxShellView {
     func showQuotaDetails(_ task: WorkspaceState) {
         let snapshot = ProcessSnapshot()
         let now = Date().timeIntervalSince1970
-        let record = transfers.records[task.id]
+        let seatWorker = task.squad != nil && !task.isThreadOnly ? task.columns[safe: task.focusedIndex]?.agentUUID : nil
+        let record = transfers.record(forTask: task.id, worker: seatWorker)
         if record?.phase.holdsMail != true, let (handoff, column, moment) = quotaHandoff(of: task, snapshot: snapshot),
            case .atRest = moment, transferHold(task, column: column, snapshot: snapshot) == nil,
            let worker = column.agentUUID, let front = column.pty?.foregroundProcess(snapshot: snapshot) {
