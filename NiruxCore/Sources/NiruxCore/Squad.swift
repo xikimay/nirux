@@ -263,23 +263,47 @@ public struct Squad: Codable, Equatable, Sendable {
 
     /// Who `text` names first: "@Critic …", "@everyone …".
     public func addressee(of text: String) -> Party? {
-        // The longest name first: "@Critic 2" isn't "@Critic".
-        (present.map { Party.member($0.name) } + [.everyone]).sorted { name($0).count > name($1).count }.first { party in
+        // A departed longer name must still shadow a shorter one in an unsent draft.
+        (members.map { Party.member($0.name) } + [.everyone]).sorted { name($0).count > name($1).count }.first { party in
             text.range(of: "@" + name(party), options: [.caseInsensitive, .diacriticInsensitive, .anchored]).map {
                 $0.upperBound == text.endIndex || !(text[$0.upperBound].isLetter || text[$0.upperBound].isNumber)
             } == true
         }
     }
 
-    /// The user's words: to who they name first, else to the `asker` they answer, else to `listener`.
-    /// False when there are none.
-    @discardableResult
-    public mutating func sayAsUser(_ text: String, answering asker: Party? = nil, at: TimeInterval) -> Bool {
+    public enum DraftTarget: Equatable, Sendable {
+        case everyone
+        case member(name: String, agentUUID: String, kept: Kept?, question: Int?)
+        case unavailable(String)
+    }
+
+    /// The shared composer's destination, including the question an unaddressed draft would answer.
+    public func draftTarget(for text: String) -> DraftTarget {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicit = addressee(of: text)
+        if explicit == nil, text.hasPrefix("@") {
+            return .unavailable(String(text.prefix { !$0.isWhitespace }))
+        }
+        guard case .member(let name) = explicit ?? listener else { return .everyone }
+        guard let member = member(named: name), !member.hasLeft else { return .unavailable("@\(name)") }
+        return .member(name: name, agentUUID: member.agentUUID, kept: member.kept, question: explicit == nil ? openQuestion?.number : nil)
+    }
+
+    /// The user's words: to who they name first, else to the `asker` they answer, else to `listener`.
+    /// An empty message or a changed destination leaves the thread untouched.
+    @discardableResult
+    public mutating func sayAsUser(_ text: String, answering asker: Party? = nil, expecting target: DraftTarget? = nil, at: TimeInterval) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let target {
+            guard asker == nil, draftTarget(for: text) == target else { return false }
+            if case .unavailable = target { return false }
+        }
         let named = addressee(of: text)
+        let recipient = named ?? asker ?? listener
+        if case .member(let name) = recipient, member(named: name)?.hasLeft != false { return false }
         let words = named.map { String(text.dropFirst(name($0).count + 1)).trimmingCharacters(in: CharacterSet(charactersIn: ",: ")) } ?? text
         guard !words.isEmpty else { return false }
-        add(words, from: .user, to: named ?? asker ?? listener, isYesNo: false, at: at)
+        add(words, from: .user, to: recipient, isYesNo: false, at: at)
         goOn()
         return true
     }

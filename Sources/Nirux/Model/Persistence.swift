@@ -935,6 +935,7 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.squad`. One this build can't read is dropped,
     /// never the workspace.
     var squad: Squad?
+    var squadPosition: SquadPosition?
     /// See `WorkspaceState.wordsToGive`. Those this build can't read are dropped, never the workspace.
     var wordsToGive: [LeadWords]?
 
@@ -996,6 +997,7 @@ struct PersistedWorkspace: Codable {
         cloudJournal: CloudJournal? = nil,
         cloudAside: CloudAside? = nil,
         squad: Squad? = nil,
+        squadPosition: SquadPosition? = nil,
         wordsToGive: [LeadWords]? = nil
     ) {
         self.id = id
@@ -1055,6 +1057,7 @@ struct PersistedWorkspace: Codable {
         self.cloudJournal = cloudJournal
         self.cloudAside = cloudAside
         self.squad = squad
+        self.squadPosition = squadPosition
         self.wordsToGive = wordsToGive
     }
 
@@ -1066,7 +1069,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt, sessionPulls
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, quotaPreference, cloudTask, cloudJournal, cloudAside, squad, wordsToGive
+        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, quotaPreference, cloudTask, cloudJournal, cloudAside, squad, squadPosition, wordsToGive
     }
 
     init(from decoder: Decoder) throws {
@@ -1136,6 +1139,7 @@ struct PersistedWorkspace: Codable {
         effort = try? container.decodeIfPresent(AgentEffort.self, forKey: .effort)
         quotaPreference = try? container.decodeIfPresent(TaskQuotaPreference.self, forKey: .quotaPreference)
         squad = try? container.decodeIfPresent(Squad.self, forKey: .squad)
+        squadPosition = try? container.decodeIfPresent(SquadPosition.self, forKey: .squadPosition)
         wordsToGive = try? container.decodeIfPresent([LeadWords].self, forKey: .wordsToGive)
     }
 
@@ -1200,6 +1204,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
         try container.encodeIfPresent(cloudAside, forKey: .cloudAside)
         try container.encodeIfPresent(squad, forKey: .squad)
+        try container.encodeIfPresent(squadPosition, forKey: .squadPosition)
         try container.encodeIfPresent(wordsToGive, forKey: .wordsToGive)
     }
 }

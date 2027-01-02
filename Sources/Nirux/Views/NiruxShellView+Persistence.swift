@@ -210,7 +210,9 @@ extension NiruxShellView {
         workspace.focusedIndex = min(persistedWS.focusedColumnIndex, max(workspace.columns.count - 1, 0))
         workspace.squad = persistedWS.squad
         workspace.wordsToGive = persistedWS.wordsToGive ?? []
-        workspace.isThreadFocused = workspace.squad != nil
+        if let squad = workspace.squad {
+            workspace.squadPosition = persistedWS.squadPosition ?? SquadPosition(readThrough: squad.messages.last?.number ?? 0, threadSelected: true)
+        }
         wireWorkspace(workspace)
         sendSquadMailAgain(in: workspace)
         return workspace
@@ -570,6 +572,7 @@ extension NiruxShellView {
             cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal,
             cloudAside: workspace.cloudAside.isEmpty ? nil : workspace.cloudAside,
             squad: workspace.squad,
+            squadPosition: workspace.squad == nil ? nil : workspace.squadPosition,
             wordsToGive: workspace.wordsToGive.isEmpty ? nil : workspace.wordsToGive)
     }
 

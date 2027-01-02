@@ -479,6 +479,8 @@ final class NiruxShellView: NSView {
     /// whose arrival waits for it to go.
     var undoGeneration: Int?
     var arrivalAfterUndo: String?
+    var squadArrivals: [String] = []
+    var squadBannerID: String?
     /// Text the Lead's closes left, until the user puts its banner away, and
     /// `bannerGeneration` when that one came.
     var leftTexts: [(task: String, unsent: [UnsentText])] = []
@@ -607,6 +609,7 @@ final class NiruxShellView: NSView {
             }
             refreshPinnedTaskThread()
         }
+        wireSquadNavigation()
         sidebar.onWorkspaceClicked = { [weak self] index in
             guard let self else { return }
             self.switchToWorkspace(index)

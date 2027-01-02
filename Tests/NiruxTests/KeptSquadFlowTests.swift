@@ -381,6 +381,39 @@ final class KeptSquadFlowTests: XCTestCase {
         }
     }
 
+    func testAFoldedMemberKeepsPrivateWakeAttentionUntilRevealed() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, lead = try harness.makeLead()
+            let robin = try resident("Robin", .agy, in: lead.space, harness)
+            let cedar = try resident("Cedar", .agy, in: lead.space, harness)
+            let owner = try harness.pausedSquad("Atlas", members: [robin.task, cedar.task])
+            shell.sideEffects.appIsActive = { true }
+            shell.isSidebarExpanded = true
+            shell.openSquadDestination(owner.id)
+            let news = AgentLast(at: Date().timeIntervalSince1970, state: .unread, words: "Private report")
+            robin.task.last = news
+            shell.sidebar.onFoldSquad?(owner.id)
+            owner.thread?.onOpen(robin.uuid)
+            shell.updateSidebar()
+            XCTAssertIdentical(shell.activeWorkspace, robin.task)
+            XCTAssertEqual(robin.task.last, news)
+            let summary = try XCTUnwrap(shell.sidebar.squads.foldedSelection?.squad)
+            XCTAssertFalse(summary.members.contains(where: \.needsReconnect))
+            XCTAssertEqual(summary.needsAttention, 1)
+            XCTAssertFalse(summary.detail.contains("Private report"))
+            shell.sidebar.onFoldSquad?(owner.id)
+            XCTAssertEqual(robin.task.last?.state, .read)
+            XCTAssertEqual(shell.sidebar.squads.groups.first?.squad?.needsAttention, 0)
+            XCTAssertEqual(shell.sidebar.squads.groups.first { $0.id == robin.task.id }?.last?.words, news.words)
+            // Change membership before the next sidebar pass, while its last frame is folded.
+            shell.sidebar.onFoldSquad?(owner.id)
+            robin.task.last = news
+            shell.removeKeptAgent(robin.uuid, from: owner)
+            XCTAssertEqual(robin.task.last?.state, .read)
+            XCTAssertNil(shell.sidebar.squads.parent[robin.task.id])
+        }
+    }
+
     func testOnlyTheJoinedConversationCanSpeakAndReceiveItsPendingMail() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell, lead = try harness.makeLead()
@@ -408,8 +441,33 @@ final class KeptSquadFlowTests: XCTestCase {
                 shell.saveState()
                 shell.updateSidebar()
             }
+            shell.sidebarFold.choose(true)
+            shell.sidebar.isExpanded = true
+            shell.sidebar.animates = false
+            shell.relayout(animated: false)
+            shell.updateSidebar()
+            let header = try XCTUnwrap(b.column.terminalHeader)
+            @MainActor func checkConnection(_ connected: Bool) throws {
+                let row = try XCTUnwrap(shell.sidebar.squads.groups.first { $0.id == b.task.id })
+                XCTAssertEqual(row.squadMember?.needsReconnect, !connected)
+                XCTAssertEqual(b.column.squadReturn?.needsReconnect, !connected)
+                XCTAssertEqual(header.title, connected ? "Private · Two" : "Private · Reconnect needed")
+                XCTAssertEqual(header.titleLabel.accessibilityHelp()?.contains("Resume Two") == true, !connected)
+                XCTAssertFalse(header.context.contains(other) || header.context.contains(b.uuid))
+                if !connected {
+                    XCTAssertTrue(header.titleToolTip?.contains("Resume Two") == true)
+                    XCTAssertFalse(header.titleToolTip?.contains(other) == true)
+                    XCTAssertFalse(header.titleToolTip?.contains(b.uuid) == true)
+                }
+                XCTAssertTrue(header.leadingButtons.first?.accessibilityLabel()?.contains("Back to") == true)
+            }
+            try checkConnection(true)
+            try harness.captureSquad(header, "connected")
             XCTAssertTrue(try b.say("Question?", to: "user", harness))
             switchTo(other)
+            try checkConnection(false)
+            try harness.captureSquad(header, "switched")
+            try harness.captureSquad(shell.sidebar, "switched-row")
             try b.column.takeTurn([.stop])
             shell.typeMissionMessages()
             XCTAssertNil(b.server.listing.squadRole)
@@ -424,6 +482,8 @@ final class KeptSquadFlowTests: XCTestCase {
             XCTAssertTrue(shell.pendingLeadNotices.contains { $0.id == mail.id })
             XCTAssertFalse(b.prompt.typed.contains("For the original"))
             switchTo(b.uuid)
+            try checkConnection(true)
+            XCTAssertIdentical(b.column.terminalHeader, header)
             let stale = try harness.callResidentMCPTool(SquadTools.say, ["text": "Other", "to": "everyone"],
                                                          from: b.task, agentUUID: b.uuid, thread: other, by: .claude)
             XCTAssertTrue(stale.isError)

@@ -60,6 +60,9 @@ final class SidebarView: NSView {
     var onShowStartup: ((Int, Int) -> Void)?
     var onContextOffer: ((Int, Int, ContextOffer.Choice) -> Void)?
     var onBudgetChoice: ((String, BudgetChoice) -> Void)?
+    var presentOfferMenu: (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
     /// Undo clicked on a fact just kept: workspace and brick.
     var onUndoKept: ((String, String) -> Void)?
     /// Undo clicked on a yes to a merge, by its answer.
@@ -217,7 +220,15 @@ final class SidebarView: NSView {
     lazy var taskPreview = SidebarTaskPreview(sidebar: self)
     /// Called synchronously while the preview is still attached to its window.
     var onOpenTaskThread: ((_ workspaceID: String, _ card: TaskPreviewCard) -> Void)?
-    var lastInfos: [WorkspaceInfo] = []
+    var lastInfos: [WorkspaceInfo] = [] {
+        didSet { squads = SidebarSquadListing(lastInfos) }
+    }
+    private(set) var squads = SidebarSquadListing([])
+    var squadSelection: Set<String> = []
+    var onOpenSquad: ((String, String?) -> Void)?
+    var onFoldSquad: ((String) -> Void)?
+    var onFormSquad: (([String]) -> Void)?
+    var onProposeMember: ((String, String) -> Void)?
     /// The space's day plan while it is on (SidebarView+Plan).
     var plan: Plan? {
         didSet { if plan == nil { finishComposing() } }
@@ -599,6 +610,8 @@ final class SidebarView: NSView {
         }
         lastProfiles = profiles
         lastInfos = workspaces
+        if spaceChanged { squadSelection.removeAll() }
+        squadSelection.formIntersection(squads.residents.map(\.id))
         if spacesChanged { header.show(profiles.first(where: \.isActive), waiting: spacesWaitingElsewhere) }
         // Another task on screen gives the list back to its own feature.
         if let featureFold, featureFold.onScreen != onScreenTaskID { self.featureFold = nil }
@@ -760,6 +773,7 @@ final class SidebarView: NSView {
         var hasher = Hasher()
         hasher.combine(lastProfiles)
         hasher.combine(lastInfos)
+        hasher.combine(squadSelection)
         hasher.combine(isExpanded)
         hasher.combine(isInactiveSectionCollapsed)
         hasher.combine(onboardingChecklist)
@@ -841,12 +855,12 @@ final class SidebarView: NSView {
 
     /// The tasks kept as agents, under the Lead.
     var residentInfos: [WorkspaceInfo] {
-        displayedWorkspaceInfos.filter { !$0.isInactive && $0.isResident }
+        squads.residents
     }
 
     /// The rows of Tasks, the pinned ones aside.
     var activeTaskInfos: [WorkspaceInfo] {
-        displayedWorkspaceInfos.filter { !$0.isInactive && !$0.isPinned }
+        displayedWorkspaceInfos.filter { !$0.isInactive && !$0.isPinned && $0.squad == nil }
     }
 
     // MARK: - Click handling
@@ -877,6 +891,11 @@ final class SidebarView: NSView {
             // Workspace rows don't click on mouseDown: run the drag
             // tracking loop, which decides between click and reorder.
             if case .workspace(let workspaceIndex) = area.region {
+                if event.modifierFlags.contains(.command), let row = squads.residents.first(where: { $0.index == workspaceIndex }) {
+                    lastRowPress = nil
+                    toggleSquadSelection(row.id)
+                    return
+                }
                 if event.clickCount == 2 {
                     onWorkspaceClicked?(workspaceIndex)
                     onWorkspaceAction?(.rename, workspaceIndex)
@@ -1165,6 +1184,7 @@ final class SidebarView: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
+        if let workspace, columnIndex == nil { addSquadActions(to: menu, row: workspace) }
         if let waiting = workspace?.waitingTask {
             menu.addClosureItem(title: "Start Now") { act(.startWaitingTask) }.isEnabled = waiting != .starting
             // Never kept before it starts: only a refusal comes.
