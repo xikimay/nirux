@@ -10,6 +10,8 @@ struct SidebarWorkspaceDrag {
     let groupRowFrames: [NSRect] // rows in the same active/inactive group, top → bottom
     let position: Int            // dragged card's position within groupRowFrames
     let startPoint: NSPoint
+    var proposesMembership = false
+    var squadTarget: String?
     var isDragging = false       // movement exceeded the click threshold
     var currentSlot: Int?        // insertion slot (0...group count)
 }
@@ -71,6 +73,10 @@ extension SidebarView {
         // The pinned rows stay on top, a Mission child under its parent, a
         // task under Finished at the end: a press on one is a click. A card
         // drags among the cards with no parent.
+        if !squads.owners.isEmpty, let row = squads.residents.first(where: { $0.index == workspaceIndex }) {
+            return SidebarWorkspaceDrag(workspaceID: row.id, title: row.title, rowFrame: rowFrame, groupRowFrames: [],
+                                        position: 0, startPoint: startPoint, proposesMembership: true)
+        }
         guard let dragged = lastInfos.first(where: { $0.index == workspaceIndex }), !dragged.isPinned, !dragged.isNested,
               !listedApart.contains(dragged.id)
         else { return nil }
@@ -115,6 +121,18 @@ extension SidebarView {
     private func dragMoved(_ event: NSEvent, drag: inout SidebarWorkspaceDrag) {
         let (start, frame, title) = (drag.startPoint, drag.rowFrame, drag.title)
         guard let y = dragPointerY(event, start: start, isDragging: &drag.isDragging, frame: frame, title: title) else { return }
+        if drag.proposesMembership {
+            let point = contentDocumentView.convert(event.locationInWindow, from: nil)
+            drag.squadTarget = squadDropTarget(at: point)
+            let frame = builtRows().first { $0.id == drag.squadTarget }?.frame
+            dragInsertionView?.isHidden = frame == nil
+            if let frame {
+                dragInsertionView?.frame = frame
+                dragInsertionView?.layer?.cornerRadius = Theme.Radius.card
+                dragInsertionView?.layer?.backgroundColor = Self.accentColor.withAlphaComponent(0.18).cgColor
+            }
+            return
+        }
         let slot = SidebarDragMath.insertionSlot(forY: y, rowMidYs: drag.groupRowFrames.map(\.midY))
         drag.currentSlot = slot
         updateInsertionIndicator(slot: slot, drag: drag)
@@ -142,7 +160,7 @@ extension SidebarView {
     }
 
     /// The tasks listed apart from those that drag among the cards: in a feature of the day plan, or under Finished.
-    var listedApart: Set<String> { inFeatureIDs.union(finishedIDs) }
+    var listedApart: Set<String> { inFeatureIDs.union(finishedIDs).union(squads.owners) }
 
     /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, those listed apart included.
     func storePosition(_ target: Int, draggedID: String) -> Int {
@@ -154,6 +172,11 @@ extension SidebarView {
         return tasks.firstIndex { $0.id == dragging[target].id } ?? target
     }
 
+    private func squadDropTarget(at point: NSPoint) -> String? {
+        guard visibleList.contains(point), let id = builtRows().first(where: { $0.frame.contains(point) })?.id else { return nil }
+        return squads.owners.contains(id) ? id : squads.parent[id]
+    }
+
     /// mouseUp: resolve the workspace by ID against the freshest data
     /// (`finishWorkspaceDrag` just applied any deferred update) — store
     /// indices captured at mouseDown may have shifted. A gesture that
@@ -163,6 +186,12 @@ extension SidebarView {
         guard let currentIndex = lastInfos.first(where: { $0.id == drag.workspaceID })?.index else { return }
         // A reorder is no first click of a double-click.
         if drag.isDragging { lastRowPress = nil }
+        if drag.isDragging && drag.proposesMembership {
+            if let owner = drag.squadTarget, squads.owners.contains(owner), squads.residents.contains(where: { $0.id == drag.workspaceID }) {
+                onProposeMember?(drag.workspaceID, owner)
+            }
+            return
+        }
         if drag.isDragging,
            let slot = drag.currentSlot,
            let target = SidebarDragMath.targetPosition(slot: slot, draggedPosition: drag.position) {
@@ -191,6 +220,8 @@ extension SidebarView {
     /// A click on a row: the workspace, on its `clickedColumn` when another
     /// row was selected (its chips only show once it is).
     func clickRow(_ workspaceIndex: Int) {
+        if let row = lastInfos.first(where: { $0.index == workspaceIndex }), openSquadRow(row.id) { return }
+        clearSquadSelection()
         if let info = lastInfos.first(where: { $0.index == workspaceIndex }), !info.isActive,
            let column = info.clickedColumn {
             onColumnClicked?(workspaceIndex, column)

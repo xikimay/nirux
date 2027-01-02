@@ -16,7 +16,7 @@ The space's name stays at the top while the rows scroll: a click lists the space
 | `Checks failed · #39` (red) | the checks of its [pull request](pull-requests.md) failed, and no agent is working |
 | `Paused` | its agent hasn't resumed since Nirux started |
 | `Blocked · waits for #212` | the blocker noted in the workspace's context |
-| `Over budget` | the task spent its space's week budget |
+| **Budget** or `Over budget` | the task spent its space's week budget |
 | `Waits for its checks · #39`, `Waits for Nightly` | its agent ended its turn, and Nirux wakes it when its checks, or that GitHub Actions run, end |
 | `Ready to merge · #39`, `Checks running · #39` | the state of its pull request |
 | `Done · fix pushed, CI green` | where the last Claude Code turn left the task, in about 20 characters, with **Show a one-line status per task** on (Settings › Notifications) |
@@ -24,6 +24,8 @@ The space's name stays at the top while the rows scroll: a click lists the space
 A sentence with no room for all its words ends after a whole word, then `…`: point at it to read the rest. What stops a task (it waits for you, an error, a blocker) takes up to three lines first. Point at a title for the rest: the goal, the branch, the next step, the last status.
 
 The row of the workspace on screen says it all: its whole title and sentence, its goal, its columns when it has several, its changes, its pull request's links and its product task, its steps, its next step and its branch.
+
+An amber **Budget** menu beside a task’s title shows its usage, limit and choices. Press Return or Space on the button to open it. **Fresh start** is available only while the agents are at rest. If another decision needs your attention, the row can combine the choices under **Choose…**.
 
 At the right of the sentence is the one button for what stays stopped until you choose: **Resume** after an API error, **Interrupt** for a silent turn, **Type it now** for a message that waits, **Review** on the Lead's row. When there are several choices, or a long one, it reads **Choose…** and opens them as a menu, each with why it is offered: past the space's budget, what the task used, the limit, and what **Continue** and **Fresh start** do. What can wait shows as a blue link there while the pointer is over the row: **See check**, **Clean up**, **Resume**, **See changes**. A row that waits for you has its answers under the request instead.
 

@@ -27,6 +27,10 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testPromoteToAgentMenuItems": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
             "testWakeMenuItems": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
             "testAgentMenuItems": [SidebarView.renameAgentTitle, SidebarView.closeAgentTitle],
+            "testSquadMenuItems": [
+                "Select for Squad", "Deselect for Squad", "New Squad with This Agent…", "New Squad with 2 Agents…",
+                "Add to Squad", "Open Shared Thread", "Collapse Squad", "Expand Squad", "Back to Shared Thread"
+            ],
             "testWhatItKnowsMenuItem": [NiruxShellView.whatItKnowsTitle],
             "testKeepAnEyeMenuItems": [NiruxShellView.keepAnEyeTitle, NiruxShellView.stopKeepingAnEyeTitle],
             "testNewSubtaskMenuItem": [SidebarView.newSubtaskTitle],
@@ -110,7 +114,12 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.workspaces[keptIndex].watch = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "new quotes", every: .morning)
             shell.updateSidebar()
             let watching = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
-            let titles = (menus + [leadMenu, promotable, kept, waking, watching]).flatMap(\.items)
+            let squad = try squadRows(harness)
+            var squadMenus = try [squad.menu(squad.first), squad.menu(squad.owner), squad.menu(squad.member)]
+            shell.sidebar.toggleSquadSelection(squad.first.id)
+            shell.sidebar.onFoldSquad?(squad.owner.id)
+            squadMenus += try [squad.menu(squad.first), squad.menu(squad.second), squad.menu(squad.owner)]
+            let titles = (menus + [leadMenu, promotable, kept, waking, watching] + squadMenus).flatMap(\.items)
                 .filter { !$0.isSeparatorItem && !spaces.contains(ObjectIdentifier($0)) }.map(\.title)
             Self.menuCoverage.checkEveryItemIsCovered(
                 offered: Array(Set(titles)), testNames: UIFlowCoverage.testNames(of: Self.self)
@@ -128,6 +137,74 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             // The folder is gone: Clean Up comes up among the state actions,
             // and it is no task to start a sub-task of.
             XCTAssertEqual(menus[2].items.prefix(6).map(\.title), ["Review Branch", "Session Pull Requests…", "Clean Up Worktree…", "", NiruxShellView.promoteToAgentTitle, "Organize"])
+        }
+    }
+
+    private struct SquadRows {
+        let sidebar: SidebarView
+        let owner: WorkspaceState
+        let member: WorkspaceState
+        let first: WorkspaceState
+        let second: WorkspaceState
+
+        @MainActor func menu(_ row: WorkspaceState) throws -> NSMenu {
+            let index = try XCTUnwrap(sidebar.currentIndex(ofWorkspace: row.id))
+            return sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: nil)
+        }
+    }
+
+    private func squadRows(_ harness: UIFlowHarness) throws -> SquadRows {
+        let shell = harness.shell, space = shell.activeProfileID
+        let member = try harness.deferredSquadAgent("Pine", space: space)
+        let partner = try harness.deferredSquadAgent("Reed", space: space)
+        let owner = try harness.pausedSquad("Trails", members: [member, partner])
+        let first = try harness.deferredSquadAgent("Hill", space: space)
+        let second = try harness.deferredSquadAgent("Lake", space: space)
+        return SquadRows(sidebar: shell.sidebar, owner: owner, member: member, first: first, second: second)
+    }
+
+    func testSquadMenuItems() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, rows = try squadRows(harness)
+            let launches = harness.restoredAgentLaunches
+            harness.perform(["New Squad with This Agent…"], in: try rows.menu(rows.first))
+            let single = try XCTUnwrap(harness.window.attachedSheet as? NewSquadSheet)
+            XCTAssertEqual(single.rows.compactMap { $0.candidate?.kept.workspaceID }, [rows.first.id])
+            XCTAssertEqual(single.rows.count, 2)
+            single.cancelOperation(nil)
+            harness.waitUntil("single proposal closed") { harness.window.attachedSheet == nil }
+
+            harness.perform(["Select for Squad"], in: try rows.menu(rows.first))
+            XCTAssertEqual(rows.sidebar.squadSelection, [rows.first.id])
+            harness.perform(["New Squad with 2 Agents…"], in: try rows.menu(rows.second))
+            let pair = try XCTUnwrap(harness.window.attachedSheet as? NewSquadSheet)
+            XCTAssertEqual(Set(pair.rows.compactMap { $0.candidate?.kept.workspaceID }), [rows.first.id, rows.second.id])
+            pair.cancelOperation(nil)
+            harness.waitUntil("pair proposal closed") { harness.window.attachedSheet == nil }
+            harness.perform(["Deselect for Squad"], in: try rows.menu(rows.first))
+            XCTAssertTrue(rows.sidebar.squadSelection.isEmpty)
+
+            harness.perform(["Add to Squad", "Trails…"], in: try rows.menu(rows.first))
+            let invitation = try XCTUnwrap(harness.window.attachedSheet as? SquadAgentSheet)
+            XCTAssertEqual(invitation.row.candidate?.kept.workspaceID, rows.first.id)
+            invitation.cancelOperation(nil)
+            harness.waitUntil("invitation closed") { harness.window.attachedSheet == nil }
+            XCTAssertEqual(rows.owner.squad?.present.count, 2)
+            XCTAssertEqual(harness.restoredAgentLaunches, launches)
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+
+            harness.perform(["Collapse Squad"], in: try rows.menu(rows.owner))
+            XCTAssertTrue(rows.owner.squadPosition.folded)
+            harness.perform(["Open Shared Thread"], in: try rows.menu(rows.owner))
+            XCTAssertIdentical(shell.activeWorkspace, rows.owner)
+            XCTAssertTrue(rows.owner.isThreadFocused)
+            harness.perform(["Expand Squad"], in: try rows.menu(rows.owner))
+            XCTAssertFalse(rows.owner.squadPosition.folded)
+            shell.openWorkspace(id: rows.member.id)
+            XCTAssertIdentical(shell.activeWorkspace, rows.member)
+            harness.perform(["Back to Shared Thread"], in: try rows.menu(rows.member))
+            XCTAssertIdentical(shell.activeWorkspace, rows.owner)
+            XCTAssertTrue(rows.owner.isThreadFocused)
         }
     }
 

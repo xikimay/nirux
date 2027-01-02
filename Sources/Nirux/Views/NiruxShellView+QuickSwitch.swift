@@ -145,6 +145,15 @@ extension NiruxShellView {
     /// which stays folded (#50).
     func openWorkspace(id: String) {
         guard let index = workspaces.firstIndex(where: { $0.id == id && !$0.isClosing }) else { return }
+        let task = workspaces[index]
+        if task.squad != nil && !task.isInactive { return openSquadDestination(id) }
+        if task.isResident {
+            for column in task.columns {
+                if let uuid = column.agentUUID, let owner = squadOwner(of: task, agentUUID: uuid) {
+                    return openSquadDestination(owner.id, member: uuid)
+                }
+            }
+        }
         switchToWorkspace(index)
     }
 

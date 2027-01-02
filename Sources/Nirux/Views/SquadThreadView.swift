@@ -21,14 +21,19 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     var onOpen: (_ agentUUID: String) -> Void = { _ in }
     /// False keeps the text in the field.
     /// The user's words, and whose question a button of the thread answers.
-    var onSay: (String, Squad.Party?) -> Bool = { _, _ in true }
+    var onSay: (String, Squad.Party?, Squad.DraftTarget?) -> Bool = { _, _, _ in false }
     var onGoOn: () -> Void = {}
     var onPause: () -> Void = {}
     var onFocus: () -> Void = {}
     var onAddAgent: (_ existing: Bool) -> Void = { _ in }
     var onRemove: (_ agentUUID: String) -> Void = { _ in }
 
-    var squad: Squad { didSet { show() } }
+    var squad: Squad {
+        didSet {
+            updateAudience()
+            show()
+        }
+    }
     /// The columns whose agent works.
     var missing: [String] = [] { didSet { show() } }
     var working: Set<String> = [] { didSet { show() } }
@@ -84,6 +89,8 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     private let scroll = NSScrollView()
     private let document = Document()
     private let box = NSView()
+    private let audience = NSTextField(wrappingLabelWithString: "")
+    private var draft: (text: String, target: Squad.DraftTarget)?
     private let pause = ColumnHeaderButton(symbol: "pause", toolTip: "Pause: what they say waits")
     private var shown: Shown?
     private var rows: [Row] = []
@@ -103,6 +110,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         showEdge()
         header.icon = .symbol("bubble.left.and.bubble.right")
         header.title = squad.shares
+        header.context = "Shared thread"
         header.menuProvider = { [weak self] in
             let menu = NSMenu()
             guard let squad = self?.squad else { return menu }
@@ -136,7 +144,11 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         field.action = #selector(send)
         field.onFocus = { [weak self] in self?.onFocus() }
         box.addSubview(field)
-        [scroll, box, faces, header].forEach(addSubview)
+        audience.font = Theme.Font.caption
+        audience.textColor = Theme.Color.textSecondary
+        field.setAccessibilityLabel("Shared message")
+        updateAudience()
+        [scroll, audience, box, faces, header].forEach(addSubview)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Thread of \(squad.shares)")
@@ -174,7 +186,53 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         return true
     }
 
+    private func recipient(for text: String) -> Squad.DraftTarget {
+        let live = squad.draftTarget(for: text)
+        guard !text.isEmpty, let draft, draft.target != live else { return live }
+        // Editing the message body doesn't confirm a change of recipient.
+        if draft.text != text, text.hasPrefix("@") {
+            if let old = squad.addressee(of: draft.text), old == squad.addressee(of: text),
+               case .unavailable = draft.target { return draft.target }
+            return live
+        }
+        switch draft.target {
+        case .unavailable: return draft.target
+        case .member(let name, _, _, _): return .unavailable("@\(name)")
+        case .everyone: return .unavailable("")
+        }
+    }
+
+    @discardableResult
+    private func updateAudience() -> Squad.DraftTarget {
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = recipient(for: text)
+        draft = text.isEmpty ? nil : (text, target)
+        let message: String
+        let color: NSColor
+        switch target {
+        case .unavailable(let name):
+            let issue = name.isEmpty ? "Recipient changed." : "Can’t send to \(name.prefix(48))."
+            message = "\(issue) Choose @name or @everyone. Everyone can read this."
+            color = Theme.SidebarColor.waiting
+        case .everyone:
+            message = "To everyone · Everyone can read this. @name wakes only that agent."
+            color = Theme.Color.textSecondary
+        case let .member(name, _, _, question):
+            let action = question == nil ? "To \(name)" : "Answering \(name)"
+            message = "\(action) · Everyone can read this. Only \(name) wakes."
+            color = Theme.Color.textSecondary
+        }
+        if audience.stringValue != message {
+            audience.stringValue = message
+            audience.textColor = color
+            field.setAccessibilityHelp(message)
+            needsLayout = true
+        }
+        return target
+    }
+
     func controlTextDidChange(_ notification: Notification) {
+        updateAudience()
         needsLayout = true
         // The names, once the key that asked for them is over.
         if field.stringValue == "@" { DispatchQueue.main.async { [weak self] in self?.showNames() } }
@@ -185,8 +243,9 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         let menu = NSMenu()
         for (name, role) in squad.present.map({ ($0.name, $0.role) }) + [("everyone", "")] {
             let item = menu.addClosureItem(title: name) { [weak self] in
-                guard let field = self?.field else { return }
-                field.stringValue = "@\(name) "
+                guard let self else { return }
+                field.stringValue = "@\(name): "
+                updateAudience()
                 field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
             }
             item.toolTip = role
@@ -196,19 +255,29 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
 
     @objc private func send() {
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, onSay(text, nil) else { return }
+        guard !text.isEmpty else { return }
+        let target = updateAudience()
+        if case .unavailable = target {
+            NSAccessibility.post(element: field, notification: .announcementRequested,
+                                 userInfo: [.announcement: audience.stringValue, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            return
+        }
+        guard onSay(text, nil, target) else { return }
         field.stringValue = ""
+        updateAudience()
         needsLayout = true
     }
 
     @objc private func pauseOrGoOn() { squad.isHeld ? onGoOn() : onPause() }
     @objc private func goOn() { onGoOn() }
-    @objc private func sayYes() { _ = onSay("Yes.", squad.openQuestion?.from) }
-    @objc private func sayNo() { _ = onSay("Not yet.", squad.openQuestion?.from) }
+    @objc private func sayYes() { if let asker = squad.openQuestion?.from { _ = onSay("Yes.", asker, nil) } }
+    @objc private func sayNo() { if let asker = squad.openQuestion?.from { _ = onSay("Not yet.", asker, nil) } }
     @objc private func reply() {
         // What is written here goes to everyone once the question is put aside.
-        if squad.isQuestionDismissed, let asker = squad.openQuestion?.from, squad.addressee(of: field.stringValue) == nil {
+        if squad.isQuestionDismissed, let asker = squad.openQuestion?.from, updateAudience() == .everyone,
+           squad.addressee(of: field.stringValue) == nil {
             field.stringValue = "@\(squad.name(asker)): \(field.stringValue)"
+            updateAudience()
         }
         window?.makeFirstResponder(field)
         field.currentEditor()?.moveToEndOfDocument(nil)
@@ -235,14 +304,17 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         faces.frame = NSRect(x: 0, y: header.frame.minY - Self.facesHeight, width: bounds.width, height: Self.facesHeight)
         box.frame = NSRect(x: inset, y: inset, width: max(0, bounds.width - inset * 2), height: boxHeight)
         field.frame = NSRect(x: 10, y: 8, width: textWidth, height: textHeight)
-        let bottom = box.frame.maxY + Theme.Space.sm
+        let width = max(1, bounds.width - inset * 2)
+        let height = ceil(audience.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 100)).height ?? 28)
+        audience.frame = NSRect(x: inset, y: box.frame.maxY + Theme.Space.xs, width: width, height: height)
+        let bottom = audience.frame.maxY + Theme.Space.sm
         let atEnd = isAtEnd
         scroll.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: max(0, faces.frame.minY - bottom))
         show()
         if atEnd { scrollToEnd() }
     }
 
-    private var isAtEnd: Bool { document.frame.height - scroll.contentView.bounds.maxY < 24 }
+    var isAtEnd: Bool { document.frame.height - scroll.contentView.bounds.maxY < 24 }
 
     private func scrollToEnd() {
         document.scroll(NSPoint(x: 0, y: document.frame.height - scroll.contentSize.height))
@@ -383,7 +455,7 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         let press = PressArea(frame: frame)
         press.onPress = { [weak self] in self?.onOpen(member.agentUUID) }
         press.toolTip = "\(member.name): \(member.role)"
-        press.setAccessibilityLabel("Open \(member.name)’s terminal")
+        press.setAccessibilityLabel("Open \(member.name)’s private terminal")
         return press
     }
 

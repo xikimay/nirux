@@ -18,9 +18,13 @@ extension SidebarView {
             return
         }
         defer { followScroll() }
+        let rowButtonFocus = (window?.firstResponder as? SidebarRowButton)?.identifier
         let disclosureHadFocus = finishedDisclosure != nil && window?.firstResponder === finishedDisclosure
         let closeHadFocus = finishedCloseButton != nil && window?.firstResponder === finishedCloseButton
         defer {
+            if let rowButtonFocus, let control = expandedViews.first(where: { $0.identifier == rowButtonFocus }) {
+                window?.makeFirstResponder(control)
+            }
             if disclosureHadFocus, let disclosure = finishedDisclosure { window?.makeFirstResponder(disclosure) }
             if closeHadFocus, let button = finishedCloseButton { window?.makeFirstResponder(button) }
             taskPreview.refresh()
@@ -60,7 +64,11 @@ extension SidebarView {
         let leadInfos = self.leadInfos
         let sleepers = groupedSleepers
         groupedSleeperIDs = Set(sleepers.map(\.id))
-        let residentInfos = self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }
+        let residentInfos = squads.groups + self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }.map { row in
+            var row = row
+            row.chosenForSquad = squadSelection.contains(row.id)
+            return row
+        }
         var planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
         let finished = Self.finishedSplit(planned.tasks, isUnfolded: showsFinished)
         planned.tasks = finished.kept
@@ -456,7 +464,7 @@ extension SidebarView {
     /// `rebuildContent` to scroll the sidebar so the active section stays
     /// visible after `updateSidebar()` triggers a rebuild.
     private var activeWorkspaceIndex: Int {
-        lastInfos.first(where: { $0.isActive })?.index ?? -1
+        squads.foldedSelection?.index ?? lastInfos.first(where: { $0.isActive })?.index ?? -1
     }
 
     /// What stands over the rows follows them: the header's edge, the way back to the open row.
@@ -488,7 +496,7 @@ extension SidebarView {
 
     /// The open row, once less than a line of it shows.
     private var lostRow: (title: String, isAbove: Bool)? {
-        guard let open = lastInfos.first(where: \.isActive), let frame = workspaceFrame(for: open.index) else { return nil }
+        guard let open = lastInfos.first(where: \.isActive), let frame = workspaceFrame(for: activeWorkspaceIndex) else { return nil }
         let visible = visibleList
         let shown = min(frame.maxY, visible.maxY) - max(frame.minY, visible.minY)
         guard shown < min(frame.height, SidebarExpandedMetrics.compactRowHeight) else { return nil }
@@ -548,6 +556,7 @@ extension SidebarView {
             y: rowY + (Metrics.tasksHeaderHeight - size) / 2, width: size, height: size
         )
         let button = SidebarBadgeView(text: "", textColor: Theme.SidebarColor.textSecondary, fillColor: .clear, font: Theme.Font.caption)
+        showSquadSelection(beside: buttonFrame)
         button.symbolName = Theme.Symbol.add
         button.hoverTextColor = Theme.Color.textPrimary
         button.hoverFillColor = Theme.Color.fillPressed
@@ -951,6 +960,7 @@ extension SidebarView {
             ).render()
             result.views.forEach(addExpandedView)
         }
+        wireRowButtons(in: result.views, row: workspace)
         if let key { builtCards[workspace.id] = BuiltCard(key: key, top: yOffset, result: result) }
         hitAreas.append(contentsOf: result.hitAreas)
         cardHoverViews[workspace.index] = result.cardHoverView

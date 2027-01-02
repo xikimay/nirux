@@ -1,6 +1,12 @@
 import CryptoKit
 import Foundation
 
+struct SquadPosition: Codable, Equatable {
+    var folded = false
+    var readThrough = 0
+    var threadSelected = false
+}
+
 /// A squad's member before it starts.
 struct SquadSeat: Codable, Equatable, Sendable {
     var name: String
@@ -43,7 +49,7 @@ enum SquadTools {
     static let maxRoleLength = Squad.maxRoleLength
     /// Open at once, for one task.
     static let maxPerTask = 3
-    static let unavailable = "Resume the original conversation or finish a turn so Nirux can identify it. For Codex, start with a prompt or resume a thread."
+    static let unavailable = "Resume the original conversation in its terminal. Check Unavailable in New Squad for details."
     static var agySetup: String {
         let path = AgentHookInstaller.defaultExecutablePath
         let command = (path as NSString).lastPathComponent == "Nirux" ? path.shellQuoted : #""$NIRUX_CLI_PATH""#
@@ -127,7 +133,8 @@ enum SquadTools {
     static var listDefinition: [String: Any] {
         LeadTools.definition(
             listAgents, title: "List available kept agents",
-            description: "List kept agents available for create_squad in this space. Use the full kept_id for each, never a title.",
+            description: "List kept agents for create_squad in this space. Only available terminals have a kept_id. Use the full ID, never a title. "
+                + "For unavailable agents, explain the recovery step. Never send a dummy message or replace a session.",
             properties: [:], required: [], readOnly: true
         )
     }

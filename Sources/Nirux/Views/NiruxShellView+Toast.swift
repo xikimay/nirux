@@ -69,6 +69,7 @@ extension NiruxShellView {
     func presentBanner(_ message: String, actions: [ActionBanner.Action]) {
         bannerGeneration += 1
         let generation = bannerGeneration
+        squadBannerID = nil
         let banner = banner ?? ActionBanner()
         self.banner = banner
         banner.show(message, actions: actions)
@@ -107,12 +108,14 @@ extension NiruxShellView {
         bannerGeneration += 1
         banner.removeFromSuperview()
         self.banner = nil
+        squadBannerID = nil
         layoutToast()
         if let arrival = arrivalAfterUndo {
             arrivalAfterUndo = nil
             presentSpaceArrival(workspaceID: arrival)
         }
         presentLeftText()
+        showSquadArrival()
     }
 
     /// A click in the window elsewhere than on the banner puts it away, not

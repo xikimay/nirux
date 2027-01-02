@@ -198,7 +198,7 @@ extension SidebarView {
         case .workspace(let index):
             // An archived task keeps its own reorder; one under Finished doesn't move.
             guard let info = lastInfos.first(where: { $0.index == index }), !info.isPinned, !info.isNested, !info.isInactive,
-                  !finishedIDs.contains(info.id)
+                  info.squad == nil, !finishedIDs.contains(info.id)
             else { return nil }
             return (.task(workspaceID: info.id), info.title)
         default:
@@ -276,8 +276,8 @@ extension SidebarView {
     /// Where a task dropped among the tasks in no feature, after `after` (first for nil), goes in their store's order,
     /// which counts the features' tasks too.
     func taskPosition(_ id: String, after: String?) -> Int {
-        let others = activeTaskInfos.filter { !$0.isNested && $0.id != id }.map(\.id)
+        let others = displayedWorkspaceInfos.filter { !$0.isInactive && !$0.isPinned && !$0.isNested && $0.id != id }.map(\.id)
         if let after, let index = others.firstIndex(of: after) { return index + 1 }
-        return others.firstIndex { !inFeatureIDs.contains($0) } ?? others.count
+        return others.firstIndex { !inFeatureIDs.contains($0) && !squads.owners.contains($0) } ?? others.count
     }
 }

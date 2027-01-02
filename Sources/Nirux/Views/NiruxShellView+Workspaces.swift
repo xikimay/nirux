@@ -341,6 +341,14 @@ extension NiruxShellView {
         let delta = dir == .up ? -1 : 1
         let before = activeWorkspace
         guard workspaceStore.selectAdjacentWorkspace(delta: delta, drawn: drawnOrder) != nil else { return }
+        if let workspace = activeWorkspace {
+            if sidebar.squads.owners.contains(workspace.id) { workspace.isThreadFocused = true }
+            if let member = sidebar.squads.keptMember(workspace.id),
+               let index = workspace.columns.firstIndex(where: { $0.id == member.seat.columnID }) {
+                workspace.columns[index].leaveAgent()
+                workspace.focusedIndex = index
+            }
+        }
         // The card, if up, keeps through the relayout: its words change.
         workspaceSwitch.isAnnouncing = activeWorkspace !== before
         refreshAfterWorkspaceSelection(animated: true)
@@ -611,7 +619,14 @@ extension NiruxShellView {
 
     /// `list`, the store's indices, as the sidebar draws them: the tasks under a folded Finished left out, an
     /// unfolded one's after the other tasks, before the archived ones.
-    func drawnOrder(_ list: [Int]) -> [Int] { listedOrder(list, unfolded: sidebar.showsFinished) }
+    func drawnOrder(_ list: [Int]) -> [Int] {
+        let visible = listedOrder(list, unfolded: sidebar.showsFinished)
+        guard !sidebar.squads.owners.isEmpty else { return visible }
+        let leads = visible.filter { workspaces[$0].isLead }
+        let others = visible.filter { !workspaces[$0].isLead }
+        let byID = Dictionary(others.map { (workspaces[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        return leads + sidebar.squads.ordered(others.map { workspaces[$0].id }, keeping: activeWorkspace?.id).compactMap { byID[$0] }
+    }
 
     private func listedOrder(_ list: [Int], unfolded: Bool) -> [Int] {
         let finished = sidebar.finishedIDs
@@ -627,7 +642,10 @@ extension NiruxShellView {
     private func moveAmongListed(_ workspaceIndex: Int, delta: Int) -> Bool {
         let finished = sidebar.finishedIDs
         let isFinished = finished.contains(workspaces[workspaceIndex].id)
-        return workspaceStore.moveWorkspace(at: workspaceIndex, delta: delta) { finished.contains($0.id) == isFinished }
+        let isSquad = sidebar.squads.owners.contains(workspaces[workspaceIndex].id)
+        return workspaceStore.moveWorkspace(at: workspaceIndex, delta: delta) {
+            finished.contains($0.id) == isFinished && self.sidebar.squads.owners.contains($0.id) == isSquad
+        }
     }
 
     /// Drop handler for sidebar drag-reorder: move the workspace to an
