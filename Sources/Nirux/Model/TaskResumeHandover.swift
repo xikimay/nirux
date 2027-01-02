@@ -17,10 +17,10 @@ enum TaskResumeHandover {
     }
 
     /// Task thread's append-only request and status records. Older tasks have only the card and Mission.
-    private static func threadContext(workspaceID: String, spaceID: String) -> [String] {
-        guard UUID(uuidString: workspaceID) != nil,
-              let space = SpaceBrief.directory(spaceID: spaceID, stateDirectory: Persistence.stateDirectory) else { return [] }
-        let file = space.appendingPathComponent("threads/\(workspaceID).jsonl")
+    static func threadContext(workspaceID: String, spaceID: String) -> [String] {
+        guard UUID(uuidString: workspaceID) != nil, let file = TaskThread.Store.fileURL(
+            workspaceID: workspaceID, spaceID: spaceID, stateDirectory: Persistence.stateDirectory
+        ) else { return [] }
         guard let data = RegularFileRead.read(file, maxBytes: 2_065_536).contents else { return [] }
         struct Entry: Decodable {
             let kind: String
@@ -41,9 +41,29 @@ enum TaskResumeHandover {
         return [request.map { "Original request: \($0)" }].compactMap { $0 } + statuses.suffix(3).map { "Progress: \($0)" }
     }
 
+    /// The thread keeps only the start of a long request.
+    static func wholeRequest(in cwd: String) -> [String] {
+        let files = HandoverFile.existing(in: cwd)
+        return files.isEmpty ? [] : ["The whole request the task started with: \(files.joined(separator: ", ")) in this folder."]
+    }
+
+    static func checkout(_ cwd: String) -> String {
+        switch GitDetect.observe(at: cwd, timeout: 3) {
+        case .failure: return "Checkout unknown. Verify the branch and changes before acting."
+        case .notRepository: return "No repository detected. Keep the existing files."
+        case .observed(let context):
+            let changes = context.identity.isDirty ? "local changes — preserve them" : "clean at last check"
+            let branch = MissionAnswerContext.clipped(withholdingSecrets(context.branch), 180)
+            return "Checkout: \(branch), HEAD \(context.identity.head ?? "unknown"), \(changes)."
+        }
+    }
+
     /// Only the sentences that hold one go: the rest of a request still says
     /// what to do.
     static func withholdingSecrets(_ text: String) -> String {
+        let text = text.replacingOccurrences(
+            of: #"\b([A-Z_][A-Z_0-9]{2,})=(?:"[^"]*"|'[^']*'|\S+)"#, with: "$1=[withheld]", options: .regularExpression
+        )
         guard HistorySearch.holdsOrAssignsSecret(text) else { return text }
         let sentences = text.replacingOccurrences(of: #"(?<=[.!?;])\s+"#, with: "\n", options: .regularExpression)
         let kept = TranscriptLastMessage.withholdingSecrets(sentences).text

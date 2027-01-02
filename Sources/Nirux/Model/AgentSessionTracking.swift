@@ -277,14 +277,31 @@ enum AgyLaunch {
 
     /// Whether `arguments` give agy its first prompt (`-i <prompt>`).
     static func hasLaunchPrompt(_ arguments: [String]) -> Bool {
+        prompt(in: arguments) != nil
+    }
+
+    /// The interactive first prompt `process` was launched with (`-i` / `--prompt-interactive`).
+    static func prompt(of process: ForegroundProcess) -> String? {
+        prompt(in: process.arguments)
+    }
+
+    static func prompt(in arguments: [String]) -> String? {
         var args = arguments.makeIterator()
         while let argument = args.next(), argument != "--" {
-            if ["-i", "--prompt-interactive"].contains(argument) || argument.hasPrefix("-i=") || argument.hasPrefix("--prompt-interactive=") {
-                return true
+            if argument == "-i" || argument == "--prompt-interactive" {
+                return args.next().flatMap { $0.isEmpty ? nil : $0 }
+            }
+            if argument.hasPrefix("-i=") {
+                let value = String(argument.dropFirst("-i=".count))
+                return value.isEmpty ? nil : value
+            }
+            if argument.hasPrefix("--prompt-interactive=") {
+                let value = String(argument.dropFirst("--prompt-interactive=".count))
+                return value.isEmpty ? nil : value
             }
             if optionsWithValue.contains(argument) { _ = args.next() }
         }
-        return false
+        return nil
     }
 
     /// Whether `arguments` includes `--continue`, or `-c` when not taking a

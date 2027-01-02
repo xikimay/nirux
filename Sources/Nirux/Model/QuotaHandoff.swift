@@ -1,9 +1,14 @@
 import Foundation
+import NiruxCore
 
-/// Claude or Codex going on with the other one's task around a plan limit,
-/// judged from `PlanStanding` alone: a task budget, a heavy context or an
-/// overloaded service never makes one.
-struct QuotaHandoff: Hashable {
+/// Why nothing starts yet, in the same words on a row, for the Lead and in
+/// a tool's answer.
+typealias QuotaHold = QuotaDecisionEngine.HoldReason
+
+/// An agent going on with a task around a plan limit, judged from `PlanStanding`
+/// and exact destination rules: a task budget, a heavy context or an overloaded
+/// service never makes one.
+struct QuotaHandoff: Hashable, Codable {
     let from: CodingAgent
     let to: CodingAgent
     /// When the limit fills at its pace; nil: it is full.
@@ -11,16 +16,43 @@ struct QuotaHandoff: Hashable {
     let resetsAt: TimeInterval?
     /// The full limit has no recent reading: only the user may choose it.
     let sourceIsUnread: Bool
-    /// No recent reading says the other has room: only the user may choose it.
+    /// No recent reading says the destination has room: only the user may choose it.
     let targetIsUnread: Bool
+    let window: String?
+    /// Optional explicit model for the destination (required for verified Antigravity handoffs).
+    var targetModel: String? = nil
+    /// Verified Antigravity model group when targeting `.agy`.
+    var targetModelGroup: String? = nil
+    /// A wait read the limit full until then (`QuotaWait.fullUntil`).
+    var fullUntil: TimeInterval? = nil
 
-    /// Both read lately: the limit is full, and the other has room.
+    init(
+        from: CodingAgent, to: CodingAgent, stopsAt: TimeInterval?, resetsAt: TimeInterval?,
+        sourceIsUnread: Bool, targetIsUnread: Bool, window: String?,
+        targetModel: String? = nil, targetModelGroup: String? = nil
+    ) {
+        self.from = from
+        self.to = to
+        self.stopsAt = stopsAt
+        self.resetsAt = resetsAt
+        self.sourceIsUnread = sourceIsUnread
+        self.targetIsUnread = targetIsUnread
+        self.window = window
+        self.targetModel = targetModel
+        self.targetModelGroup = targetModelGroup
+    }
+
+    /// Both read lately: the limit is full, and the destination has verified room.
     var isCertain: Bool { stopsAt == nil && !sourceIsUnread && !targetIsUnread }
 
-    /// Nil while `agent` has nothing to fear, or the other one is stopped,
+    /// Nil while `agent` has nothing to fear, or `destination` is stopped,
     /// about to stop, or nearly full too.
-    init?(from agent: CodingAgent, standings: [PlanStanding]) {
-        guard let other = Self.other(agent), let source = standings.first(where: { $0.agent == agent }) else { return nil }
+    init?(
+        from agent: CodingAgent, to destination: QuotaContinuityDestination, standings: [PlanStanding], now: TimeInterval,
+        fullUntil: TimeInterval? = nil
+    ) {
+        let target = CodingAgent(destination.provider)
+        guard target != agent, let source = standings.first(where: { $0.agent == agent }) else { return nil }
         switch source.outlook {
         case .fine: return nil
         case .stops(let at):
@@ -28,10 +60,67 @@ struct QuotaHandoff: Hashable {
             stopsAt = at
         case .out: stopsAt = nil
         }
-        guard Self.isOpen(other, standings: standings) else { return nil }
-        (from, to, resetsAt) = (agent, other, source.resetsAt)
-        sourceIsUnread = source.leading?.stale != false
-        targetIsUnread = standings.first { $0.agent == other }?.hasRoom != true
+        if target == .agy {
+            let reading = standings.first { $0.agent == .agy }?.agyQuota
+            if let reading, let group = reading.verifiedGroup(forModel: destination.model, configuredGroup: destination.modelGroup) {
+                switch reading.groupCapacity(group, now: now) {
+                case .out, .disabled: return nil
+                case .ready:
+                    targetIsUnread = false
+                    targetModelGroup = group
+                case .stale, .resetNeedsRecheck, .unknownGroup:
+                    targetIsUnread = true
+                    targetModelGroup = group
+                }
+            } else if let reading, let configured = destination.modelGroup,
+                      case .out = reading.groupCapacity(configured, now: now) {
+                return nil
+            } else {
+                targetIsUnread = true
+                targetModelGroup = destination.modelGroup
+            }
+            targetModel = destination.model
+        } else {
+            guard Self.isOpen(target, standings: standings) else { return nil }
+            targetIsUnread = standings.first { $0.agent == target }?.hasRoom != true
+            targetModel = destination.model
+            targetModelGroup = nil
+        }
+        (from, to, resetsAt) = (agent, target, source.resetsAt)
+        window = source.leading?.window
+        self.fullUntil = fullUntil
+        sourceIsUnread = source.leading?.stale != false && fullUntil.map { $0 > now } != true
+    }
+
+    /// Manual offer when source is at a model-specific refusal or unsupported CLI (e.g. Opus refusal with
+    /// discordant account gauge, or Antigravity without structured turn-end proof).
+    static func manualOffer(
+        from agent: CodingAgent, to destination: QuotaContinuityDestination, standings: [PlanStanding], now: TimeInterval
+    ) -> QuotaHandoff? {
+        if let regular = QuotaHandoff(from: agent, to: destination, standings: standings, now: now) { return regular }
+        let target = CodingAgent(destination.provider)
+        guard target != agent else { return nil }
+        if target != .agy, !Self.isOpen(target, standings: standings) { return nil }
+        let source = standings.first { $0.agent == agent }
+        let targetUnread: Bool
+        var group: String? = destination.modelGroup
+        if target == .agy {
+            let reading = standings.first { $0.agent == .agy }?.agyQuota
+            if let reading, let resolved = reading.verifiedGroup(forModel: destination.model, configuredGroup: destination.modelGroup) {
+                group = resolved
+                if case .out = reading.groupCapacity(resolved, now: now) { return nil }
+                targetUnread = reading.groupCapacity(resolved, now: now) != .ready
+            } else {
+                targetUnread = true
+            }
+        } else {
+            targetUnread = standings.first { $0.agent == target }?.hasRoom != true
+        }
+        return QuotaHandoff(
+            from: agent, to: target, stopsAt: nil, resetsAt: source?.resetsAt,
+            sourceIsUnread: true, targetIsUnread: targetUnread, window: source?.leading?.window,
+            targetModel: destination.model, targetModelGroup: group
+        )
     }
 
     /// Whether the user may move a task to `agent`: no reading says it is
@@ -41,12 +130,104 @@ struct QuotaHandoff: Hashable {
         return !standing.isInTrouble && (leading.stale || standing.hasRoom)
     }
 
+    /// Evaluates one ordered destination for the shared decision engine.
+    static func candidateStatus(
+        for destination: QuotaContinuityDestination,
+        standings: [PlanStanding],
+        environment: [String: String],
+        activeDestinations: Set<QuotaProvider>,
+        now: TimeInterval
+    ) -> QuotaDecisionEngine.Candidate {
+        let agent = CodingAgent(destination.provider)
+        if !QuotaAccess.allows(environment, for: agent) {
+            return .init(destination: destination, status: .permissions, detail: "billing or account environment override")
+        }
+        if activeDestinations.contains(destination.provider) {
+            return .init(destination: destination, status: .reserved, detail: "another task is starting on it")
+        }
+        if agent == .agy {
+            guard let model = destination.model, !model.isEmpty else {
+                return .init(destination: destination, status: .unsupported, detail: "choose its model to verify the quota group")
+            }
+            guard let reading = standings.first(where: { $0.agent == .agy })?.agyQuota else {
+                return .init(destination: destination, status: .unknown, detail: "no recent /usage reading")
+            }
+            guard let group = reading.verifiedGroup(forModel: model, configuredGroup: destination.modelGroup) else {
+                return .init(destination: destination, status: .unknown, detail: "couldn’t match \(model) to a verified quota group")
+            }
+            switch reading.groupCapacity(group, now: now) {
+            case .ready:
+                var resolved = destination
+                resolved.modelGroup = group
+                return .init(destination: resolved, status: .ready, detail: group)
+            case .out:
+                return .init(destination: destination, status: .out, detail: "\(group) is full")
+            case .disabled:
+                return .init(destination: destination, status: .forbidden, detail: "\(group) is off in your plan")
+            case .resetNeedsRecheck:
+                return .init(destination: destination, status: .unknown, detail: "\(group) reset — awaiting fresh reading")
+            case .stale:
+                return .init(destination: destination, status: .unknown, detail: "\(group) reading is stale")
+            case .unknownGroup:
+                return .init(destination: destination, status: .unknown, detail: "no quota group \(group)")
+            }
+        }
+        guard let standing = standings.first(where: { $0.agent == agent }), let leading = standing.leading else {
+            return .init(destination: destination, status: .unknown, detail: "no recent reading")
+        }
+        if standing.isInTrouble || (!leading.stale && !standing.hasRoom) {
+            return .init(destination: destination, status: .out, detail: "its limit is full or nearly full")
+        }
+        if leading.stale {
+            return .init(destination: destination, status: .unknown, detail: "its reading is stale")
+        }
+        return standing.hasRoom
+            ? .init(destination: destination, status: .ready, detail: leading.detail)
+            : .init(destination: destination, status: .unknown, detail: "no fresh reading with room")
+    }
+
+    /// Earliest future reset time across source and allowed destinations, for durable wait recheck scheduling.
+    static func nextResetTime(
+        source: CodingAgent, destinations: [QuotaContinuityDestination], standings: [PlanStanding], now: TimeInterval
+    ) -> TimeInterval? {
+        var resets: [TimeInterval] = []
+        if let reset = standings.first(where: { $0.agent == source })?.resetsAt, reset > now {
+            resets.append(reset)
+        }
+        for destination in destinations {
+            let agent = CodingAgent(destination.provider)
+            if agent == .agy, let reading = standings.first(where: { $0.agent == .agy })?.agyQuota,
+               let group = reading.verifiedGroup(forModel: destination.model, configuredGroup: destination.modelGroup) ?? destination.modelGroup {
+                let groupResets = reading.buckets
+                    .filter { $0.group.caseInsensitiveCompare(group) == .orderedSame && !$0.isDisabled }
+                    .compactMap(\.resetsAt)
+                    .filter { $0 > now }
+                if let latestGroupReset = groupResets.max() { resets.append(latestGroupReset) }
+            } else if let reset = standings.first(where: { $0.agent == agent })?.resetsAt, reset > now {
+                resets.append(reset)
+            }
+        }
+        return resets.min()
+    }
+
     /// Why a switch chosen earlier may no longer start, if anything: its
-    /// limit has reset, or the other's latest reading doesn't show the room
+    /// limit has reset, or the destination's latest reading doesn't show the room
     /// it did.
     func refusal(standings: [PlanStanding], now: TimeInterval) -> String? {
         if hasReset(by: now) { return "\(Self.name(from))’s limit has reset" }
         if stopsAt == nil, standings.first(where: { $0.agent == from })?.hasRoom == true { return "\(Self.name(from)) has room again" }
+        if to == .agy {
+            if let reading = standings.first(where: { $0.agent == .agy })?.agyQuota,
+               let group = reading.verifiedGroup(forModel: targetModel, configuredGroup: targetModelGroup) ?? targetModelGroup {
+                switch reading.groupCapacity(group, now: now) {
+                case .out, .disabled: return "\(Self.name(to)) (\(group)) is at its limit too"
+                case .ready: return nil
+                case .stale, .resetNeedsRecheck, .unknownGroup:
+                    return targetIsUnread ? nil : "Nirux hasn’t read \(Self.name(to))’s \(group) limit lately"
+                }
+            }
+            return targetIsUnread ? nil : "Nirux hasn’t read \(Self.name(to))’s limit lately"
+        }
         guard Self.isOpen(to, standings: standings) else { return "\(Self.name(to)) is at its limit too" }
         let isRead = standings.first { $0.agent == to }?.hasRoom == true
         return isRead || targetIsUnread ? nil : "Nirux hasn’t read \(Self.name(to))’s limit lately"
@@ -55,7 +236,12 @@ struct QuotaHandoff: Hashable {
     /// Whether the latest readings still prove it, for the same window: what
     /// a switch no one pressed needs.
     func isStillCertain(standings: [PlanStanding], now: TimeInterval) -> Bool {
-        guard !hasReset(by: now), let latest = QuotaHandoff(from: from, standings: standings) else { return false }
+        guard !hasReset(by: now), let provider = to.quotaProvider,
+              let latest = QuotaHandoff(
+                  from: from, to: QuotaContinuityDestination(provider: provider, model: targetModel, modelGroup: targetModelGroup),
+                  standings: standings, now: now, fullUntil: fullUntil
+              )
+        else { return false }
         return latest.isCertain && latest.isSameWindow(as: self)
     }
 
@@ -63,19 +249,13 @@ struct QuotaHandoff: Hashable {
 
     /// The same full window, as each reading dates its reset.
     func isSameWindow(as other: QuotaHandoff) -> Bool {
-        guard from == other.from, let resetsAt, let otherReset = other.resetsAt else { return false }
+        guard from == other.from, to == other.to, window == other.window,
+              targetModel == other.targetModel, targetModelGroup == other.targetModelGroup,
+              let resetsAt, let otherReset = other.resetsAt else { return false }
         return abs(resetsAt - otherReset) <= QuotaPace.sameWindow
     }
 
-    static func other(_ agent: CodingAgent) -> CodingAgent? {
-        switch agent {
-        case .claude: .codex
-        case .codex: .claude
-        default: nil
-        }
-    }
-
-    static func name(_ agent: CodingAgent) -> String { agent.rawValue.capitalized }
+    static func name(_ agent: CodingAgent) -> String { agent.name }
 }
 
 /// Whether a worker can be replaced now without cutting or losing anything.
@@ -97,12 +277,14 @@ enum QuotaHandoffMoment: Equatable {
 
 /// What a switch was chosen for: one process, in the conversation it held at
 /// `since`, in one space.
-struct QuotaHandoffSource: Equatable {
+struct QuotaHandoffSource: Equatable, Codable {
     let column: UUID
     /// Nil where no agent ran any more.
     let process: ProcessInstance?
     let space: String
     let since: TimeInterval
+    var failedAt: TimeInterval?
+    var session: String?
 }
 
 /// A task's handoff on its way: in memory only, a relaunch forgets it.
@@ -143,6 +325,7 @@ struct JudgedTurnFailure: Equatable {
     enum Finding: Equatable {
         /// The plan's limit cut it.
         case cut(at: TimeInterval)
+        case unverifiedCall, access
         /// Codex's file didn't say why, first asked at `since`.
         case unrecorded(since: TimeInterval)
         /// Nothing more comes of it.
@@ -162,7 +345,8 @@ struct QuotaHandoffLog {
     /// known end, or the file can't be read.
     func hasMade(_ handoff: QuotaHandoff, taskID: String) -> Bool {
         guard let resetsAt = handoff.resetsAt, let made = try? store.read() else { return true }
-        return made[Self.key(handoff, taskID: taskID)].map { abs($0 - resetsAt) <= QuotaPace.sameWindow } ?? false
+        let keys = [Self.key(handoff, taskID: taskID), Self.legacyKey(handoff, taskID: taskID)]
+        return keys.contains { key in made[key].map { abs($0 - resetsAt) <= QuotaPace.sameWindow } ?? false }
     }
 
     /// True once it is on record: one that isn't could start again at the
@@ -177,16 +361,18 @@ struct QuotaHandoffLog {
     func giveBack(_ handoff: QuotaHandoff, taskID: String) {
         guard var made = try? store.read() else { return }
         made[Self.key(handoff, taskID: taskID)] = nil
+        made[Self.legacyKey(handoff, taskID: taskID)] = nil
         store.save(made)
     }
 
-    private static func key(_ handoff: QuotaHandoff, taskID: String) -> String { "\(taskID).\(handoff.from.rawValue)" }
+    private static func legacyKey(_ handoff: QuotaHandoff, taskID: String) -> String { "\(taskID).\(handoff.from.rawValue)" }
+    private static func key(_ handoff: QuotaHandoff, taskID: String) -> String { "\(taskID).\(handoff.from.rawValue).\(handoff.to.rawValue)" }
 }
 
 /// A row's words for a handoff, and its button.
 struct SidebarHandoffOffer: Hashable {
     enum Step: Hashable {
-        case now, background, atTurnEnd, afterDraft, queued, queuedOnDraft, retry, lead
+        case now, background, atTurnEnd, afterDraft, queued, queuedOnDraft, retry, lead, details
 
         var isQueued: Bool { self == .queued || self == .queuedOnDraft }
     }
@@ -194,6 +380,7 @@ struct SidebarHandoffOffer: Hashable {
     let workspaceID: String
     let handoff: QuotaHandoff
     let step: Step
+    var detail: String?
 
     var button: String {
         let name = QuotaHandoff.name(handoff.to)
@@ -202,6 +389,7 @@ struct SidebarHandoffOffer: Hashable {
         case .atTurnEnd: "Continue with \(name) at turn end"
         case .afterDraft: "Continue with \(name) after draft"
         case .queued, .queuedOnDraft: "Cancel"
+        case .details: "Details"
         case .lead: "Continue with \(name)…"
         }
     }
@@ -210,6 +398,7 @@ struct SidebarHandoffOffer: Hashable {
         let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
         let clock = { (time: TimeInterval) in ClaudeUsageLimits.clockText(time, now: now, calendar: calendar) }
         switch step {
+        case .details: return detail ?? "Quota handoff"
         case .queued: return "Switches to \(to) when this turn ends"
         case .queuedOnDraft: return "Waits for your unsent draft"
         case .retry: return "\(to) didn’t start"
@@ -222,6 +411,7 @@ struct SidebarHandoffOffer: Hashable {
 
     /// What the button does, and what it can't promise.
     var toolTip: String {
+        if let detail { return detail }
         let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
         let unread = (handoff.sourceIsUnread ? " Nirux hasn’t read \(from)’s limit lately." : "")
             + (handoff.targetIsUnread ? " Nirux hasn’t read \(to)’s limit lately: it may be full too." : "")

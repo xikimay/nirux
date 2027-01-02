@@ -67,7 +67,9 @@ extension NiruxShellView {
             let matches = matchesSquadConversation(member, column: column, foreground: foregrounds[ObjectIdentifier(column)])
             let selected = target.workspace === activeWorkspace && (member.kept != nil || (!owner.isThreadFocused && column === columnOnScreen))
             return .init(columnID: column.id, agentUUID: member.agentUUID, name: member.name, character: member.character, keptID: member.kept?.workspaceID,
-                         isWorking: matches && column.pty?.cachedAgentState == .working, isSelected: selected, needsReconnect: !matches)
+                         isWorking: matches && column.pty?.cachedAgentState == .working, isSelected: selected,
+                         // Resuming the original conversation during a handoff would make two workers of the seat.
+                         needsReconnect: !matches && !transfers.holds(target.workspace.id, worker: member.agentUUID))
         }
         thread.moves = agentLightsMayMove && owner === activeWorkspace
         thread.working = Set(members.filter(\.isWorking).map(\.agentUUID))

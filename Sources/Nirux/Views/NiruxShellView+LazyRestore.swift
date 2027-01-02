@@ -283,7 +283,7 @@ extension NiruxShellView {
 
     /// The same for `column`'s agent, whatever message it is for (a squad's mail).
     func resumeResting(_ column: ColumnState, in workspace: WorkspaceState, forAnswer: Bool = false) -> RestingRecipient? {
-        guard !workspace.isClosing, !resumingTasks.contains(workspace.id), let launch = column.deferredAgent?.launch else { return nil }
+        guard !workspace.isClosing, !workerIsReserved(workspace.id), let launch = column.deferredAgent?.launch else { return nil }
         let rests = { (why: String) in RestingRecipient.rests(launch.agent, because: why) }
         if workspace.isInactive { return rests("its task is archived") }
         // One that asked the user waits for them, but for the answer to its own Mission question.

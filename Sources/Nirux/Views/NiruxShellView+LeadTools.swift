@@ -93,11 +93,17 @@ extension NiruxShellView {
         then start: @escaping @MainActor (TaskAgentSelection) -> Void
     ) {
         let model = LeadTools.string(arguments, "model")
+        let explicitAgent = LeadTools.string(arguments, "agent").flatMap(CodingAgent.init(launchable:))
+        let fallback = defaultTaskSelection(forSpace: spaceID)
         // A model named alone is one of the space's own agent's.
-        let agent = LeadTools.string(arguments, "agent").flatMap(CodingAgent.init(launchable:))
-            ?? (model == nil ? defaultTaskAgent(forSpace: spaceID) : SpaceDefaultsStore.defaults(forSpace: spaceID).taskAgent)
-        let selection = TaskAgentSelection(agent: agent, model: model)
-        if LeadTools.string(arguments, "effort") != nil, let refusal = AgentEffort.refusal(for: agent) { return answer(refusal, true) }
+        let selection: TaskAgentSelection
+        if explicitAgent == nil, model == nil {
+            selection = fallback
+        } else {
+            let agent = explicitAgent ?? SpaceDefaultsStore.defaults(forSpace: spaceID).taskAgent
+            selection = TaskAgentSelection(agent: agent, model: model)
+        }
+        if LeadTools.string(arguments, "effort") != nil, let refusal = AgentEffort.refusal(for: selection.agent) { return answer(refusal, true) }
         guard arguments["agent"] != nil || selection.model != nil else { return start(selection) }
         let validate = sideEffects.validateTaskAgent
         let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
@@ -233,6 +239,7 @@ extension NiruxShellView {
             request.goal = options.goal
             request.effort = options.effort
             request.squad = options.squad
+            request.quotaPinned = options.quotaPinned == true
             configure(&request)
             return startLeadTask(request, repository: nil, fetchError: nil, answer: answer)
         }
@@ -256,6 +263,7 @@ extension NiruxShellView {
             request.goal = options.goal
             request.effort = options.effort
             request.squad = options.squad
+            request.quotaPinned = options.quotaPinned == true
             configure(&request)
             self.startLeadTask(request, repository: repository.name, fetchError: nil, answer: answer)
         }
@@ -482,6 +490,7 @@ extension NiruxShellView {
             }
             line += WaitingTell.listLines(waitingTells(to: task, from: leadID), now: now)
             line += taskListBudgetLine(task) + taskListStatusLine(task)
+            if let detail = quotaDiagnostic(task, snapshot: snapshot, now: now) { line += "\n  Quota handoff · " + detail }
             lines.append(line)
         }
         let repositories = space.anchors.filter(\.isKnown).map { anchor in

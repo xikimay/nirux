@@ -543,4 +543,86 @@ final class SpaceDefaultsTests: XCTestCase {
         defer { chmod(folder.path, 0o755) }
         XCTAssertEqual(store.load(), SpaceDefaultsStore.Loaded(defaults: SpaceDefaultsStore.unreadDefaults, status: .unreadable))
     }
+
+    // MARK: - Quota continuity migration & validation
+
+    func testLegacyQuotaConsentStaysClaudeCodexOnlyAndInvalidPolicyFailsClosed() throws {
+        let store = try store()
+        try PrivateFileWrite.write(Data(#"{"schemaVersion":1,"continueAtPlanLimit":true}"#.utf8), to: store.fileURL)
+        let legacyOn = store.load()
+        XCTAssertEqual(legacyOn.status, .loaded)
+        XCTAssertEqual(legacyOn.defaults.effectiveQuotaContinuityMode, .automatic)
+        XCTAssertEqual(legacyOn.defaults.effectiveQuotaDestinations.map(\.provider), [.claude, .codex])
+        XCTAssertFalse(legacyOn.defaults.effectiveQuotaDestinations.contains { $0.provider == .agy })
+
+        try PrivateFileWrite.write(Data(#"{"schemaVersion":1}"#.utf8), to: store.fileURL)
+        XCTAssertEqual(store.load().defaults.effectiveQuotaContinuityMode, .off)
+
+        var custom = SpaceDefaults()
+        custom.quotaContinuityMode = .ask
+        custom.quotaContinuityDestinations = [
+            .init(provider: .claude),
+            .init(provider: .codex),
+            .init(provider: .agy, model: "gemini-pro", modelGroup: "Gemini Models")
+        ]
+        _ = try store.save(custom, replacing: store.load()).get()
+        let reloaded = store.load()
+        XCTAssertEqual(reloaded.status, .loaded)
+        XCTAssertEqual(reloaded.defaults.effectiveQuotaContinuityMode, .ask)
+        XCTAssertEqual(reloaded.defaults.effectiveQuotaDestinations.map(\.provider), [.claude, .codex, .agy])
+        XCTAssertEqual(reloaded.defaults.effectiveQuotaDestinations.last?.model, "gemini-pro")
+        XCTAssertEqual(reloaded.defaults.effectiveQuotaDestinations.last?.modelGroup, "Gemini Models")
+
+        for malformed in [
+            #"{"schemaVersion":1,"quotaContinuityMode":"always"}"#,
+            #"{"schemaVersion":1,"continueAtPlanLimit":true,"quotaContinuityDestinations":[{"provider":"grok"}]}"#,
+            #"{"schemaVersion":1,"continueAtPlanLimit":true,"quotaContinuityDestinations":"codex"}"#
+        ] {
+            let decoded = SpaceDefaultsStore.decode(Data(malformed.utf8))
+            XCTAssertFalse(decoded.isWritable, malformed)
+            XCTAssertEqual(decoded.defaults.effectiveQuotaContinuityMode, .off, malformed)
+            XCTAssertEqual(decoded.defaults.continuesAtPlanLimit, false, malformed)
+        }
+    }
+
+    func testQuotaRoleOptInsStayOffByDefaultAndFailClosed() throws {
+        let store = try store()
+        // Legacy continueAtPlanLimit=true must NEVER implicitly opt in Lead, kept agents, or Squads.
+        try PrivateFileWrite.write(Data(#"{"schemaVersion":1,"continueAtPlanLimit":true}"#.utf8), to: store.fileURL)
+        let legacy = store.load().defaults
+        XCTAssertFalse(legacy.allowsLeadQuotaContinuity)
+        XCTAssertFalse(legacy.allowsKeptQuotaContinuity)
+        XCTAssertFalse(legacy.allowsSquadQuotaContinuity)
+        XCTAssertFalse(legacy.quotaContinuityPolicy.isRoleAuthorized(.lead))
+        XCTAssertFalse(legacy.quotaContinuityPolicy.isRoleAuthorized(.kept))
+        XCTAssertFalse(legacy.quotaContinuityPolicy.isRoleAuthorized(.squad))
+        XCTAssertFalse(legacy.quotaContinuityPolicy.isRoleAuthorized(.keptSquad))
+        XCTAssertFalse(legacy.quotaContinuityPolicy.isRoleAuthorized(.cloud))
+        XCTAssertTrue(legacy.quotaContinuityPolicy.isRoleAuthorized(.local))
+
+        // Explicit opt-ins round-trip cleanly and authorize only their own roles.
+        var optedIn = SpaceDefaults()
+        optedIn.quotaContinuityMode = .automatic
+        optedIn.quotaContinuityLead = true
+        optedIn.quotaContinuityKept = true
+        optedIn.quotaContinuitySquads = false
+        _ = try store.save(optedIn, replacing: store.load()).get()
+        let reloaded = store.load()
+        XCTAssertEqual(reloaded.status, .loaded)
+        XCTAssertTrue(reloaded.defaults.quotaContinuityPolicy.isRoleAuthorized(.lead))
+        XCTAssertTrue(reloaded.defaults.quotaContinuityPolicy.isRoleAuthorized(.kept))
+        XCTAssertFalse(reloaded.defaults.quotaContinuityPolicy.isRoleAuthorized(.squad))
+        XCTAssertFalse(reloaded.defaults.quotaContinuityPolicy.isRoleAuthorized(.keptSquad), "Kept squad requires both kept and squads opt-ins")
+        XCTAssertFalse(reloaded.defaults.quotaContinuityPolicy.isRoleAuthorized(.cloud), "Cloud stays strictly exclusive")
+
+        // Unreadable or malformed role flags fail closed.
+        XCTAssertFalse(SpaceDefaultsStore.unreadDefaults.allowsLeadQuotaContinuity)
+        XCTAssertFalse(SpaceDefaultsStore.unreadDefaults.allowsKeptQuotaContinuity)
+        XCTAssertFalse(SpaceDefaultsStore.unreadDefaults.allowsSquadQuotaContinuity)
+        let bad = SpaceDefaultsStore.decode(Data(#"{"schemaVersion":1,"quotaContinuityMode":"invalid","quotaContinuityLead":true,"quotaContinuityKept":true,"quotaContinuitySquads":true}"#.utf8))
+        XCTAssertFalse(bad.isWritable)
+        XCTAssertFalse(bad.defaults.allowsLeadQuotaContinuity)
+        XCTAssertFalse(bad.defaults.allowsKeptQuotaContinuity)
+        XCTAssertFalse(bad.defaults.allowsSquadQuotaContinuity)
+    }
 }

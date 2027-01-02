@@ -46,7 +46,13 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let agyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let followUpSwitch = NSSwitch()
     let relaunchSwitch = NSSwitch()
-    let planLimitSwitch = NSSwitch()
+    let quotaModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let quotaDestinationsStack = NSStackView()
+    let addQuotaDestinationButton = NSButton(title: "Add Destination…", target: nil, action: nil)
+    private let quotaDestinationsHint = NSTextField(wrappingLabelWithString: "")
+    let quotaLeadSwitch = NSSwitch()
+    let quotaKeptSwitch = NSSwitch()
+    let quotaSquadsSwitch = NSSwitch()
     let manageSpacesSwitch = NSSwitch()
     let modelsSwitch = NSSwitch()
     let knowledgeSwitch = NSSwitch()
@@ -93,13 +99,17 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         fillPopups()
         reloadVariables()
         let writable = loaded.isWritable
-        for control in [agentPopup, claudePopup, codexPopup, agyPopup, budgetPopup, followUpSwitch, relaunchSwitch, planLimitSwitch, manageSpacesSwitch, modelsSwitch, knowledgeSwitch, cloudSwitch, addButton, tableView]
+        for control in [agentPopup, claudePopup, codexPopup, agyPopup, budgetPopup, quotaModePopup, addQuotaDestinationButton, quotaLeadSwitch, quotaKeptSwitch, quotaSquadsSwitch, followUpSwitch, relaunchSwitch, manageSpacesSwitch, modelsSwitch, knowledgeSwitch, cloudSwitch, addButton, tableView]
             as [NSControl] {
             control.isEnabled = writable
         }
         followUpSwitch.state = loaded.defaults.followsUpPullRequests ? .on : .off
         relaunchSwitch.state = loaded.defaults.resumesWorkOnRelaunch ? .on : .off
-        planLimitSwitch.state = loaded.defaults.continuesAtPlanLimit ? .on : .off
+        SettingsForm.select(loaded.defaults.effectiveQuotaContinuityMode.rawValue, in: quotaModePopup)
+        quotaLeadSwitch.state = loaded.defaults.allowsLeadQuotaContinuity ? .on : .off
+        quotaKeptSwitch.state = loaded.defaults.allowsKeptQuotaContinuity ? .on : .off
+        quotaSquadsSwitch.state = loaded.defaults.allowsSquadQuotaContinuity ? .on : .off
+        reloadQuotaDestinations()
         manageSpacesSwitch.state = loaded.defaults.tasksCanManageSpaces(inSpace: spaceID) ? .on : .off
         modelsSwitch.state = loaded.defaults.splitsClaudeModels ? .on : .off
         knowledgeSwitch.state = loaded.defaults.servesKnowledge ? .on : .off
@@ -217,6 +227,13 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         fill(agyPopup, settings: actions.settingsAgyMode().displayName.shortModeName,
              modes: AgyLaunchMode.allCases.map { ($0.rawValue, $0.displayName) },
              selected: defaults.agyLaunchMode?.rawValue)
+        quotaModePopup.removeAllItems()
+        for mode in QuotaContinuityMode.allCases {
+            let item = NSMenuItem(title: mode.displayName, action: nil, keyEquivalent: "")
+            item.representedObject = mode.rawValue
+            quotaModePopup.menu?.addItem(item)
+        }
+        SettingsForm.select(defaults.effectiveQuotaContinuityMode.rawValue, in: quotaModePopup)
     }
 
     private func fill(_ popup: NSPopUpButton, settings: String, modes: [(String, String)], selected: String?) {
@@ -284,10 +301,168 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         write(defaults)
     }
 
-    @objc func planLimitChanged(_ sender: NSSwitch) {
+    @objc func quotaModeChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let mode = QuotaContinuityMode(rawValue: raw) else { return }
+        selectQuotaMode(mode)
+    }
+
+    func selectQuotaMode(_ mode: QuotaContinuityMode) {
         var defaults = loaded.defaults
-        // Off is the default: nothing is written for it.
-        defaults.continueAtPlanLimit = sender.state == .on ? true : nil
+        defaults.selectQuotaMode(mode)
+        guard defaults != loaded.defaults else { return }
+        write(defaults)
+        reloadQuotaDestinations()
+    }
+
+    func updateQuotaDestinations(_ destinations: [QuotaContinuityDestination]) {
+        let normalized = QuotaContinuityPolicy.normalized(destinations)
+        var defaults = loaded.defaults
+        let isLegacy = normalized == QuotaContinuityPolicy.legacyDestinations
+        defaults.quotaContinuityDestinations = isLegacy ? nil : normalized
+        if !isLegacy, defaults.effectiveQuotaContinuityMode == .automatic {
+            defaults.quotaContinuityMode = .automatic
+        }
+        guard defaults != loaded.defaults else { return }
+        write(defaults)
+        reloadQuotaDestinations()
+    }
+
+    private static let handoffScope = "The next agent gets a filtered summary of the task and works in the same folder, "
+        + "with no more permissions and no pay-per-token API key."
+
+    private func reloadQuotaDestinations() {
+        let destinations = loaded.defaults.effectiveQuotaDestinations
+        let writable = loaded.isWritable
+        quotaDestinationsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, destination) in destinations.enumerated() {
+            let title = NSTextField(labelWithString: "\(index + 1). \(destination.displayLabel)")
+            title.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            title.lineBreakMode = .byTruncatingTail
+            let scope = NSTextField(labelWithString: destination.provider == .agy
+                ? (destination.modelGroup.map { "Verified group: \($0)" } ?? "Needs model & group")
+                : "Subscription plan · \(destination.provider.vendorName)")
+            scope.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            scope.textColor = .secondaryLabelColor
+
+            let up = NSButton(title: "↑", target: self, action: #selector(moveDestinationUp(_:)))
+            up.tag = index
+            up.bezelStyle = .rounded
+            up.controlSize = .small
+            up.isEnabled = writable && index > 0
+            up.setAccessibilityLabel("Move \(destination.provider.displayName) up")
+
+            let down = NSButton(title: "↓", target: self, action: #selector(moveDestinationDown(_:)))
+            down.tag = index
+            down.bezelStyle = .rounded
+            down.controlSize = .small
+            down.isEnabled = writable && index + 1 < destinations.count
+            down.setAccessibilityLabel("Move \(destination.provider.displayName) down")
+
+            let remove = NSButton(title: "Remove", target: self, action: #selector(removeDestination(_:)))
+            remove.tag = index
+            remove.bezelStyle = .rounded
+            remove.controlSize = .small
+            remove.isEnabled = writable && destinations.count > 1
+            remove.setAccessibilityLabel("Remove \(destination.provider.displayName)")
+
+            let row = NSStackView(views: [title, scope, NSView(), up, down, remove])
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 6
+            row.widthAnchor.constraint(equalToConstant: Self.contentWidth - 20).isActive = true
+            quotaDestinationsStack.addArrangedSubview(row)
+        }
+        let available = QuotaProvider.allCases.filter { provider in !destinations.contains { $0.provider == provider } }
+        addQuotaDestinationButton.isEnabled = writable && !available.isEmpty
+        quotaDestinationsHint.stringValue = destinations.contains(where: { $0.provider == .agy })
+            ? Self.handoffScope : Self.handoffScope + " Antigravity (Google) also needs a model and its quota group."
+        onResize?()
+    }
+
+    @objc private func moveDestinationUp(_ sender: NSButton) {
+        var list = loaded.defaults.effectiveQuotaDestinations
+        let index = sender.tag
+        guard index > 0, list.indices.contains(index) else { return }
+        list.swapAt(index, index - 1)
+        updateQuotaDestinations(list)
+    }
+
+    @objc private func moveDestinationDown(_ sender: NSButton) {
+        var list = loaded.defaults.effectiveQuotaDestinations
+        let index = sender.tag
+        guard index + 1 < list.count, list.indices.contains(index) else { return }
+        list.swapAt(index, index + 1)
+        updateQuotaDestinations(list)
+    }
+
+    @objc private func removeDestination(_ sender: NSButton) {
+        var list = loaded.defaults.effectiveQuotaDestinations
+        let index = sender.tag
+        guard list.count > 1, list.indices.contains(index) else { return }
+        list.remove(at: index)
+        updateQuotaDestinations(list)
+    }
+
+    @objc func addQuotaDestination(_ sender: Any?) {
+        let current = loaded.defaults.effectiveQuotaDestinations
+        let available = QuotaProvider.allCases.filter { provider in !current.contains { $0.provider == provider } }
+        guard !available.isEmpty else { return }
+        let picker = NSPopUpButton(frame: .zero, pullsDown: false)
+        for provider in available {
+            let item = NSMenuItem(title: "\(provider.displayName) (\(provider.vendorName))", action: nil, keyEquivalent: "")
+            item.representedObject = provider.rawValue
+            picker.menu?.addItem(item)
+        }
+        let modelField = NSTextField()
+        modelField.placeholderString = "Model ID (required for Antigravity, e.g. gemini-pro)"
+        let groupField = NSTextField()
+        groupField.placeholderString = "Quota group (required for Antigravity, e.g. Gemini Models)"
+        let box = NSStackView(views: [picker, modelField, groupField])
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 6
+        box.frame.size = NSSize(width: 340, height: 84)
+        modelField.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        groupField.widthAnchor.constraint(equalToConstant: 340).isActive = true
+
+        let alert = NSAlert()
+        alert.messageText = "Allow another handoff destination?"
+        alert.informativeText = "When a plan limit stops a task here, the chosen provider receives a filtered task summary (no drafts or full transcripts) and accesses this folder without broader permissions or API-key fallback."
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Allow Destination")
+        while alert.runModal() == .alertSecondButtonReturn {
+            guard let raw = picker.selectedItem?.representedObject as? String, let provider = QuotaProvider(rawValue: raw) else { return }
+            let model = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let group = groupField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard provider != .agy || !model.isEmpty && !group.isEmpty else {
+                alert.informativeText = "Antigravity needs a model and its quota group, as /usage names them in agy."
+                continue
+            }
+            return updateQuotaDestinations(current + [
+                QuotaContinuityDestination(provider: provider, model: model.isEmpty ? nil : model, modelGroup: group.isEmpty ? nil : group)
+            ])
+        }
+    }
+
+    @objc func quotaLeadChanged(_ sender: NSSwitch) {
+        var defaults = loaded.defaults
+        defaults.quotaContinuityLead = sender.state == .on ? true : nil
+        guard defaults != loaded.defaults else { return }
+        write(defaults)
+    }
+
+    @objc func quotaKeptChanged(_ sender: NSSwitch) {
+        var defaults = loaded.defaults
+        defaults.quotaContinuityKept = sender.state == .on ? true : nil
+        guard defaults != loaded.defaults else { return }
+        write(defaults)
+    }
+
+    @objc func quotaSquadsChanged(_ sender: NSSwitch) {
+        var defaults = loaded.defaults
+        defaults.quotaContinuitySquads = sender.state == .on ? true : nil
         guard defaults != loaded.defaults else { return }
         write(defaults)
     }
@@ -503,7 +678,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             (claudePopup, #selector(claudeModeChanged(_:)), "Claude Code permission mode"),
             (codexPopup, #selector(codexModeChanged(_:)), "Codex mode"),
             (agyPopup, #selector(agyModeChanged(_:)), "Antigravity mode"),
-            (budgetPopup, #selector(budgetChanged(_:)), "Task budget over 7 days")
+            (budgetPopup, #selector(budgetChanged(_:)), "Task budget over 7 days"),
+            (quotaModePopup, #selector(quotaModeChanged(_:)), "Quota handoff mode")
         ] {
             popup.target = self
             popup.action = action
@@ -536,12 +712,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             hint: "Restarts the Lead, active tasks and tasks with pending Mission messages. "
                 + "Also continues Claude replies cut off when your Mac slept or Claude was signed out."
         )
-        let planLimit = switchRow(
-            planLimitSwitch, action: #selector(planLimitChanged(_:)), title: "Continue with the other agent at a plan limit",
-            hint: "When a full Claude or Codex limit cuts a task short, the other one gets its request, progress and next step "
-                + "and continues in a new conversation. New tasks use it while recent readings show the limit full. The Lead doesn’t switch. "
-                + "Requires plan usage limits in the title bar."
-        )
+        let quotaHandoff = buildQuotaContinuitySection()
         let manageSpaces = switchRow(
             manageSpacesSwitch, action: #selector(manageSpacesChanged(_:)), title: "Tasks can manage spaces",
             hint: "Agents can list, create and edit spaces and move tasks. Deleting a space needs your approval. "
@@ -634,13 +805,14 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         environment.alignment = .leading
         environment.spacing = 8
 
-        let stack = NSStackView(views: [bannerLabel, taskHeader, form, formHint, followUp, relaunch, planLimit, manageSpaces, models, knowledge,
+        let stack = NSStackView(views: [bannerLabel, taskHeader, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, quotaHandoff,
                                           SettingsForm.header("Nirux Cloud"), cloud, profiles, lead, conversation, environment])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.setCustomSpacing(Theme.Space.lg, after: formHint)
         stack.setCustomSpacing(Theme.Space.lg, after: knowledge)
+        stack.setCustomSpacing(Theme.Space.lg, after: quotaHandoff)
         stack.edgeInsets = Self.insets
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -658,6 +830,50 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             envHint.widthAnchor.constraint(equalToConstant: Self.contentWidth),
             formHint.widthAnchor.constraint(equalToConstant: Self.contentWidth)
         ])
+    }
+
+    private func buildQuotaContinuitySection() -> NSStackView {
+        let header = SettingsForm.header("Quota handoff", help:
+            "Choose Off, Ask before continuing, or Automatic for local tasks in this space, then order allowed destinations. "
+                + "Requires plan usage limits in the title bar. Lead, kept agents and Squads stay separate."
+        )
+        let modeRow = NSStackView(views: [Self.formLabel("Mode"), quotaModePopup])
+        modeRow.orientation = .horizontal
+        modeRow.alignment = .firstBaseline
+        modeRow.spacing = 10
+
+        quotaDestinationsStack.orientation = .vertical
+        quotaDestinationsStack.alignment = .leading
+        quotaDestinationsStack.spacing = 4
+
+        addQuotaDestinationButton.bezelStyle = .rounded
+        addQuotaDestinationButton.controlSize = .small
+        addQuotaDestinationButton.target = self
+        addQuotaDestinationButton.action = #selector(addQuotaDestination(_:))
+
+        quotaDestinationsHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        quotaDestinationsHint.textColor = .secondaryLabelColor
+        quotaDestinationsHint.isSelectable = false
+        quotaDestinationsHint.preferredMaxLayoutWidth = Self.contentWidth
+
+        let leadOptIn = switchRow(
+            quotaLeadSwitch, action: #selector(quotaLeadChanged(_:)), title: "Allow for Lead",
+            hint: "Only while it’s idle. Its tasks, questions and merge queue stay."
+        )
+        let keptOptIn = switchRow(
+            quotaKeptSwitch, action: #selector(quotaKeptChanged(_:)), title: "Allow for kept agents",
+            hint: "They continue in place, with their folder and scheduled wakes."
+        )
+        let squadsOptIn = switchRow(
+            quotaSquadsSwitch, action: #selector(quotaSquadsChanged(_:)), title: "Allow for Squad seats",
+            hint: "The new agent takes the seat, with its read progress, questions and pending messages. A kept agent’s seat needs both switches."
+        )
+
+        let section = NSStackView(views: [header, modeRow, quotaDestinationsStack, addQuotaDestinationButton, quotaDestinationsHint, leadOptIn, keptOptIn, squadsOptIn])
+        section.orientation = .vertical
+        section.alignment = .leading
+        section.spacing = 6
+        return section
     }
 
     /// A switch, its title and its hint, which is also its help.

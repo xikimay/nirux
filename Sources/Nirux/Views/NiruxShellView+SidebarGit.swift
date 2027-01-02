@@ -668,6 +668,7 @@ extension NiruxShellView {
                endCodexWake(event, in: appliedEvent.resolution.column, of: appliedEvent.resolution.workspace, snapshot: snapshot) {
                 changed = true
             }
+            takeQuotaReceipt(appliedEvent, snapshot: snapshot)
             recordAgentSession(appliedEvent, snapshot: snapshot)
             if let entry = LoopLog.entry(of: event) {
                 LoopLog.lines.appendInBackground(entry, spaceID: appliedEvent.resolution.workspace.profileID)

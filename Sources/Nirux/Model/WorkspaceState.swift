@@ -241,6 +241,9 @@ final class WorkspaceState {
     /// Claude Code, Codex or Antigravity launched here, fresh or resumed, gets it. Nil: the
     /// CLI's own.
     var effort: AgentEffort?
+    /// Per-task override for quota handoff (nil follows space; `.pinned` keeps
+    /// the task's current agent/model). Kept across launches.
+    var quotaPreference: TaskQuotaPreference?
     private(set) var gitContext: GitContext?
     private var nonRepositoryDirectory: String?
     var isOutsideGitRepository: Bool {

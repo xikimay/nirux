@@ -321,7 +321,7 @@ extension NiruxShellView {
         for delivery in deliveries where !held.contains(delivery.event.id) && !typedTogether.contains(delivery.event.id) {
             let mission = delivery.mission
             let recipientID = Self.goesToParent(delivery.event) ? mission.parentWorkspaceID : mission.childWorkspaceID
-            guard !resumingTasks.contains(recipientID) else { continue }
+            guard !workerIsReserved(recipientID) else { continue }
             let childWorkspace = workspaces.first { $0.id == mission.childWorkspaceID }
             let parentWorkspace = workspaces.first { $0.id == mission.parentWorkspaceID }
             guard let recipient = missionRecipient(of: delivery), let pty = recipient.pty,
@@ -541,7 +541,8 @@ extension NiruxShellView {
         stalled: @escaping @MainActor (NiruxShellView) -> Void,
         sending: (CodexQueue.Request) -> Void = { _ in }, done: @escaping @MainActor (CodexQueue.Outcome) -> Void
     ) -> Bool {
-        guard !missionWaits.codexQueuing.contains(column.id),
+        guard !transfers.records.values.contains(where: { $0.phase.holdsMail && $0.worker == column.agentUUID }),
+              !missionWaits.codexQueuing.contains(column.id),
               column.codexMissionRefusal(runningSince: runningSince, snapshot: snapshot) == nil, let pty = column.pty,
               let codex = pty.foregroundProcess(snapshot: snapshot), let thread = column.provenCodexSessionID(of: codex),
               callerThread?.matches(thread) ?? true, let command = CodexQueue.command(of: codex), let message = TypedPromptSanitizer.sanitize(text)
@@ -556,6 +557,7 @@ extension NiruxShellView {
         let finish: @MainActor @Sendable (CodexQueue.Outcome) -> Void = { [weak self] outcome in
             guard let self else { return }
             missionWaits.codexQueuing.remove(columnID)
+            if outcome == .queued || outcome == .unconfirmed { queuedCodexInputs[columnID] = (codex.instance, now) }
             done(outcome)
             if outcome == .queued { checkStarted(codex.instance, in: pty, since: now, notice: stalled) }
         }
@@ -808,6 +810,11 @@ extension NiruxShellView {
                   let column = workspace.columns.first(where: { $0.agentUUID == notice.agentUUID })
             else {
                 withdrawLetter(notice.waitID, at: places[notice.waitID])
+                continue
+            }
+            if workerIsReserved(workspace.id, worker: notice.agentUUID) {
+                withdrawLetter(notice.waitID, at: places[notice.waitID])
+                pendingLeadNotices.append(notice)
                 continue
             }
             guard let pty = column.pty, let process = pty.foregroundProcess(snapshot: snapshot),

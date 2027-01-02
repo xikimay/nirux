@@ -324,7 +324,7 @@ final class SidebarRowOfferTests: XCTestCase {
         restored.deferredAgent = agent
         heavy.contextOffer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 1)
         let plans = PlanFixture.standings([.init(.claude, used: 100), .init(.codex, used: 10)], now: 1_791_036_000)
-        handed.handoff = SidebarHandoffOffer(workspaceID: "ws", handoff: try XCTUnwrap(QuotaHandoff(from: .claude, standings: plans)), step: .now)
+        handed.handoff = SidebarHandoffOffer(workspaceID: "ws", handoff: try XCTUnwrap(QuotaHandoff(from: .claude, standings: plans, now: 1_791_036_000)), step: .now)
         let failed = SidebarStuckState.stoppedOnError(kind: "overloaded", detail: "Overloaded", failedAt: 5, resume: .offered)
         let rows: [(WorkspaceInfo, String)] = [
             (task([column(1, stuck: failed)]), "resume the turn 4 1 5.0"),

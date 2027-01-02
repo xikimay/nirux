@@ -26,7 +26,19 @@ extension NiruxShellView {
     func refreshTaskBudgets() {
         let defaults = workspaceStore.profiles.map { ($0.id, SpaceDefaultsStore.defaults(forSpace: $0.id)) }
         taskBudgets = Dictionary(defaults.compactMap { id, defaults in defaults.weeklyTaskBudget.map { (id, $0) } }) { first, _ in first }
-        handoffSpaces = Set(defaults.filter(\.1.continuesAtPlanLimit).map(\.0))
+        quotaPolicies = Dictionary(defaults.map { ($0.0, $0.1.quotaContinuityPolicy) }) { first, _ in first }
+        handoffSpaces = Set(quotaPolicies.filter { $0.value.mode == .automatic }.keys)
+        for record in transfers.records.values where record.automatic && !record.revoked {
+            let policy = quotaPolicies[record.source.space] ?? .legacy(continueAtPlanLimit: false)
+            let stillAllowed = policy.mode == .automatic
+                && policy.isRoleAuthorized(record.role)
+                && record.handoff.to.quotaProvider.map { target in
+                    policy.destinations.contains { $0.provider == target && $0.model == record.handoff.targetModel }
+                } ?? false
+            if !stillAllowed, record.phase == .launching || record.phase == .uncertain {
+                _ = transfers.change(record, to: .uncertain) { $0.revoked = true }
+            }
+        }
         updateSidebar()
     }
 

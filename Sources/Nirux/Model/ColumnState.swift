@@ -1004,6 +1004,13 @@ final class ColumnState {
         claudeAccount.map { $0.onNiruxAccount && $0.emitter == emitter } ?? false
     }
 
+    /// True when the foreground `claude` explicitly reported running on another login
+    /// than Nirux's own (`onNiruxAccount == false`).
+    func isClaudeOnOtherAccount(foregroundProcess: ForegroundProcess?) -> Bool {
+        guard let claudeAccount, let foregroundProcess, foregroundProcess.instance == claudeAccount.process else { return false }
+        return !claudeAccount.onNiruxAccount
+    }
+
     /// Whether that login failed its last turn.
     var failedSignedOut: Bool {
         pty?.agentTurnFailure.map { $0.isSignedOut && $0.signInHeardAt == nil && usesNiruxLogin($0.emitter) } ?? false

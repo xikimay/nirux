@@ -86,6 +86,7 @@ extension NiruxShellView {
             verticalStrip.addSubview(workspace.containerView)
         }
         workspaceStore.replaceWorkspaces(restored)
+        restoreTransfers(snapshot: ProcessSnapshot())
         reconcileSquads()
         workspaceStore.drawMissingCharacters()
         if let activeWorkspaceID = state.activeWorkspaceID,
@@ -166,6 +167,7 @@ extension NiruxShellView {
         workspace.usesChrome = persistedWS.usesChrome
         workspace.readOnly = persistedWS.readOnly
         workspace.effort = persistedWS.effort
+        workspace.quotaPreference = persistedWS.quotaPreference
         workspace.isImported = persistedWS.isImported
         workspace.phase = persistedWS.phase
         workspace.unknownPhaseRawValue = persistedWS.unknownPhaseRawValue
@@ -242,7 +244,8 @@ extension NiruxShellView {
         claimedSessionIDs: inout ClaimedSessionIDs
     ) {
         let holdsWorker = workspace.cloudTask.map { $0.workerID == persistedColumn.agentUUID && persistedColumn.agentUUID != nil } == true
-        switch holdsWorker ? .terminal : persistedColumn.resolvedType {
+        let held = transfers.holds(workspace.id, worker: persistedColumn.agentUUID) && persistedColumn.agentUUID != nil
+        switch holdsWorker || held ? .terminal : persistedColumn.resolvedType {
         case .webView:
             workspace.addColumn(webViewURL: persistedColumn.webViewURL ?? "about:blank", isIsolated: persistedColumn.isIsolatedBrowser == true)
         case .claudeCode:
@@ -564,6 +567,7 @@ extension NiruxShellView {
             usesChrome: workspace.usesChrome,
             readOnly: workspace.readOnly,
             effort: workspace.effort,
+            quotaPreference: workspace.quotaPreference,
             cloudTask: workspace.cloudTask,
             cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal,
             cloudAside: workspace.cloudAside.isEmpty ? nil : workspace.cloudAside,

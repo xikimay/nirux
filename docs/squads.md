@@ -74,7 +74,7 @@ The unread count follows messages from agents since you last viewed the end of t
 
 ## Their terminals
 
-For a kept agent, membership follows one conversation in one terminal. If you switch CLI, start fresh or use `/resume` to change conversations, the row and private terminal show **Reconnect needed**. Resume the original conversation in that terminal to receive the waiting messages. The return arrow still takes you back to the shared thread. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
+For a kept agent, membership follows one conversation in one terminal. A [quota handoff](agent-status.md#continue-with-the-other-agent) the space allows for Squads moves the seat to the new conversation once it has the handover. If you switch CLI, start fresh or use `/resume` to change conversations, the row and private terminal show **Reconnect needed**. Resume the original conversation in that terminal to receive the waiting messages. The return arrow still takes you back to the shared thread. To start over with the new conversation, remove the agent and use **Add Existing Agent…** again. This cancels old pending mail. The new conversation starts with its introduction.
 
 Click a face in the thread to go straight to that agent’s terminal. Use **⋯ → Add Existing Agent…** in either kind of squad. **Remove … from Squad** ends that agent’s access and cancels pending mail. Its earlier messages keep their name. Closing the squad leaves the kept agents and their conversations open.
 

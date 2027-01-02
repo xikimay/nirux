@@ -527,6 +527,9 @@ extension NiruxShellView {
         case .reviewBranch:
             openBranchReview(in: workspaces[workspaceIndex])
             return
+        case .quotaDetails:
+            showQuotaDetails(workspaces[workspaceIndex])
+            return
         case .resumeWith:
             showResumeTask(workspaces[workspaceIndex])
             return

@@ -119,7 +119,7 @@ extension NiruxShellView {
     }
 
     func squadHandover(in workspace: WorkspaceState) -> String? {
-        HandoverFile.filenames.first { FileManager.default.fileExists(atPath: workspace.cwd + "/" + $0) }
+        HandoverFile.existing(in: workspace.cwd).first
     }
 
     /// One more agent, in a column at the end of the row.
@@ -329,7 +329,8 @@ extension NiruxShellView {
         typeMissionMessages()
         let woken = (workspace.squad?.expecting ?? []).reduce(into: [String: RestingRecipient]()) { woken, agentUUID in
             guard let member = workspace.squad?.member(agentUUID), let target = squadRecipient(member, in: workspace),
-                  !cloudHolds(target.workspace), target.column.deferredAgent != nil,
+                  !cloudHolds(target.workspace), !workerIsReserved(target.workspace.id, worker: member.agentUUID),
+                  target.column.deferredAgent != nil,
                   matchesSquadConversation(member, column: target.column, foreground: nil) else { return }
             woken[agentUUID] = resumeResting(target.column, in: target.workspace)
         }
@@ -367,11 +368,32 @@ extension NiruxShellView {
     }
 
     private static func notice(_ mail: Squad.Mail, _ text: String, to agentUUID: String, in workspace: WorkspaceState) -> LeadNotice {
-        let kept = workspace.squad?.member(agentUUID)?.kept
-        let session = kept?.conversation
-        return LeadNotice(id: mail.id, workspaceID: kept?.workspaceID ?? workspace.id, agentUUID: agentUUID, text: text,
+        let member = workspace.squad?.member(agentUUID)
+        let session = member?.boundConversation
+        return LeadNotice(id: mail.id, workspaceID: member?.kept?.workspaceID ?? workspace.id, agentUUID: agentUUID, text: text,
                           queuedAt: mail.sentAt, forSessionID: session?.cli == .claude ? session?.id : nil,
                           lifetime: .infinity, squadID: workspace.id)
+    }
+
+    /// Re-targets pending Squad mail notices for `memberUUID` after an authorized conversation rebind,
+    /// withdrawing any stale session-scoped mailbox letters without dropping or duplicating pending mail.
+    func refreshSquadNoticesAfterRebind(memberUUID: String, in owner: WorkspaceState) {
+        guard let squad = owner.squad, let member = squad.member(memberUUID) else { return }
+        let places = MissionWaitHook.mailbox.places()
+        let nextSession = member.boundConversation?.cli == .claude ? member.boundConversation?.id : nil
+        for index in pendingLeadNotices.indices {
+            let existing = pendingLeadNotices[index]
+            guard existing.squadID == owner.id, existing.agentUUID == memberUUID else { continue }
+            withdrawLetter(existing.waitID, at: places[existing.waitID])
+            missionWaits.tries[existing.waitID] = nil
+            pendingLeadNotices[index] = LeadNotice(
+                id: existing.id, workspaceID: existing.workspaceID, agentUUID: existing.agentUUID,
+                text: existing.text, queuedAt: existing.queuedAt, forSessionID: nextSession,
+                lifetime: existing.lifetime, isFromUser: existing.isFromUser, squadID: existing.squadID
+            )
+        }
+        sendSquadMailAgain(in: owner)
+        carrySquadMail(in: owner)
     }
 
     // MARK: The user

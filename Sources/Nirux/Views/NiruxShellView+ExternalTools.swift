@@ -292,14 +292,16 @@ extension NiruxShellView {
             let settings = workspace.startedOutsideNirux || workspace.isFolderTask ? nil
                 : AgyWorktreeTrust.settings(for: launchDirectory, home: sideEffects.homeDirectory())
             let member = column?.agentUUID.flatMap { workspace.squad?.member($0) }
-            let path = executablePath ?? (member == nil ? nil : sideEffects.taskExecutable(.agy, column?.launchEnvironment ?? [:]))
+            let isSquadMember = member != nil
+                || column?.agentUUID.flatMap { squadOwner(of: workspace, agentUUID: $0)?.squad?.member($0) } != nil
+            let path = executablePath ?? (!isSquadMember ? nil : sideEffects.taskExecutable(.agy, column?.launchEnvironment ?? [:]))
             var prompt = handoverPrompt
             if prompt == nil, resume == nil, let member {
                 prompt = workspace.squad?.brief(for: member, handover: squadHandover(in: workspace))
             }
             return Self.agyCommand(
                 executablePath: path, resume: resume, mode: mode, model: model, effort: workspace.effort, settings: settings,
-                handoverPrompt: prompt, squadMember: member != nil
+                handoverPrompt: prompt, squadMember: isSquadMember
             )
         }
     }

@@ -320,6 +320,8 @@ struct AgentStatusMachine {
     /// attention it raised, it lasts until the agent moves again: a new
     /// prompt or tool call, another turn's end, the session's end.
     private(set) var turnFailure: AgentTurnFailure?
+    /// The permission mode Claude last reported, and when.
+    private(set) var permissionMode: (name: String, at: TimeInterval)?
     /// When a prompt followed a turn that failed signed out: the end of its
     /// turn says whether the user signed in.
     private var signInTriedAt: TimeInterval?
@@ -473,6 +475,7 @@ struct AgentStatusMachine {
         let now = event.timestamp
         lastEventAt = now
         lastEventName = event.name.rawValue + (event.agentID == nil ? "" : "(sub)")
+        if event.agentID == nil, let mode = event.permissionMode { permissionMode = (mode, now) }
         agents.apply(event)
         let waitingBefore = heldApprovals
         var outcome = AgentHookOutcome()
@@ -808,6 +811,8 @@ struct AgentStatusMachine {
             if let failed = event.promptID, failed != turnPromptID, recentPromptIDs.contains(failed) { return }
         }
         closeDialogs { $0.agentID == nil && $0.sessionID == event.sessionID }
+        let unverifiedCall = !mainCallsRunning.isEmpty
+        let matchesPrompt = event.promptID == nil || turnPromptID == event.promptID
         let sentOnAt = wentOnAfter == .lostConnection ? goingOnKey : nil
         endTurn()
         if event.stopHookActive == true {
@@ -832,7 +837,8 @@ struct AgentStatusMachine {
         turnFailure = event.name == .stopFailure
             ? AgentTurnFailure(
                 kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess,
-                reachedUsageLimit: event.reachedUsageLimit == true, cutBySleep: event.cutBySleep == true,
+                sessionID: event.sessionID, unverifiedCall: unverifiedCall,
+                reachedUsageLimit: matchesPrompt && event.reachedUsageLimit == true, cutBySleep: event.cutBySleep == true,
                 lostConnection: event.lostConnection == true, sentOnAt: sentOnAt
             )
             : nil

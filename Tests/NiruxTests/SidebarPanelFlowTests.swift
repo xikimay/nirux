@@ -21,6 +21,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 "Rename Workspace"
             ],
             "testOrganizeMenuItems": ["Organize"],
+            "testQuotaHandoffMenuItem": ["Quota Handoff…"],
             "testResumeTaskMenuItem": ["Resume with…"],
             "testEffortMenuItem": ["Effort"],
             "testPromoteToLeadMenuItem": [NiruxShellView.promoteToLeadTitle],
@@ -130,7 +131,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 "Focus Column", "Close Column", "",
                 "Review Branch", "Session Pull Requests…", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…",
                 NiruxShellView.keepTitle, NiruxShellView.discardTitle, "",
-                "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, NiruxShellView.promoteToAgentTitle, "New Sub-task…", "Organize", "",
+                "Quota Handoff…", "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, NiruxShellView.promoteToAgentTitle, "New Sub-task…", "Organize", "",
                 "Rename Workspace", "Edit Context…", SidebarView.addRuleTitle, "",
                 "Clean Up Worktree…", "Close Workspace"
             ])
@@ -447,6 +448,19 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(try menu().item(withTitle: "Effort")?.submenu?.item(withTitle: "High")?.state, .on)
             harness.perform(["Effort", "Default"], in: try menu())
             XCTAssertNil(task.effort)
+        }
+    }
+
+    func testQuotaHandoffMenuItem() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.addWorkspace(title: "Explain me", cwd: harness.worktree)
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            let menu = shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: nil)
+            harness.perform(["Quota Handoff…"], in: menu)
+            XCTAssertEqual(harness.alerts.last, "Quota handoff · Explain me")
+            XCTAssertEqual(harness.alertDetails.last, "No handoff yet. See the quota rings for current readings.")
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
         }
     }
 

@@ -256,10 +256,13 @@ extension SetupSetting {
             space(\.space.dayPlan, .dayPlan, "Day plan (preview)", .lead, byDefault: false, .agentTo(false)),
             space(\.space.prFollowUp, .prFollowUp, "Follow up on pull requests", .defaults, byDefault: true, .agentTo(false)),
             space(\.space.resumeWorkOnRelaunch, .resumeWorkOnRelaunch, "Resume work on relaunch", .defaults, byDefault: true, .agentTo(false)),
-            space(
-                \.space.continueAtPlanLimit, .continueAtPlanLimit, "Continue with the other agent at a plan limit", .defaults,
-                byDefault: false, .agentTo(false)
+            app(
+                \.space.continuesAtPlanLimit, SpaceDefaults.CodingKeys.continueAtPlanLimit.rawValue, handoffTitle, .defaults, .agentTo(false),
+                fields: [field(\.space.quotaContinuityMode), field(\.space.continueAtPlanLimit)]
             ),
+            handoffRole(\.space.quotaContinuityLead, .quotaContinuityLead, "Allow for Lead"),
+            handoffRole(\.space.quotaContinuityKept, .quotaContinuityKept, "Allow for kept agents"),
+            handoffRole(\.space.quotaContinuitySquads, .quotaContinuitySquads, "Allow for Squad seats"),
             space(
                 \.space.tasksManageSpaces, .tasksManageSpaces, "Tasks can manage spaces", .defaults,
                 byDefault: SpaceDefaults.tasksManageSpacesByDefault(inSpace: spaceID), .agentTo(false)
@@ -307,6 +310,7 @@ extension SetupSetting {
     }
 
     private static let teamTitle = "Lead and team"
+    private static let handoffTitle = "Quota handoff › Automatic"
     /// The Lead's settings that count without one.
     private static let followedByTasks = [SpaceDefaults.CodingKeys.leadStartsTasks, .reviewChecklist].map(\.rawValue)
     /// The Lead at work, which no file holds.
@@ -320,12 +324,19 @@ extension SetupSetting {
     // MARK: Each kind
 
     private static func app(
-        _ path: WritableKeyPath<Values, Bool>, _ name: String, _ title: String, _ place: Place, _ mover: Mover
+        _ path: WritableKeyPath<Values, Bool>, _ name: String, _ title: String, _ place: Place, _ mover: Mover, fields: [Field] = []
     ) -> SetupSetting {
         SetupSetting(
             name: name, title: title, place: place, choices: [.flag(true), .flag(false)], value: { .flag($0[keyPath: path]) },
             allows: { value, _ in mover.allows(value) },
-            set: { value, values in values[keyPath: path] = value == .flag(true) }, fields: [field(path)]
+            set: { value, values in values[keyPath: path] = value == .flag(true) }, fields: [field(path)] + fields
+        )
+    }
+
+    private static func handoffRole(_ path: WritableKeyPath<Values, Bool?>, _ key: SpaceDefaults.CodingKeys, _ title: String) -> SetupSetting {
+        space(
+            path, key, "Quota handoff › \(title)", .defaults, byDefault: false, .agentTo(false),
+            needs: { $0.space.effectiveQuotaContinuityMode == .off ? handoffTitle : nil }
         )
     }
 

@@ -68,5 +68,45 @@ final class AgyQuotaTests: XCTestCase {
         monitor.refresh(enabled: false, now: 301)
         monitor.refresh(enabled: true, now: 302)
         waitUntil("immediate refresh after enabling") { results == 3 }
+        monitor.forceRefresh(now: 303)
+        waitUntil("forced recheck refresh") { results == 4 }
+    }
+
+    func testGroupCapacityIsStrictlyScopedToVerifiedModelGroup() throws {
+        let json = #"""
+        {"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{
+          "account":"dev@example.com",
+          "groups":[
+            {"name":"Gemini Models","models":["gemini-pro","neon-low"],"buckets":[
+              {"window":"5h","remaining_fraction":0,"reset_time":"2026-12-03T18:00:00Z"},
+              {"window":"weekly","remaining_fraction":0.9,"reset_time":"2026-12-09T18:00:00Z"}
+            ]},
+            {"name":"Claude and GPT models","models":["other-model"],"buckets":[
+              {"window":"5h","remaining_fraction":0.95,"reset_time":"2026-12-03T18:00:00Z"}
+            ]}
+          ]
+        }}}
+        """#
+        let now: TimeInterval = 1_796_310_000 // before 2026-12-03T18:00:00Z
+        let quota = try XCTUnwrap(AgyQuota.parse(Data(json.utf8), now: now))
+        XCTAssertNotNil(quota.accountHash)
+        XCTAssertFalse(try XCTUnwrap(quota.accountHash).contains("dev@example.com"))
+        // Model maps only to its exact group; wrong group fails closed
+        XCTAssertEqual(quota.verifiedGroup(forModel: "gemini-pro", configuredGroup: nil), "Gemini Models")
+        XCTAssertNil(quota.verifiedGroup(forModel: "gemini-pro", configuredGroup: "Claude and GPT models"))
+        XCTAssertNil(quota.verifiedGroup(forModel: "unknown-model", configuredGroup: "Gemini Models"))
+        XCTAssertNil(quota.verifiedGroup(forModel: nil, configuredGroup: "Gemini Models"))
+        // Full 5h window in Gemini Models is .out even though Claude and GPT models is 95% open
+        if case .out = quota.groupCapacity("Gemini Models", now: now) {} else {
+            XCTFail("Expected .out for exhausted Gemini Models group")
+        }
+        XCTAssertEqual(quota.groupCapacity("Claude and GPT models", now: now), .ready)
+        // Past reset without fresh reading requires recheck, never assumes capacity
+        let pastReset: TimeInterval = 1_796_321_000
+        let expired = AgyQuota(buckets: [
+            .init(group: "Gemini Models", window: "5h", fraction: 0.9, resetsAt: pastReset - 60)
+        ], reportedAt: pastReset - 120)
+        XCTAssertEqual(expired.groupCapacity("Gemini Models", now: pastReset), .resetNeedsRecheck)
+        XCTAssertEqual(expired.groupCapacity("Missing Group", now: pastReset), .unknownGroup)
     }
 }

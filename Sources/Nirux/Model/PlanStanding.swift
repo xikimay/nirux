@@ -29,6 +29,8 @@ struct PlanStanding: Equatable {
     private(set) var claudeReports = true
     /// The leading limit's, for Claude and Codex (see `QuotaLimit.hadRoomAt`).
     private(set) var hadRoomAt: TimeInterval?
+    /// Raw Antigravity snapshot so model-group capacity checks never infer from aggregate rings.
+    private(set) var agyQuota: AgyQuota?
 
     static func unread(_ agent: CodingAgent, claudeReports: Bool = true) -> Self {
         Self(agent: agent, balances: [], outlook: .fine, limitName: nil, resetsAt: nil, hasRoom: false, claudeReports: claudeReports)
@@ -93,7 +95,8 @@ struct PlanStanding: Equatable {
             agent: .agy, balances: [balances[leading]] + balances.indices.filter { $0 != leading }.map { balances[$0] },
             outlook: open.isEmpty ? .out : .fine,
             limitName: balances[leading].name, resetsAt: reading.buckets[leading].resetsAt,
-            hasRoom: !open.isEmpty && balances[leading].leavesRoom && !open.contains { balances[$0].remaining == nil && back($0) > now }
+            hasRoom: !open.isEmpty && balances[leading].leavesRoom && !open.contains { balances[$0].remaining == nil && back($0) > now },
+            agyQuota: reading
         )
     }
 }

@@ -32,6 +32,16 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
 
     var wakeCLI: AgentWake.CLI? { AgentWake.CLI(rawValue: rawValue) }
 
+    var quotaProvider: QuotaProvider? { QuotaProvider(rawValue: rawValue) }
+
+    init(_ provider: QuotaProvider) {
+        self = switch provider {
+        case .claude: .claude
+        case .codex: .codex
+        case .agy: .agy
+        }
+    }
+
     init(_ cli: AgentWake.CLI) {
         self = switch cli {
         case .claude: .claude

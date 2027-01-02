@@ -1238,6 +1238,7 @@ final class SidebarView: NSView {
         // The Lead stays on top of its space, and in it.
         if workspace?.isLead != true {
             if offersTaskResume?(workspaceIndex) == true {
+                menu.addClosureItem(title: "Quota Handoff…") { act(.quotaDetails) }
                 menu.addClosureItem(title: "Resume with…") { act(.resumeWith) }
                 if offersTaskEffort?(workspaceIndex) == true { menu.addItem(effortItem(current: taskEffort?(workspaceIndex), act: act)) }
             }

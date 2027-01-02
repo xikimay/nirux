@@ -399,7 +399,11 @@ extension NiruxShellView {
     /// its default (Space Settings › Defaults), else Claude Code, or who
     /// stands in for it at its plan limit.
     func defaultTaskAgent(forSpace spaceID: String) -> CodingAgent {
-        agentForNewTasks(SpaceDefaultsStore.defaults(forSpace: spaceID))
+        defaultTaskSelection(forSpace: spaceID).agent
+    }
+
+    func defaultTaskSelection(forSpace spaceID: String) -> TaskAgentSelection {
+        agentSelectionForNewTasks(SpaceDefaultsStore.defaults(forSpace: spaceID))
     }
 
     /// The space's repositories and folders the sheet can start from: those
@@ -553,6 +557,7 @@ extension NiruxShellView {
             fadesBackdrop: pendingTaskSheet != nil
         )
         if let born = workspaces.first(where: { $0.id == childWorkspaceID }) {
+            if request.quotaPinned { born.quotaPreference = .pinned }
             recordRequest(request, of: born, bornAt: bornAt)
             if let seats = request.squad {
                 openSquad(

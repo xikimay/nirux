@@ -213,7 +213,7 @@ extension NiruxShellView {
             return .failure(.init("The Lead stays on this Mac."))
         }
         if task.cloudTask != nil { return .failure(.init("This task is already online.")) }
-        guard !resumingTasks.contains(task.id), !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }) else {
+        guard !workerIsReserved(task.id), !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }) else {
             return .failure(.init("The task is closing or switching CLI."))
         }
         let snapshot = ProcessSnapshot()
@@ -690,7 +690,7 @@ extension NiruxShellView {
     /// Stops `task`'s agent: its session goes on on the server, from a copy this Mac left there. A heartbeat tries again what
     /// couldn't be done yet.
     func followDeparture(of task: WorkspaceState, snapshot: ProcessSnapshot) {
-        guard !cloudHolds(task), !resumingTasks.contains(task.id), !task.isInactive,
+        guard !cloudHolds(task), !workerIsReserved(task.id), !task.isInactive,
               let journal = task.cloudJournal, let agent = CodingAgent(rawValue: journal.agent.rawValue), let left = journal.copy.oldest else { return }
         var online = CloudTask(
             id: journal.line.taskID, server: journal.server, sessionID: left.local, branch: nil, taken: left.code, memorySent: left.notes,

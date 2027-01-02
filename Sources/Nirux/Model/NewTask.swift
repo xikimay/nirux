@@ -104,6 +104,8 @@ enum NewTask {
         var readOnly = false
         /// What its agents work at (see `WorkspaceState.effort`).
         var effort: AgentEffort?
+        /// Explicitly chosen agent or model at creation: pins the task against automatic quota handoff.
+        var quotaPinned = false
         /// The agents of a squad, who hold the task together; nil: `agent` alone.
         var squad: [SquadSeat]?
         /// A repository no space had, picked in the sheet: once the task is

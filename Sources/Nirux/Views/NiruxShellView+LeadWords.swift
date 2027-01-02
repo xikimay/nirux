@@ -61,6 +61,7 @@ extension NiruxShellView {
 
     /// A squad that waits for the user holds its mail; a question to the user, the words that would seem to answer it.
     func holds(_ notice: LeadNotice, in workspace: WorkspaceState, _ column: ColumnState, foreground: ForegroundProcess?) -> Bool {
+        if workerIsReserved(workspace.id, worker: notice.agentUUID) { return true }
         if let id = notice.squadID {
             guard let owner = workspaces.first(where: { $0.id == id }), isCurrentSquadMail(notice) else { return true }
             guard !owner.isInactive, let squad = owner.squad, !squad.isHeld, let member = squad.member(notice.agentUUID),

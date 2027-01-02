@@ -305,6 +305,11 @@ final class PtySession: @unchecked Sendable {
     /// See `AgentStatusMachine.reportsHooks`.
     func agentReportsHooks(since startedAt: TimeInterval) -> Bool { state.machine.reportsHooks(since: startedAt) }
 
+    /// The mode the `claude` started at `startedAt` last reported.
+    func claudeMode(since startedAt: TimeInterval) -> ClaudeLaunchMode? {
+        state.machine.permissionMode.flatMap { $0.at >= startedAt ? ClaudeLaunchMode(rawValue: $0.name) : nil }
+    }
+
     /// When `foreground`'s agent said its last turn failed; nil once another
     /// one started.
     func turnFailedAt(of foreground: ForegroundProcess) -> TimeInterval? {
@@ -315,6 +320,7 @@ final class PtySession: @unchecked Sendable {
     enum TurnFailureCause: Equatable {
         /// The agent named the plan's usage limit as what ended the turn.
         case usageLimit(at: TimeInterval)
+        case unverifiedCall
         case other
         /// Codex hasn't written this turn's end, or holds several conversations open.
         case unrecorded
@@ -326,13 +332,14 @@ final class PtySession: @unchecked Sendable {
         if foreground.interactiveAgent == .claude {
             guard let failure = agentTurnFailure, let emitter = failure.emitter, failure.isRateLimit, failure.reachedUsageLimit,
                   snapshot.ownsEmitter(emitter, foreground: foreground) else { return .other }
-            return .usageLimit(at: failure.failedAt)
+            return failure.unverifiedCall ? .unverifiedCall : .usageLimit(at: failure.failedAt)
         }
         let rollouts = Set(NiruxShellView.rollouts(heldBy: foreground.instance, in: snapshot))
         // An end from well before Codex last said it works is an earlier
         // turn's; Nirux may hear that word late.
         guard rollouts.count == 1, let path = rollouts.first, let end = CodexTurnEnd.last(inRolloutAt: path),
               end.at + 5 >= state.machine.codexWorked?.at ?? 0 else { return .unrecorded }
+        if end.unverifiedCall { return .unverifiedCall }
         return end.reachedUsageLimit ? .usageLimit(at: end.at) : .other
     }
 
